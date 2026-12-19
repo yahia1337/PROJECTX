@@ -1,0 +1,6 @@
+{
+  "name": "Fluentra",
+  "description": "AI-powered English language education platform with CEFR-aligned lessons, speaking coach, progress analytics, teacher tools, and admin controls.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

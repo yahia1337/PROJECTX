@@ -1,0 +1,325 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator allowlist record.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "TeacherRecord": {
+      "title": "TeacherRecord",
+      "description": "Trusted teacher allowlist record assigned by an administrator.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "specialization": { "type": "string", "maxLength": 100 },
+        "assignedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "assignedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account, learning metrics, and role metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["student", "teacher", "admin"] },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "dailyGoalMinutes": { "type": "integer" },
+        "xp": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "lastActiveDate": { "type": "string", "maxLength": 20 },
+        "completedLessonsCount": { "type": "integer" },
+        "vocabularyLearnedCount": { "type": "integer" },
+        "speakingSessionsCount": { "type": "integer" },
+        "speakingMinutesToday": { "type": "integer" },
+        "speakingMinutesDate": { "type": "string", "maxLength": 20 },
+        "avgQuizScore": { "type": "number" },
+        "grammarAccuracy": { "type": "number" },
+        "readingScore": { "type": "number" },
+        "writingScore": { "type": "number" },
+        "subscriptionPlan": { "type": "string", "enum": ["free", "pro", "cohort"] },
+        "bio": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "role",
+        "cefrLevel",
+        "dailyGoalMinutes",
+        "xp",
+        "streakDays",
+        "subscriptionPlan",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "CEFR-aligned English curriculum lesson with interactive quiz questions.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "category": {
+          "type": "string",
+          "enum": ["Speaking", "Listening", "Reading", "Writing", "Grammar", "Vocabulary", "Pronunciation", "Idioms"]
+        },
+        "durationMinutes": { "type": "integer" },
+        "difficultyOrder": { "type": "integer" },
+        "xpReward": { "type": "integer" },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "contentMarkdown": { "type": "string", "maxLength": 8000 },
+        "objectives": { "type": "array" },
+        "quizQuestions": { "type": "array" },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "description",
+        "cefrLevel",
+        "category",
+        "durationMinutes",
+        "difficultyOrder",
+        "xpReward",
+        "status",
+        "contentMarkdown",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Per-student lesson completion and quiz results.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lessonId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lessonTitle": { "type": "string", "maxLength": 120 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "category": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["in_progress", "completed"] },
+        "quizScore": { "type": "number" },
+        "xpEarned": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "lessonId", "lessonTitle", "cefrLevel", "category", "status", "quizScore", "xpEarned", "updatedAt"]
+    },
+    "SpeakingSession": {
+      "title": "SpeakingSession",
+      "description": "AI Speaking Coach session metadata and summary evaluation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coachId": { "type": "string", "maxLength": 40 },
+        "coachName": { "type": "string", "maxLength": 60 },
+        "scenarioTitle": { "type": "string", "maxLength": 120 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "messageCount": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "overallScore": { "type": "number" },
+        "grammarAccuracy": { "type": "number" },
+        "summary": { "type": "string", "maxLength": 1500 },
+        "strengths": { "type": "array" },
+        "focusAreas": { "type": "array" },
+        "xpEarned": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "coachId",
+        "coachName",
+        "scenarioTitle",
+        "cefrLevel",
+        "status",
+        "messageCount",
+        "durationSeconds",
+        "overallScore",
+        "grammarAccuracy",
+        "xpEarned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SpeakingMessage": {
+      "title": "SpeakingMessage",
+      "description": "Single message turn inside an AI Speaking Coach session.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "grammarScore": { "type": "number" },
+        "pronunciationTip": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "text", "createdAt"]
+    },
+    "WritingSubmission": {
+      "title": "WritingSubmission",
+      "description": "Student writing submission with AI and teacher feedback.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "maxLength": 80 },
+        "promptTitle": { "type": "string", "maxLength": 140 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "content": { "type": "string", "maxLength": 5000 },
+        "wordCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["submitted", "graded"] },
+        "aiScore": { "type": "number" },
+        "aiFeedback": { "type": "string", "maxLength": 2000 },
+        "teacherFeedback": { "type": "string", "maxLength": 2000 },
+        "teacherGrade": { "type": "number" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "studentName", "promptTitle", "cefrLevel", "content", "wordCount", "status", "createdAt", "updatedAt"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Teacher-created class assignment.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "lessonId": { "type": "string", "maxLength": 128 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "category": { "type": "string", "maxLength": 40 },
+        "dueDate": { "type": "string", "maxLength": 24 },
+        "teacherId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "cefrLevel", "category", "dueDate", "teacherId", "teacherName", "status", "createdAt", "updatedAt"]
+    },
+    "ActivityItem": {
+      "title": "ActivityItem",
+      "description": "Recent student learning activity log entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["lesson", "quiz", "speaking", "writing", "achievement", "streak"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "xpEarned": { "type": "integer" },
+        "score": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "title", "xpEarned", "createdAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Global platform configuration controlled by administrators.",
+      "type": "object",
+      "properties": {
+        "dailySpeakingLimitMinutes": { "type": "integer" },
+        "dailySpeakingLimitSessions": { "type": "integer" },
+        "allowNewSignups": { "type": "boolean" },
+        "starterPriceMonthly": { "type": "number" },
+        "proPriceMonthly": { "type": "number" },
+        "cohortPriceMonthly": { "type": "number" },
+        "announcementBanner": { "type": "string", "maxLength": 240 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dailySpeakingLimitMinutes",
+        "dailySpeakingLimitSessions",
+        "allowNewSignups",
+        "starterPriceMonthly",
+        "proPriceMonthly",
+        "cohortPriceMonthly",
+        "announcementBanner",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AiUsageLog": {
+      "title": "AiUsageLog",
+      "description": "AI API usage record for admin monitoring.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "feature": {
+          "type": "string",
+          "enum": ["coach_chat", "coach_summary", "coach_tts", "coach_transcribe", "writing_review", "quiz_gen"]
+        },
+        "model": { "type": "string", "maxLength": 60 },
+        "estimatedTokens": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "feature", "model", "estimatedTokens", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "AdminRecord" },
+      "description": "Admin role allowlist."
+    },
+    "/teachers/{uid}": {
+      "schema": { "$ref": "TeacherRecord" },
+      "description": "Teacher role allowlist."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "User profiles and progress metrics (PII protected)."
+    },
+    "/lessons/{lessonId}": {
+      "schema": { "$ref": "Lesson" },
+      "description": "CEFR learning modules and quizzes."
+    },
+    "/lessonProgress/{progressId}": {
+      "schema": { "$ref": "LessonProgress" },
+      "description": "Per-student lesson completion records."
+    },
+    "/speakingSessions/{sessionId}": {
+      "schema": { "$ref": "SpeakingSession" },
+      "description": "AI Speaking Coach sessions."
+    },
+    "/speakingSessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "SpeakingMessage" },
+      "description": "Individual messages inside a speaking session."
+    },
+    "/writingSubmissions/{submissionId}": {
+      "schema": { "$ref": "WritingSubmission" },
+      "description": "Student writing practice and teacher grading."
+    },
+    "/assignments/{assignmentId}": {
+      "schema": { "$ref": "Assignment" },
+      "description": "Teacher assignments."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "ActivityItem" },
+      "description": "Student learning activity feed."
+    },
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "PlatformConfig" },
+      "description": "Global platform configuration."
+    },
+    "/aiUsageLogs/{logId}": {
+      "schema": { "$ref": "AiUsageLog" },
+      "description": "AI usage telemetry for administrators."
+    }
+  }
+}
