@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, CheckCircle2, Mail, X } from 'lucide-react';
 import { useAuth } from './AuthContext';
+import { activeFirebaseConfig } from '../lib/firebase';
 import { CefrLevel, CEFR_LEVELS } from '../types/fluentra';
 
 type AuthMode = 'login' | 'register' | 'reset';
@@ -15,6 +16,16 @@ interface AuthModalProps {
 
 function formatAuthError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes('auth/unauthorized-domain')) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Domain "${host}" is not authorized for Firebase project "${activeFirebaseConfig.projectId}" (authDomain: ${activeFirebaseConfig.authDomain}). Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains for "${activeFirebaseConfig.projectId}".`;
+  }
+  if (raw.includes('auth/popup-blocked')) {
+    return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+  }
+  if (raw.includes('auth/cancelled-popup-request')) {
+    return 'Another sign-in popup is already open. Please complete or close it and try again.';
+  }
   if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password') || raw.includes('auth/user-not-found')) {
     return 'Invalid email or password. Please try again.';
   }

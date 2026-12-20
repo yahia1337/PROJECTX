@@ -1,12 +1,41 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import appletFirebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
+const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim();
+const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim();
+const envAppId = import.meta.env.VITE_FIREBASE_APP_ID?.trim();
+
+const hasCustomEnvConfig = Boolean(envApiKey && envAuthDomain && envProjectId && envAppId);
+
+const resolvedFirebaseConfig = hasCustomEnvConfig
+  ? {
+      apiKey: envApiKey,
+      authDomain: envAuthDomain,
+      projectId: envProjectId,
+      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || `${envProjectId}.firebasestorage.app`,
+      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || '',
+      appId: envAppId,
+    }
+  : appletFirebaseConfig;
+
+const resolvedDatabaseId = hasCustomEnvConfig
+  ? import.meta.env.VITE_FIREBASE_DATABASE_ID?.trim() || '(default)'
+  : appletFirebaseConfig.firestoreDatabaseId;
+
+const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
+
+export const activeFirebaseConfig = {
+  projectId: resolvedFirebaseConfig.projectId,
+  authDomain: resolvedFirebaseConfig.authDomain,
+};
+
+export const db = getFirestore(app, resolvedDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
