@@ -111,6 +111,8 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
 
   const skillData = [
     { skill: 'Grammar', score: Math.round(profile?.grammarAccuracy || 0) },
+    { skill: 'Fluency', score: Math.round(profile?.fluencyScore || 0) },
+    { skill: 'Pronunciation', score: Math.round(profile?.pronunciationScore || 0) },
     { skill: 'Reading', score: Math.round(profile?.readingScore || 0) },
     { skill: 'Writing', score: Math.round(profile?.writingScore || 0) },
     { skill: 'Quizzes', score: Math.round(profile?.avgQuizScore || 0) },
@@ -127,11 +129,11 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
 
   const dailyChallenges = [
     {
-      title: 'Complete one speaking exchange',
+      title: 'Practice live speaking (15 min goal)',
       xp: 40,
       done: (profile?.speakingMinutesToday ?? 0) > 0,
       action: () => onNavigate('coach'),
-      cta: 'Practice',
+      cta: 'Speak',
     },
     {
       title: 'Finish one CEFR lesson quiz',

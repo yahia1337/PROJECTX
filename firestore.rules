@@ -100,8 +100,10 @@ service cloud.firestore {
           'uid', 'displayName', 'email', 'avatarUrl', 'role', 'cefrLevel',
           'dailyGoalMinutes', 'xp', 'streakDays', 'lastActiveDate',
           'completedLessonsCount', 'vocabularyLearnedCount',
-          'speakingSessionsCount', 'speakingMinutesToday', 'speakingMinutesDate',
-          'avgQuizScore', 'grammarAccuracy', 'readingScore', 'writingScore',
+          'speakingSessionsCount', 'speakingMinutesToday', 'speakingSecondsToday',
+          'speakingMinutesDate', 'avgQuizScore', 'grammarAccuracy',
+          'pronunciationScore', 'fluencyScore', 'vocabularyScore',
+          'comprehensionScore', 'readingScore', 'writingScore',
           'subscriptionPlan', 'bio', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
@@ -118,9 +120,14 @@ service cloud.firestore {
         isValidOptionalNumber(data, 'vocabularyLearnedCount', 0, 100000) &&
         isValidOptionalNumber(data, 'speakingSessionsCount', 0, 100000) &&
         isValidOptionalNumber(data, 'speakingMinutesToday', 0, 1440) &&
+        isValidOptionalNumber(data, 'speakingSecondsToday', 0, 86400) &&
         isValidOptionalString(data, 'speakingMinutesDate', 20) &&
         isValidOptionalNumber(data, 'avgQuizScore', 0, 100) &&
         isValidOptionalNumber(data, 'grammarAccuracy', 0, 100) &&
+        isValidOptionalNumber(data, 'pronunciationScore', 0, 100) &&
+        isValidOptionalNumber(data, 'fluencyScore', 0, 100) &&
+        isValidOptionalNumber(data, 'vocabularyScore', 0, 100) &&
+        isValidOptionalNumber(data, 'comprehensionScore', 0, 100) &&
         isValidOptionalNumber(data, 'readingScore', 0, 100) &&
         isValidOptionalNumber(data, 'writingScore', 0, 100) &&
         data.subscriptionPlan in ['free', 'pro', 'cohort'] &&
@@ -184,8 +191,10 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'userId', 'coachId', 'coachName', 'scenarioTitle', 'cefrLevel',
-          'status', 'messageCount', 'durationSeconds', 'overallScore',
-          'grammarAccuracy', 'summary', 'strengths', 'focusAreas',
+          'mode', 'status', 'messageCount', 'durationSeconds', 'overallScore',
+          'grammarAccuracy', 'pronunciationScore', 'fluencyScore',
+          'vocabularyScore', 'comprehensionScore', 'correctionsCount',
+          'recommendedNextTopic', 'summary', 'strengths', 'focusAreas',
           'xpEarned', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
@@ -193,11 +202,18 @@ service cloud.firestore {
         data.coachName is string && data.coachName.size() <= 60 &&
         data.scenarioTitle is string && data.scenarioTitle.size() <= 120 &&
         isValidCefr(data.cefrLevel) &&
+        (!('mode' in data) || data.mode in ['live_voice', 'text_chat']) &&
         data.status in ['active', 'completed'] &&
         data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 500 &&
         data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 14400 &&
         data.overallScore is number && data.overallScore >= 0 && data.overallScore <= 100 &&
         data.grammarAccuracy is number && data.grammarAccuracy >= 0 && data.grammarAccuracy <= 100 &&
+        isValidOptionalNumber(data, 'pronunciationScore', 0, 100) &&
+        isValidOptionalNumber(data, 'fluencyScore', 0, 100) &&
+        isValidOptionalNumber(data, 'vocabularyScore', 0, 100) &&
+        isValidOptionalNumber(data, 'comprehensionScore', 0, 100) &&
+        isValidOptionalNumber(data, 'correctionsCount', 0, 200) &&
+        isValidOptionalString(data, 'recommendedNextTopic', 160) &&
         isValidOptionalString(data, 'summary', 1500) &&
         isValidStringList(data, 'strengths', 6) &&
         isValidStringList(data, 'focusAreas', 6) &&
@@ -302,7 +318,7 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'feature', 'model', 'estimatedTokens', 'createdAt']) &&
         data.keys().hasOnly(['userId', 'feature', 'model', 'estimatedTokens', 'createdAt']) &&
         isValidId(data.userId) &&
-        data.feature in ['coach_chat', 'coach_summary', 'coach_tts', 'coach_transcribe', 'writing_review', 'quiz_gen'] &&
+        data.feature in ['coach_live', 'coach_chat', 'coach_summary', 'coach_tts', 'coach_transcribe', 'writing_review', 'quiz_gen'] &&
         data.model is string && data.model.size() <= 60 &&
         data.estimatedTokens is int && data.estimatedTokens >= 1 && data.estimatedTokens <= 200000 &&
         data.createdAt is timestamp;
@@ -352,8 +368,9 @@ service cloud.firestore {
               'displayName', 'avatarUrl', 'cefrLevel', 'dailyGoalMinutes', 'bio',
               'xp', 'streakDays', 'lastActiveDate', 'completedLessonsCount',
               'vocabularyLearnedCount', 'speakingSessionsCount',
-              'speakingMinutesToday', 'speakingMinutesDate',
-              'avgQuizScore', 'grammarAccuracy', 'readingScore', 'writingScore',
+              'speakingMinutesToday', 'speakingSecondsToday', 'speakingMinutesDate',
+              'avgQuizScore', 'grammarAccuracy', 'pronunciationScore', 'fluencyScore',
+              'vocabularyScore', 'comprehensionScore', 'readingScore', 'writingScore',
               'updatedAt'
             ])
           )
@@ -427,8 +444,10 @@ service cloud.firestore {
             existing().userId == request.auth.uid &&
             existing().status == 'active' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'messageCount', 'durationSeconds', 'overallScore',
-              'grammarAccuracy', 'summary', 'strengths', 'focusAreas',
+              'cefrLevel', 'status', 'messageCount', 'durationSeconds', 'overallScore',
+              'grammarAccuracy', 'pronunciationScore', 'fluencyScore',
+              'vocabularyScore', 'comprehensionScore', 'correctionsCount',
+              'recommendedNextTopic', 'summary', 'strengths', 'focusAreas',
               'xpEarned', 'updatedAt'
             ])
           )

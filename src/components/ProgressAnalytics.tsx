@@ -65,12 +65,19 @@ export function ProgressAnalytics() {
       ? Math.round(sessions.reduce((sum, s) => sum + (s.overallScore || 0), 0) / sessions.length)
       : 0;
 
+  const avgField = (key: 'pronunciationScore' | 'fluencyScore' | 'vocabularyScore' | 'comprehensionScore' | 'grammarAccuracy') => {
+    const valid = sessions.filter((s) => typeof s[key] === 'number' && (s[key] ?? 0) > 0);
+    if (valid.length === 0) return 0;
+    return Math.round(valid.reduce((sum, s) => sum + (s[key] || 0), 0) / valid.length);
+  };
+
   const radarData = [
-    { subject: 'Grammar', score: Math.round(profile?.grammarAccuracy || 0) },
+    { subject: 'Pronunciation', score: Math.round(profile?.pronunciationScore || avgField('pronunciationScore')) },
+    { subject: 'Fluency', score: Math.round(profile?.fluencyScore || avgField('fluencyScore')) },
+    { subject: 'Grammar', score: Math.round(profile?.grammarAccuracy || avgField('grammarAccuracy')) },
+    { subject: 'Vocabulary', score: Math.round(profile?.vocabularyScore || avgField('vocabularyScore')) },
+    { subject: 'Comprehension', score: Math.round(profile?.comprehensionScore || avgField('comprehensionScore')) },
     { subject: 'Speaking', score: speakingAvg },
-    { subject: 'Reading', score: Math.round(profile?.readingScore || 0) },
-    { subject: 'Writing', score: Math.round(profile?.writingScore || 0) },
-    { subject: 'Quizzes', score: Math.round(profile?.avgQuizScore || 0) },
   ];
 
   const quizBars = lessons.slice(0, 8).map((l) => ({
@@ -167,8 +174,10 @@ export function ProgressAnalytics() {
               <thead>
                 <tr className="border-b border-slate-800 text-xs text-slate-400">
                   <th className="py-2.5 pr-4 font-medium">Scenario</th>
-                  <th className="py-2.5 pr-4 font-medium">Coach</th>
+                  <th className="py-2.5 pr-4 font-medium">Teacher</th>
                   <th className="py-2.5 pr-4 font-medium">Level</th>
+                  <th className="py-2.5 pr-4 font-medium">Pronun.</th>
+                  <th className="py-2.5 pr-4 font-medium">Fluency</th>
                   <th className="py-2.5 pr-4 font-medium">Grammar</th>
                   <th className="py-2.5 pr-4 font-medium">Overall</th>
                   <th className="py-2.5 font-medium">Status</th>
@@ -180,6 +189,12 @@ export function ProgressAnalytics() {
                     <td className="py-3 pr-4 text-white font-medium">{s.scenarioTitle}</td>
                     <td className="py-3 pr-4 text-slate-300">{s.coachName}</td>
                     <td className="py-3 pr-4 text-slate-400">{s.cefrLevel}</td>
+                    <td className="py-3 pr-4 text-slate-300 tabular-nums">
+                      {s.pronunciationScore ? `${Math.round(s.pronunciationScore)}%` : '—'}
+                    </td>
+                    <td className="py-3 pr-4 text-slate-300 tabular-nums">
+                      {s.fluencyScore ? `${Math.round(s.fluencyScore)}%` : '—'}
+                    </td>
                     <td className="py-3 pr-4 text-slate-300 tabular-nums">{Math.round(s.grammarAccuracy)}%</td>
                     <td className="py-3 pr-4 text-sky-300 tabular-nums">{Math.round(s.overallScore)}%</td>
                     <td className="py-3 text-xs capitalize text-slate-400">{s.status}</td>

@@ -2,7 +2,14 @@ import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
 
 export async function logAiUsage(
-  feature: 'coach_chat' | 'coach_summary' | 'coach_tts' | 'coach_transcribe' | 'writing_review' | 'quiz_gen',
+  feature:
+    | 'coach_live'
+    | 'coach_chat'
+    | 'coach_summary'
+    | 'coach_tts'
+    | 'coach_transcribe'
+    | 'writing_review'
+    | 'quiz_gen',
   model: string,
   estimatedTokens: number
 ): Promise<void> {

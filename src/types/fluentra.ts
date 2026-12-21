@@ -29,9 +29,14 @@ export interface UserProfile {
   vocabularyLearnedCount?: number;
   speakingSessionsCount?: number;
   speakingMinutesToday?: number;
+  speakingSecondsToday?: number;
   speakingMinutesDate?: string;
   avgQuizScore?: number;
   grammarAccuracy?: number;
+  pronunciationScore?: number;
+  fluencyScore?: number;
+  vocabularyScore?: number;
+  comprehensionScore?: number;
   readingScore?: number;
   writingScore?: number;
   subscriptionPlan: SubscriptionPlan;
@@ -91,10 +96,30 @@ export interface VocabularySuggestion {
   example: string;
 }
 
+export interface SpeakingSkillScores {
+  pronunciation: number;
+  fluency: number;
+  grammar: number;
+  vocabulary: number;
+  comprehension: number;
+}
+
+export interface LiveCoachingTurnFeedback {
+  turnId: string;
+  studentText: string;
+  scores: SpeakingSkillScores;
+  corrections: GrammarCorrection[];
+  vocabularySuggestions: VocabularySuggestion[];
+  pronunciationTip: string;
+  encouragement: string;
+  xpAwarded: number;
+}
+
 export interface CoachMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  interrupted?: boolean;
   corrections?: GrammarCorrection[];
   vocabularySuggestions?: VocabularySuggestion[];
   pronunciationTip?: string;
@@ -110,11 +135,18 @@ export interface SpeakingSessionRecord {
   coachName: string;
   scenarioTitle: string;
   cefrLevel: CefrLevel;
+  mode?: 'live_voice' | 'text_chat';
   status: 'active' | 'completed';
   messageCount: number;
   durationSeconds: number;
   overallScore: number;
   grammarAccuracy: number;
+  pronunciationScore?: number;
+  fluencyScore?: number;
+  vocabularyScore?: number;
+  comprehensionScore?: number;
+  correctionsCount?: number;
+  recommendedNextTopic?: string;
   summary?: string;
   strengths?: string[];
   focusAreas?: string[];
@@ -181,11 +213,26 @@ export interface PlatformConfig {
 export interface AiUsageLogRecord {
   id: string;
   userId: string;
-  feature: 'coach_chat' | 'coach_summary' | 'coach_tts' | 'coach_transcribe' | 'writing_review' | 'quiz_gen';
+  feature:
+    | 'coach_live'
+    | 'coach_chat'
+    | 'coach_summary'
+    | 'coach_tts'
+    | 'coach_transcribe'
+    | 'writing_review'
+    | 'quiz_gen';
   model: string;
   estimatedTokens: number;
   createdAt?: unknown;
 }
+
+export type ScenarioCategory =
+  | 'Interviews'
+  | 'Travel'
+  | 'Daily Life'
+  | 'Business'
+  | 'Storytelling'
+  | 'Free Talk';
 
 export interface CoachPersona {
   id: string;
@@ -201,8 +248,10 @@ export interface CoachPersona {
 
 export interface RoleplayScenario {
   id: string;
+  category: ScenarioCategory;
   title: string;
   context: string;
+  missionGoal: string;
   prompt: string;
   recommendedLevel: CefrLevel;
   openingLine: string;
@@ -267,81 +316,151 @@ export const AI_COACHES: CoachPersona[] = [
   {
     id: 'elena',
     name: 'Elena',
-    role: 'Fluency & Clarity Coach',
-    accent: 'Neutral British-International',
+    role: 'Fluency & Clarity Teacher',
+    accent: 'Natural American English · Warm',
     voice: 'Kore',
-    style: 'Warm, articulate, encouraging British-international English coach',
+    style: 'Warm, patient, natural American English teacher with clear enunciation',
     avatarUrl: '/src/assets/images/coach_avatar_elena_1797688315243.jpg',
-    specialty: 'Everyday fluency, nuanced phrasing & interview confidence',
+    specialty: 'Real-time fluency, natural phrasing, pronunciation & interviews',
     personaPrompt:
-      'You are Elena, a warm and articulate conversation partner who gently polishes phrasing without breaking conversational momentum.',
+      'You are Elena, a warm, encouraging American English teacher who genuinely listens, responds with natural US phrasing, and gently models better grammar without breaking the flow.',
   },
   {
     id: 'marcus',
     name: 'Marcus',
-    role: 'Executive & Business Coach',
-    accent: 'North American Executive',
+    role: 'Business & Interview Coach',
+    accent: 'Natural American English · Crisp',
     voice: 'Charon',
-    style: 'Calm, confident, crisp executive communication coach',
+    style: 'Calm, confident, crisp American English executive coach',
     avatarUrl: '/src/assets/images/coach_avatar_marcus_1797688315744.jpg',
-    specialty: 'Presentations, stakeholder meetings & persuasive negotiations',
+    specialty: 'Job interviews, presentations, meetings & confident negotiations',
     personaPrompt:
-      'You are Marcus, a calm, thoughtful executive communication coach who speaks like a sharp colleague preparing the learner for high-stakes conversations.',
+      'You are Marcus, a supportive, sharp American English executive teacher who coaches learners like a trusted mentor preparing them for real-world career conversations.',
   },
   {
     id: 'aria',
     name: 'Aria',
-    role: 'Travel & Culture Partner',
-    accent: 'Contemporary Global English',
+    role: 'Everyday & Storytelling Guide',
+    accent: 'Natural American English · Lively',
     voice: 'Zephyr',
-    style: 'Friendly, lively, curious everyday conversation partner',
+    style: 'Friendly, expressive, energetic everyday American English teacher',
     avatarUrl: '/src/assets/images/coach_avatar_aria_1797688316239.jpg',
-    specialty: 'Social storytelling, idioms, cafes, airports & spontaneous small talk',
+    specialty: 'Storytelling, travel adventures, idioms & relaxed daily small talk',
     personaPrompt:
-      'You are Aria, a curious, relaxed friend who loves sharing stories about travel, food, design, and everyday culture while using natural modern English.',
+      'You are Aria, an upbeat American English teacher who loves hearing stories, asks curious follow-up questions, and teaches natural American expressions organically.',
   },
+];
+
+export const SCENARIO_CATEGORIES: Array<'All' | ScenarioCategory> = [
+  'All',
+  'Interviews',
+  'Travel',
+  'Daily Life',
+  'Business',
+  'Storytelling',
+  'Free Talk',
 ];
 
 export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
   {
     id: 'coffee-chat',
+    category: 'Daily Life',
     title: 'Morning Coffee & Small Talk',
-    context: 'Casual conversation with a new coworker before a team stand-up.',
-    prompt: 'Keep it relaxed, natural, and warm. Ask about weekend plans and favorite local spots.',
+    context: 'Casual chat with a friendly American coworker before the morning meeting.',
+    missionGoal: 'Share how your week is going and ask one natural follow-up question.',
+    prompt: 'Keep it relaxed, warm, and natural. Talk about mornings, routines, favorite coffee spots, or weekend plans.',
     recommendedLevel: 'A2',
-    openingLine: "Hey! Good morning — looks like we both needed coffee before the meeting. How's your week shaping up so far?",
+    openingLine: "Hey! Good morning — looks like we both needed coffee before the meeting. How's your week going so far?",
+  },
+  {
+    id: 'daily-errands',
+    category: 'Daily Life',
+    title: 'Neighborhood & Weekend Plans',
+    context: 'Talking with a neighbor about weekend activities and local places.',
+    missionGoal: 'Describe your weekend plans clearly using time words and natural verbs.',
+    prompt: 'Be warm and curious. Explore hobbies, food, weather, and simple everyday plans without sounding textbook-like.',
+    recommendedLevel: 'A1',
+    openingLine: 'Hi there! It is such a nice day outside. What do you like to do on the weekend?',
   },
   {
     id: 'job-interview',
-    title: 'Product Role Interview',
-    context: 'Behavioral interview for an international company.',
-    prompt: 'Act as a thoughtful hiring manager asking follow-up questions about problem-solving and teamwork.',
+    category: 'Interviews',
+    title: 'Job Interview Practice',
+    context: 'Realistic behavioral interview with an American hiring manager.',
+    missionGoal: 'Explain one achievement clearly and describe what you learned from it.',
+    prompt: 'Act as a supportive hiring manager. Ask sharp, varied behavioral questions about teamwork, challenges, and strengths without repeating questions.',
     recommendedLevel: 'B2',
-    openingLine: "Thanks for joining today. To start us off, could you walk me through a project you're particularly proud of and what role you played?",
+    openingLine: "Thanks so much for making time today! To kick things off, could you tell me about a project you're proud of and what made it meaningful to you?",
   },
   {
     id: 'hotel-checkin',
-    title: 'Boutique Hotel Check-In',
-    context: 'Arriving late in London with a room preference question.',
-    prompt: 'Play a helpful hotel receptionist assisting with check-in, breakfast times, and local transit.',
+    category: 'Travel',
+    title: 'Hotel Check-In & Local Tips',
+    context: 'Arriving in Chicago and asking about your room, breakfast, and neighborhood.',
+    missionGoal: 'Complete check-in smoothly and ask two helpful questions about your stay.',
+    prompt: 'Act as a friendly American front-desk host helping a traveler check in, adjust room preferences, and discover nearby food or transit.',
     recommendedLevel: 'A1',
-    openingLine: 'Good evening and welcome to the Mercer House! Do you have a reservation under your name today?',
-  },
-  {
-    id: 'client-negotiation',
-    title: 'Scope & Timeline Negotiation',
-    context: 'Discussing deliverables and deadlines with an overseas client.',
-    prompt: 'Play a pragmatic client who values quality and wants clarity on milestones and trade-offs.',
-    recommendedLevel: 'C1',
-    openingLine: "I reviewed your proposal last night. The direction looks sharp, though our leadership is hoping to pull the launch forward by two weeks — what's your honest read on that?",
+    openingLine: 'Welcome to the Lakeview Hotel! I am happy to help you check in. Can I have your name, please?',
   },
   {
     id: 'travel-rebooking',
+    category: 'Travel',
     title: 'Airport Flight Rebooking',
-    context: 'Handling a missed connection calmly at an international gate desk.',
-    prompt: 'Play a busy but supportive airline agent helping explore alternative routes and seat options.',
+    context: 'Handling a delayed connection calmly at an international gate desk.',
+    missionGoal: 'Explain your travel urgency and agree on a practical new flight option.',
+    prompt: 'Play a helpful, realistic airline agent working through alternative flights, seat options, baggage, and meal vouchers.',
     recommendedLevel: 'B1',
-    openingLine: "I see your connection to Amsterdam was delayed. Let me pull up your booking — do you prefer arriving tonight with a stopover, or taking the first direct flight tomorrow morning?",
+    openingLine: "Hey, I'm really sorry about that delay to Denver. Let me pull up your ticket — would you rather leave tonight with a quick stop, or grab the first direct flight tomorrow morning?",
+  },
+  {
+    id: 'business-standup',
+    category: 'Business',
+    title: 'Team Stand-Up & Update',
+    context: 'Giving a concise project status update to a cross-functional US team.',
+    missionGoal: 'Summarize progress, flag one blocker, and propose a realistic next step.',
+    prompt: 'Act as an encouraging product lead running a morning sync. Probe gently for clarity on priorities, timelines, and collaboration.',
+    recommendedLevel: 'B2',
+    openingLine: "Morning! Glad we could sync up quickly. How's everything moving along on your side this week, and is anything slowing you down?",
+  },
+  {
+    id: 'client-negotiation',
+    category: 'Business',
+    title: 'Scope & Timeline Negotiation',
+    context: 'Discussing deliverables and deadlines diplomatically with a US client.',
+    missionGoal: 'Push back politely on an aggressive deadline while protecting trust.',
+    prompt: 'Play a pragmatic client who values quality and listens well when trade-offs are explained clearly and professionally.',
+    recommendedLevel: 'C1',
+    openingLine: "I looked over the proposal last night — really strong direction. Our leadership is hoping to move launch up by two weeks, though. What's your honest take on that?",
+  },
+  {
+    id: 'storytelling-adventure',
+    category: 'Storytelling',
+    title: 'Unforgettable Trip Story',
+    context: 'Sharing a memorable travel surprise or funny moment with a friend.',
+    missionGoal: 'Tell a story with a clear beginning, twist, and ending using vivid details.',
+    prompt: 'React genuinely with curiosity and warmth! Ask vivid follow-ups about what happened next, how it felt, and what surprised them.',
+    recommendedLevel: 'B1',
+    openingLine: "I love hearing real travel stories! Tell me about a trip or outing that didn't go quite as planned — what happened?",
+  },
+  {
+    id: 'storytelling-turning-point',
+    category: 'Storytelling',
+    title: 'A Decision That Changed Everything',
+    context: 'Deep reflective storytelling about a turning point in work or life.',
+    missionGoal: 'Use rich narrative tenses and reflective phrasing to share a personal lesson.',
+    prompt: 'Be an attentive, thoughtful listener. Draw out reflection, emotion, and nuance without lecturing or repeating questions.',
+    recommendedLevel: 'C1',
+    openingLine: "Sometimes one small decision quietly changes our whole direction. Is there a moment like that in your life that still stands out to you?",
+  },
+  {
+    id: 'free-talk',
+    category: 'Free Talk',
+    title: 'Open Conversation with Your Teacher',
+    context: 'Follow your curiosity on any topic — movies, tech, habits, culture, or goals.',
+    missionGoal: 'Keep a natural, back-and-forth conversation going for 5+ turns.',
+    prompt: 'Be an engaging, spontaneous American English teacher who picks up on the learner interests and guides a lively, varied conversation.',
+    recommendedLevel: 'B1',
+    openingLine: "Hey, great to talk with you today! We can chat about literally anything you're into — what's been on your mind lately?",
   },
 ];
 
@@ -369,7 +488,7 @@ export const WRITING_PROMPTS: Array<{ title: string; level: CefrLevel; prompt: s
 ];
 
 export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
-  dailySpeakingLimitMinutes: 30,
+  dailySpeakingLimitMinutes: 15,
   dailySpeakingLimitSessions: 12,
   allowNewSignups: true,
   starterPriceMonthly: 0,
