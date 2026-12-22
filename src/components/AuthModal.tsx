@@ -1,11 +1,30 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, CheckCircle2, Mail, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Mail, ShieldCheck, X } from 'lucide-react';
+import {
+  getMultiFactorResolver,
+  MultiFactorError,
+  MultiFactorResolver,
+  TotpMultiFactorGenerator,
+} from 'firebase/auth';
 import { useAuth } from './AuthContext';
-import { activeFirebaseConfig } from '../lib/firebase';
+import { activeFirebaseConfig, auth } from '../lib/firebase';
 import { CefrLevel, CEFR_LEVELS } from '../types/fluentra';
+import { isCommonWeakPassword, sanitizeText } from '../lib/sanitize';
 
-type AuthMode = 'login' | 'register' | 'reset';
+type AuthMode = 'login' | 'register' | 'reset' | 'mfa';
+
+function evaluatePasswordStrength(pw: string): { score: number; label: string; color: string } {
+  let score = 0;
+  if (pw.length >= 8) score += 1;
+  if (/[A-Za-z]/.test(pw) && /\d/.test(pw)) score += 1;
+  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 1;
+  if (/[^A-Za-z0-9]/.test(pw) || pw.length >= 12) score += 1;
+  if (score <= 1) return { score: Math.max(pw ? 1 : 0, score), label: 'Weak', color: 'bg-rose-400' };
+  if (score === 2) return { score, label: 'Fair', color: 'bg-amber-400' };
+  if (score === 3) return { score, label: 'Strong', color: 'bg-sky-400' };
+  return { score, label: 'Very Strong', color: 'bg-emerald-400' };
+}
 
 interface AuthModalProps {
   open: boolean;
@@ -33,7 +52,10 @@ function formatAuthError(err: unknown): string {
     return 'An account already exists with this email. Try signing in instead.';
   }
   if (raw.includes('auth/weak-password')) {
-    return 'Password should be at least 6 characters long.';
+    return 'Password should be at least 8 characters and include letters and numbers.';
+  }
+  if (raw.includes('auth/invalid-verification-code')) {
+    return 'That 6-digit verification code is incorrect. Please check your authenticator app.';
   }
   if (raw.includes('auth/popup-closed-by-user')) {
     return 'Sign-in window was closed before completing.';
@@ -44,7 +66,7 @@ function formatAuthError(err: unknown): string {
   if (raw.includes('auth/too-many-requests')) {
     return 'Too many attempts. Please wait a minute and try again.';
   }
-  return raw;
+  return 'Unable to complete sign-in right now. Please check your details and try again.';
 }
 
 export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: AuthModalProps) {
@@ -54,14 +76,52 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [cefrLevel, setCefrLevel] = useState<CefrLevel>('B1');
+  const [mfaResolver, setMfaResolver] = useState<MultiFactorResolver | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockoutUntil, setLockoutUntil] = useState(0);
+  const [lockoutRemainingSec, setLockoutRemainingSec] = useState(0);
+  const pwStrength = evaluatePasswordStrength(password);
+
+  useEffect(() => {
+    if (!lockoutUntil) {
+      setLockoutRemainingSec(0);
+      return;
+    }
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000));
+      setLockoutRemainingSec(rem);
+      if (rem === 0) {
+        setLockoutUntil(0);
+        setFailedAttempts(0);
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutUntil]);
+
+  const registerFailedAttempt = () => {
+    setFailedAttempts((prev) => {
+      const next = prev + 1;
+      if (next >= 5) {
+        setLockoutUntil(Date.now() + 30_000);
+      }
+      return next;
+    });
+  };
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
     setError('');
     setNotice('');
+    if (next !== 'mfa') {
+      setMfaResolver(null);
+      setMfaCode('');
+    }
   };
 
   const handleGoogle = async () => {
@@ -73,7 +133,15 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
       onSuccess();
       onClose();
     } catch (err) {
-      setError(formatAuthError(err));
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/multi-factor-auth-required') {
+        const resolver = getMultiFactorResolver(auth, err as MultiFactorError);
+        setMfaResolver(resolver);
+        setMode('mfa');
+        setNotice('Enter the 6-digit code from your authenticator app to finish signing in.');
+      } else {
+        setError(formatAuthError(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -84,7 +152,48 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
     setError('');
     setNotice('');
 
-    if (!email.trim() || !email.includes('@')) {
+    if (mode === 'mfa') {
+      if (!mfaResolver) {
+        switchMode('login');
+        return;
+      }
+      const cleanCode = mfaCode.replace(/\D/g, '');
+      if (cleanCode.length !== 6) {
+        setError('Please enter the 6-digit code from your authenticator app.');
+        return;
+      }
+      const totpHint = mfaResolver.hints.find(
+        (h) => h.factorId === TotpMultiFactorGenerator.FACTOR_ID
+      );
+      if (!totpHint) {
+        setError('This account uses an unsupported second-factor method.');
+        return;
+      }
+      setBusy(true);
+      try {
+        const assertion = TotpMultiFactorGenerator.assertionForSignIn(totpHint.uid, cleanCode);
+        await mfaResolver.resolveSignIn(assertion);
+        setMfaResolver(null);
+        setMfaCode('');
+        onSuccess();
+        onClose();
+      } catch (err) {
+        setError(formatAuthError(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (lockoutRemainingSec > 0 && mode === 'login') {
+      setError(`Too many failed attempts. Please wait ${lockoutRemainingSec}s before trying again.`);
+      return;
+    }
+
+    const cleanEmail = sanitizeText(email, 160).toLowerCase();
+    const cleanName = sanitizeText(name, 80);
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError('Please enter a valid email address.');
       return;
     }
@@ -94,12 +203,16 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
         setError('New student registrations are currently paused by the administrator.');
         return;
       }
-      if (name.trim().length < 2) {
+      if (cleanName.length < 2) {
         setError('Please enter your full name.');
         return;
       }
-      if (password.length < 6) {
-        setError('Password must be at least 6 characters.');
+      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        setError('Password must be at least 8 characters and include both letters and numbers.');
+        return;
+      }
+      if (isCommonWeakPassword(password)) {
+        setError('That password is too common. Please choose a stronger, unique password.');
         return;
       }
     }
@@ -112,19 +225,30 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
     setBusy(true);
     try {
       if (mode === 'login') {
-        await signInEmail(email, password);
+        await signInEmail(cleanEmail, password);
+        setFailedAttempts(0);
+        setLockoutUntil(0);
         onSuccess();
         onClose();
       } else if (mode === 'register') {
-        await registerEmail(name, email, password, cefrLevel);
+        await registerEmail(cleanName, cleanEmail, password, cefrLevel);
         setNotice('Account created. We sent a verification link to your inbox — check your email to activate full cloud sync.');
         onSuccess();
       } else {
-        await sendResetEmail(email);
-        setNotice('Password reset instructions have been sent to your email.');
+        await sendResetEmail(cleanEmail);
+        setNotice('If an account exists for that email, password reset instructions have been sent.');
       }
     } catch (err) {
-      setError(formatAuthError(err));
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/multi-factor-auth-required') {
+        const resolver = getMultiFactorResolver(auth, err as MultiFactorError);
+        setMfaResolver(resolver);
+        setMode('mfa');
+        setNotice('Enter the 6-digit code from your authenticator app to finish signing in.');
+      } else {
+        if (mode === 'login') registerFailedAttempt();
+        setError(formatAuthError(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -137,7 +261,7 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040610]/80 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#040610]/80 backdrop-blur-md overflow-y-auto"
           onClick={onClose}
         >
           <motion.div
@@ -145,7 +269,7 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-md rounded-2xl bg-[#0c1229] border border-slate-700/60 p-7 relative shadow-2xl"
+            className="w-full max-w-md max-h-[92dvh] overflow-y-auto my-auto rounded-2xl bg-[#0c1229] border border-slate-700/60 p-5 sm:p-7 relative shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -162,15 +286,17 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
                 {mode === 'login' && 'Welcome back'}
                 {mode === 'register' && 'Create your learning space'}
                 {mode === 'reset' && 'Reset your password'}
+                {mode === 'mfa' && 'Two-factor verification'}
               </h2>
               <p className="text-sm text-slate-400 mt-1">
                 {mode === 'login' && 'Sign in to continue your CEFR journey and speaking sessions.'}
                 {mode === 'register' && 'Start practicing with AI coaches and tracked progress.'}
                 {mode === 'reset' && 'Enter your email and we will send a recovery link.'}
+                {mode === 'mfa' && 'Enter the 6-digit code generated by your authenticator app.'}
               </p>
             </div>
 
-            {mode !== 'reset' && (
+            {mode !== 'reset' && mode !== 'mfa' && (
               <>
                 <button
                   type="button"
@@ -213,6 +339,7 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">Full name</label>
                   <input
                     type="text"
+                    autoComplete="name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Maya Patel"
@@ -223,42 +350,80 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">Email address</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#080d20] border border-slate-700/80 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500 transition-colors"
-                  maxLength={160}
-                  required
-                />
-              </div>
-
-              {mode !== 'reset' && (
+              {mode === 'mfa' ? (
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-medium text-slate-300">Password</label>
-                    {mode === 'login' && (
-                      <button
-                        type="button"
-                        onClick={() => switchMode('reset')}
-                        className="text-xs text-violet-300 hover:text-violet-200 transition-colors"
-                      >
-                        Forgot password?
-                      </button>
-                    )}
-                  </div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    6-digit verification code
+                  </label>
                   <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="At least 6 characters"
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#080d20] border border-slate-700/80 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500 transition-colors"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    className="w-full px-3.5 py-3 rounded-lg bg-[#080d20] border border-slate-700/80 text-center font-mono text-lg tracking-[0.35em] text-white placeholder-slate-500 focus:outline-none focus:border-violet-500 transition-colors"
+                    maxLength={6}
                     required
                   />
                 </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">Email address</label>
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#080d20] border border-slate-700/80 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500 transition-colors"
+                      maxLength={160}
+                      required
+                    />
+                  </div>
+
+                  {mode !== 'reset' && (
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-medium text-slate-300">Password</label>
+                        {mode === 'login' && (
+                          <button
+                            type="button"
+                            onClick={() => switchMode('reset')}
+                            className="text-xs text-violet-300 hover:text-violet-200 transition-colors"
+                          >
+                            Forgot password?
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="password"
+                        autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={mode === 'register' ? '8+ chars with letters & numbers' : 'Enter your password'}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#080d20] border border-slate-700/80 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500 transition-colors"
+                        required
+                      />
+                      {mode === 'register' && password.length > 0 && (
+                        <div className="mt-2 flex items-center gap-2">
+                          <div className="flex-1 grid grid-cols-4 gap-1">
+                            {[1, 2, 3, 4].map((step) => (
+                              <span
+                                key={step}
+                                className={`h-1 rounded-full transition-colors ${
+                                  pwStrength.score >= step ? pwStrength.color : 'bg-slate-800'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span className="text-[11px] text-slate-400">{pwStrength.label}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
 
               {mode === 'register' && (
@@ -293,20 +458,25 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || (lockoutRemainingSec > 0 && (mode === 'login' || mode === 'mfa'))}
                 className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-60"
               >
                 {mode === 'reset' && <Mail className="w-4 h-4" />}
+                {mode === 'mfa' && <ShieldCheck className="w-4 h-4" />}
                 <span>
-                  {busy
-                    ? 'Please wait...'
-                    : mode === 'login'
-                      ? 'Sign In'
-                      : mode === 'register'
-                        ? 'Create Account'
-                        : 'Send Reset Link'}
+                  {lockoutRemainingSec > 0 && (mode === 'login' || mode === 'mfa')
+                    ? `Wait ${lockoutRemainingSec}s to retry`
+                    : busy
+                      ? 'Please wait...'
+                      : mode === 'login'
+                        ? 'Sign In'
+                        : mode === 'register'
+                          ? 'Create Account'
+                          : mode === 'mfa'
+                            ? 'Verify & Sign In'
+                            : 'Send Reset Link'}
                 </span>
-                {!busy && mode !== 'reset' && <ArrowRight className="w-4 h-4" />}
+                {!busy && mode !== 'reset' && mode !== 'mfa' && <ArrowRight className="w-4 h-4" />}
               </button>
             </form>
 
@@ -327,7 +497,7 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
                   </button>
                 </>
               )}
-              {mode === 'reset' && (
+              {(mode === 'reset' || mode === 'mfa') && (
                 <button onClick={() => switchMode('login')} className="text-violet-300 hover:text-white font-medium">
                   Back to sign in
                 </button>

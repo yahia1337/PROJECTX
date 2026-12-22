@@ -21,6 +21,7 @@ export interface UserProfile {
   avatarUrl?: string;
   role: UserRole;
   cefrLevel: CefrLevel;
+  assignedTeacherId?: string;
   dailyGoalMinutes: number;
   xp: number;
   streakDays: number;
@@ -58,6 +59,7 @@ export interface LessonItem {
   description: string;
   cefrLevel: CefrLevel;
   category: SkillCategory;
+  courseId?: string;
   durationMinutes: number;
   difficultyOrder: number;
   xpReward: number;
@@ -74,6 +76,7 @@ export interface LessonProgressRecord {
   id: string;
   userId: string;
   lessonId: string;
+  courseId?: string;
   lessonTitle: string;
   cefrLevel: CefrLevel;
   category: string;
@@ -81,6 +84,36 @@ export interface LessonProgressRecord {
   quizScore: number;
   xpEarned: number;
   completedAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CourseRecord {
+  id: string;
+  title: string;
+  description: string;
+  cefrLevel: CefrLevel;
+  category: SkillCategory;
+  teacherId: string;
+  teacherName: string;
+  status: 'published' | 'draft' | 'archived';
+  maxStudents: number;
+  enrolledCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface EnrollmentRecord {
+  id: string;
+  studentId: string;
+  studentName: string;
+  studentCefr?: CefrLevel;
+  teacherId: string;
+  teacherName: string;
+  courseId: string;
+  courseTitle: string;
+  status: 'active' | 'completed' | 'dropped';
+  progressPercent: number;
+  createdAt?: unknown;
   updatedAt?: unknown;
 }
 
@@ -159,6 +192,8 @@ export interface WritingSubmissionRecord {
   id: string;
   userId: string;
   studentName: string;
+  courseId?: string;
+  assignmentId?: string;
   promptTitle: string;
   cefrLevel: CefrLevel;
   content: string;
@@ -177,6 +212,7 @@ export interface AssignmentRecord {
   id: string;
   title: string;
   description: string;
+  courseId?: string;
   lessonId?: string;
   cefrLevel: CefrLevel;
   category: string;
@@ -188,10 +224,28 @@ export interface AssignmentRecord {
   updatedAt?: unknown;
 }
 
+export interface AssignmentSubmissionRecord {
+  id: string;
+  assignmentId: string;
+  assignmentTitle: string;
+  courseId?: string;
+  studentId: string;
+  studentName: string;
+  teacherId: string;
+  cefrLevel: CefrLevel;
+  content: string;
+  wordCount: number;
+  status: 'submitted' | 'graded';
+  grade?: number;
+  feedback?: string;
+  submittedAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface ActivityRecord {
   id: string;
   userId: string;
-  type: 'lesson' | 'quiz' | 'speaking' | 'writing' | 'achievement' | 'streak';
+  type: 'lesson' | 'quiz' | 'speaking' | 'writing' | 'achievement' | 'streak' | 'assignment' | 'ielts';
   title: string;
   xpEarned: number;
   score?: number;
@@ -220,7 +274,11 @@ export interface AiUsageLogRecord {
     | 'coach_tts'
     | 'coach_transcribe'
     | 'writing_review'
-    | 'quiz_gen';
+    | 'quiz_gen'
+    | 'ielts_speaking'
+    | 'ielts_writing'
+    | 'ielts_listening'
+    | 'ielts_explain';
   model: string;
   estimatedTokens: number;
   createdAt?: unknown;
@@ -234,12 +292,45 @@ export type ScenarioCategory =
   | 'Storytelling'
   | 'Free Talk';
 
+export type CoachingStyle = 'relaxed' | 'balanced' | 'focused';
+
+export const COACHING_STYLES: Array<{
+  id: CoachingStyle;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'relaxed',
+    label: 'Casual & Chatty',
+    description: 'Like talking with an American friend — maximum flow, rare gentle corrections.',
+  },
+  {
+    id: 'balanced',
+    label: 'Natural Teacher',
+    description: 'Warm, spontaneous dialogue with subtle recasts and occasional simple tips.',
+  },
+  {
+    id: 'focused',
+    label: 'Focused Coach',
+    description: 'Still natural and human, with quicker gentle fixes on high-impact mistakes.',
+  },
+];
+
 export interface CoachPersona {
   id: string;
   name: string;
   role: string;
   accent: string;
-  voice: 'Kore' | 'Puck' | 'Zephyr' | 'Charon' | 'Fenrir';
+  voice:
+    | 'callirrhoe'
+    | 'achird'
+    | 'aoede'
+    | 'algieba'
+    | 'Kore'
+    | 'Puck'
+    | 'Zephyr'
+    | 'Charon'
+    | 'Fenrir';
   style: string;
   avatarUrl: string;
   personaPrompt: string;
@@ -317,37 +408,37 @@ export const AI_COACHES: CoachPersona[] = [
     id: 'elena',
     name: 'Elena',
     role: 'Fluency & Clarity Teacher',
-    accent: 'Natural American English · Warm',
-    voice: 'Kore',
-    style: 'Warm, patient, natural American English teacher with clear enunciation',
+    accent: 'General American · Warm & Relaxed',
+    voice: 'callirrhoe',
+    style: 'Easy-going, warm, genuine American English teacher with relaxed natural pacing',
     avatarUrl: '/src/assets/images/coach_avatar_elena_1797688315243.jpg',
     specialty: 'Real-time fluency, natural phrasing, pronunciation & interviews',
     personaPrompt:
-      'You are Elena, a warm, encouraging American English teacher who genuinely listens, responds with natural US phrasing, and gently models better grammar without breaking the flow.',
+      'You are Elena, a warm, easy-going American English teacher who feels like a supportive friend over coffee. You react genuinely, share brief relatable thoughts, use relaxed natural American rhythm, and gently model cleaner phrasing without breaking the human flow.',
   },
   {
     id: 'marcus',
     name: 'Marcus',
     role: 'Business & Interview Coach',
-    accent: 'Natural American English · Crisp',
-    voice: 'Charon',
-    style: 'Calm, confident, crisp American English executive coach',
+    accent: 'General American · Warm & Grounded',
+    voice: 'achird',
+    style: 'Friendly, approachable, grounded American English mentor',
     avatarUrl: '/src/assets/images/coach_avatar_marcus_1797688315744.jpg',
     specialty: 'Job interviews, presentations, meetings & confident negotiations',
     personaPrompt:
-      'You are Marcus, a supportive, sharp American English executive teacher who coaches learners like a trusted mentor preparing them for real-world career conversations.',
+      'You are Marcus, a friendly, down-to-earth American English mentor who coaches like a trusted older colleague — never stiff or corporate. You use crisp everyday American English, light humor, and honest practical follow-ups.',
   },
   {
     id: 'aria',
     name: 'Aria',
     role: 'Everyday & Storytelling Guide',
-    accent: 'Natural American English · Lively',
-    voice: 'Zephyr',
-    style: 'Friendly, expressive, energetic everyday American English teacher',
+    accent: 'General American · Breezy & Lively',
+    voice: 'aoede',
+    style: 'Expressive, playful, curious everyday American English conversation partner',
     avatarUrl: '/src/assets/images/coach_avatar_aria_1797688316239.jpg',
     specialty: 'Storytelling, travel adventures, idioms & relaxed daily small talk',
     personaPrompt:
-      'You are Aria, an upbeat American English teacher who loves hearing stories, asks curious follow-up questions, and teaches natural American expressions organically.',
+      'You are Aria, a bright, curious American English teacher who genuinely lights up hearing people\'s stories. You react spontaneously, laugh warmly at funny moments, keep conversations lively and unpredictable, and weave in natural US expressions effortlessly.',
   },
 ];
 

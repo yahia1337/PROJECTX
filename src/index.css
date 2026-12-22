@@ -27,6 +27,187 @@ html {
   font-family: var(--font-sans);
   background-color: var(--bg-canvas);
   color: #f1f5f9;
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  overflow-x: clip;
+  min-height: 100dvh;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button, a, [role="button"] {
+  touch-action: manipulation;
+}
+
+/* Hide scrollbars cleanly for horizontal touch-scrolling tab bars */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Safe-area inset utilities for notched iOS/Android phones */
+.safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.safe-px {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Prevent iOS Safari auto-zoom when focusing inputs on phones */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Classic animated hamburger icon (GPU transform + opacity, zero bounce) */
+.fluentra-hamburger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 16px;
+}
+
+.fluentra-hamburger-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1.75px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  transform-origin: center center;
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.fluentra-hamburger-line--top {
+  transform: translateY(-6px);
+}
+
+.fluentra-hamburger-line--mid {
+  transform: translateY(0);
+}
+
+.fluentra-hamburger-line--bot {
+  transform: translateY(6px);
+}
+
+.fluentra-hamburger[data-open="true"] .fluentra-hamburger-line--top {
+  transform: translateY(0) rotate(45deg);
+}
+
+.fluentra-hamburger[data-open="true"] .fluentra-hamburger-line--mid {
+  opacity: 0;
+  transform: scaleX(0.35);
+}
+
+.fluentra-hamburger[data-open="true"] .fluentra-hamburger-line--bot {
+  transform: translateY(0) rotate(-45deg);
+}
+
+/* Mobile menu backdrop overlay */
+.fluentra-nav-overlay {
+  background-color: rgba(4, 6, 16, 0.58);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  opacity: 0;
+  transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+
+html.light .fluentra-nav-overlay {
+  background-color: rgba(15, 23, 42, 0.32);
+}
+
+.fluentra-nav-overlay[data-open="true"] {
+  opacity: 1;
+}
+
+/* Slide-in mobile navigation drawer (100vh fallback + 100dvh, safe-area aware) */
+.fluentra-nav-panel {
+  width: min(86vw, 360px);
+  max-width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  padding-inline-end: env(safe-area-inset-right, 0px);
+  opacity: 0;
+  transform: translate3d(100%, 0, 0);
+  visibility: hidden;
+  transition:
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0ms linear 380ms;
+  will-change: transform, opacity;
+}
+
+html.light .fluentra-nav-panel {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  box-shadow: -16px 0 48px -12px rgba(15, 23, 42, 0.16) !important;
+}
+
+html.light .fluentra-nav-panel[data-dir="rtl"] {
+  box-shadow: 16px 0 48px -12px rgba(15, 23, 42, 0.16) !important;
+}
+
+.fluentra-nav-panel[data-dir="rtl"] {
+  padding-inline-end: env(safe-area-inset-left, 0px);
+  transform: translate3d(-100%, 0, 0);
+}
+
+.fluentra-nav-panel[data-open="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  visibility: visible;
+  transition:
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0ms linear 0ms;
+}
+
+/* Notch-safe horizontal padding for landing header */
+.safe-header-px {
+  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, env(safe-area-inset-right, 0px));
+}
+@media (min-width: 640px) {
+  .safe-header-px {
+    padding-left: max(1.5rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1.5rem, env(safe-area-inset-right, 0px));
+  }
+}
+
+/* Staggered navigation item fade + subtle vertical rise */
+.fluentra-nav-item {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  transition:
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.fluentra-nav-item[data-open="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 h1, h2, h3, h4, .font-display {
@@ -82,5 +263,150 @@ h1, h2, h3, h4, .font-display {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
   }
 }
+
+/* Light mode overrides for high-contrast crisp readability */
+html.light {
+  color-scheme: light;
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+html.light body {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+html.light .bg-\[\#060918\],
+html.light [class*="bg-[#060918]"] {
+  background-color: rgba(248, 250, 252, 0.94) !important;
+}
+
+html.light .bg-\[\#080d20\],
+html.light [class*="bg-[#080d20]"] {
+  background-color: rgba(241, 245, 249, 0.96) !important;
+}
+
+html.light .bg-\[\#0b1026\],
+html.light [class*="bg-[#0b1026]"],
+html.light .bg-\[\#070b1d\],
+html.light .bg-\[\#070b1c\],
+html.light .bg-\[\#070c1e\],
+html.light .bg-\[\#0c122c\],
+html.light .bg-\[\#0c1229\],
+html.light .bg-\[\#0d1330\],
+html.light .bg-\[\#0d142c\],
+html.light .bg-\[\#0e1533\],
+html.light .bg-\[\#101633\],
+html.light .bg-\[\#111836\],
+html.light .bg-\[\#121936\],
+html.light .bg-\[\#121a3a\] {
+  background-color: #ffffff !important;
+}
+
+html.light [class*="from-[#0d1330]"] {
+  background-image: none !important;
+  background-color: #f8fafc !important;
+}
+
+html.light .border-slate-800,
+html.light [class*="border-slate-800"] {
+  border-color: #e2e8f0 !important;
+}
+
+html.light .border-slate-700,
+html.light [class*="border-slate-700"] {
+  border-color: #cbd5e1 !important;
+}
+
+html.light .text-white {
+  color: #0f172a !important;
+}
+
+html.light .text-slate-100 {
+  color: #1e293b !important;
+}
+
+html.light .text-slate-200 {
+  color: #334155 !important;
+}
+
+html.light .text-slate-300 {
+  color: #475569 !important;
+}
+
+html.light .text-slate-400 {
+  color: #64748b !important;
+}
+
+html.light .text-slate-500 {
+  color: #64748b !important;
+}
+
+html.light .text-sky-300,
+html.light .text-sky-200 {
+  color: #0284c7 !important;
+}
+
+html.light .text-violet-300,
+html.light .text-violet-200 {
+  color: #6d28d9 !important;
+}
+
+html.light .text-emerald-300,
+html.light .text-emerald-200 {
+  color: #059669 !important;
+}
+
+html.light .text-amber-300,
+html.light .text-amber-200 {
+  color: #b45309 !important;
+}
+
+html.light .text-rose-300,
+html.light .text-rose-200 {
+  color: #e11d48 !important;
+}
+
+html.light button.bg-violet-600,
+html.light button.bg-violet-600 *,
+html.light .bg-violet-600,
+html.light .bg-violet-600 *,
+html.light button.bg-sky-600,
+html.light button.bg-sky-600 *,
+html.light .bg-sky-600,
+html.light .bg-sky-600 *,
+html.light button.bg-rose-600,
+html.light button.bg-rose-600 *,
+html.light button.bg-emerald-600,
+html.light button.bg-emerald-600 * {
+  color: #ffffff !important;
+}
+
+html.light .glass-surface {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border-color: rgba(226, 232, 240, 0.9) !important;
+}
+
+html.light .hero-radial {
+  background:
+    radial-gradient(ellipse 65% 50% at 50% -10%, rgba(124, 58, 237, 0.08), transparent 70%),
+    radial-gradient(ellipse 45% 40% at 85% 20%, rgba(56, 189, 248, 0.07), transparent 70%),
+    #f8fafc !important;
+}
+
+/* Arabic RTL support */
+[dir="rtl"] {
+  text-align: right;
+}
+
+[dir="rtl"] .text-left {
+  text-align: right;
+}
+
+[dir="rtl"] .text-right {
+  text-align: left;
+}
+

@@ -3,15 +3,16 @@ import { CheckCircle2, PenTool, Send, Sparkles } from 'lucide-react';
 import {
   addDoc,
   collection,
-  getDocs,
-  limit,
-  query,
+  DocumentData,
+  QueryDocumentSnapshot,
   serverTimestamp,
   where,
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { fetchPaginatedDocs, invalidateCachePrefix } from '../lib/firestoreCache';
 import { logAiUsage } from '../lib/aiUsage';
+import { authFetch } from '../lib/authFetch';
 import { sound } from '../lib/sound';
 import { CefrLevel, WRITING_PROMPTS, WritingSubmissionRecord } from '../types/fluentra';
 
@@ -32,6 +33,9 @@ export function WritingLab() {
   const [cefrLevel, setCefrLevel] = useState<CefrLevel>(profile?.cefrLevel ?? 'B1');
   const [review, setReview] = useState<WritingAiReview | null>(null);
   const [submissions, setSubmissions] = useState<WritingSubmissionRecord[]>([]);
+  const [subCursor, setSubCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreSubs, setHasMoreSubs] = useState(false);
+  const [loadingMoreSubs, setLoadingMoreSubs] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -43,21 +47,46 @@ export function WritingLab() {
     if (!user) return;
     const load = async () => {
       try {
-        const snap = await getDocs(
-          query(collection(db, 'writingSubmissions'), where('userId', '==', user.uid), limit(15))
-        );
-        setSubmissions(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<WritingSubmissionRecord, 'id'>),
-          }))
-        );
+        const page = await fetchPaginatedDocs<WritingSubmissionRecord>({
+          collectionPath: 'writingSubmissions',
+          constraints: [where('userId', '==', user.uid)],
+          orderByField: 'createdAt',
+          orderDirection: 'desc',
+          pageSize: 10,
+          cacheKey: `writing:subs:${user.uid}:p1`,
+          ttlMs: 45_000,
+          mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<WritingSubmissionRecord, 'id'>) }),
+        });
+        setSubmissions(page.items);
+        setSubCursor(page.nextCursor);
+        setHasMoreSubs(page.hasMore);
       } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, 'writingSubmissions');
+        console.error('Writing load error:', err);
       }
     };
     void load();
   }, [user]);
+
+  const handleLoadMoreSubs = async () => {
+    if (!user || !subCursor || loadingMoreSubs) return;
+    setLoadingMoreSubs(true);
+    try {
+      const next = await fetchPaginatedDocs<WritingSubmissionRecord>({
+        collectionPath: 'writingSubmissions',
+        constraints: [where('userId', '==', user.uid)],
+        orderByField: 'createdAt',
+        orderDirection: 'desc',
+        pageSize: 10,
+        cursor: subCursor,
+        mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<WritingSubmissionRecord, 'id'>) }),
+      });
+      setSubmissions((prev) => [...prev, ...next.items]);
+      setSubCursor(next.nextCursor);
+      setHasMoreSubs(next.hasMore);
+    } finally {
+      setLoadingMoreSubs(false);
+    }
+  };
 
   const handleGetAiReview = async () => {
     setError('');
@@ -68,7 +97,7 @@ export function WritingLab() {
     }
     setReviewing(true);
     try {
-      const res = await fetch('/api/writing/review', {
+      const res = await authFetch('/api/writing/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -135,14 +164,26 @@ export function WritingLab() {
         createdAt: serverTimestamp(),
       });
 
+      const priorScores = submissions
+        .map((s) => s.teacherGrade ?? s.aiScore)
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+      const nextWritingScore = review
+        ? Math.round(
+            [...priorScores, review.score].reduce((sum, v) => sum + v, 0) / (priorScores.length + 1)
+          )
+        : priorScores.length > 0
+          ? Math.round(priorScores.reduce((sum, v) => sum + v, 0) / priorScores.length)
+          : profile?.writingScore ?? 0;
+
       await updateLocalAndRemoteProfile({
         xp: (profile?.xp ?? 0) + 55,
-        writingScore: review
-          ? Math.round(((profile?.writingScore || review.score) + review.score) / 2)
-          : profile?.writingScore ?? 0,
+        writingScore: nextWritingScore,
       });
 
       setSubmissions((prev) => [{ id: docRef.id, ...payload }, ...prev]);
+      invalidateCachePrefix(`writing:subs:${user.uid}`);
+      invalidateCachePrefix(`count:writings:${user.uid}`);
+      invalidateCachePrefix(`activities:${user.uid}`);
       sound.playSuccess();
       setNotice('Submission saved (+55 XP) and shared with your teacher.');
     } catch (err) {
@@ -308,7 +349,18 @@ export function WritingLab() {
 
       {/* Submission History */}
       <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-        <h3 className="font-display text-lg font-bold text-white mb-4">Your Writing History</h3>
+        <div className="flex items-center justify-between gap-4 mb-4">
+          <h3 className="font-display text-lg font-bold text-white">Your Writing History</h3>
+          {hasMoreSubs && (
+            <button
+              onClick={() => void handleLoadMoreSubs()}
+              disabled={loadingMoreSubs}
+              className="px-3 py-1.5 rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-300 hover:text-white transition-colors disabled:opacity-50"
+            >
+              {loadingMoreSubs ? 'Loading...' : 'Load More'}
+            </button>
+          )}
+        </div>
         {submissions.length === 0 ? (
           <p className="text-sm text-slate-400">No saved writing submissions yet.</p>
         ) : (

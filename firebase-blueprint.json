@@ -25,7 +25,7 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private user account, learning metrics, and role metadata.",
+      "description": "Private user account, learning metrics, assigned teacher link, and role metadata.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -34,6 +34,7 @@
         "avatarUrl": { "type": "string", "maxLength": 500 },
         "role": { "type": "string", "enum": ["student", "teacher", "admin"] },
         "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "assignedTeacherId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "dailyGoalMinutes": { "type": "integer" },
         "xp": { "type": "integer" },
         "streakDays": { "type": "integer" },
@@ -71,9 +72,83 @@
         "updatedAt"
       ]
     },
+    "Course": {
+      "title": "Course",
+      "description": "Structured CEFR course owned by a teacher, grouping lessons, assignments, and enrolled students.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "category": {
+          "type": "string",
+          "enum": ["Speaking", "Listening", "Reading", "Writing", "Grammar", "Vocabulary", "Pronunciation", "Idioms"]
+        },
+        "teacherId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["published", "draft", "archived"] },
+        "maxStudents": { "type": "integer" },
+        "enrolledCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "description",
+        "cefrLevel",
+        "category",
+        "teacherId",
+        "teacherName",
+        "status",
+        "maxStudents",
+        "enrolledCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CourseCounterShard": {
+      "title": "CourseCounterShard",
+      "description": "Distributed counter shard (0-9) under a course to prevent hot-document contention at high enrollment scale.",
+      "type": "object",
+      "properties": {
+        "count": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["count", "updatedAt"]
+    },
+    "Enrollment": {
+      "title": "Enrollment",
+      "description": "Relational link connecting a student, a course, and its instructor using deterministic ID {studentId}_{courseId}.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "maxLength": 80 },
+        "studentCefr": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "teacherId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "maxLength": 80 },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseTitle": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "completed", "dropped"] },
+        "progressPercent": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studentId",
+        "studentName",
+        "teacherId",
+        "teacherName",
+        "courseId",
+        "courseTitle",
+        "status",
+        "progressPercent",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "Lesson": {
       "title": "Lesson",
-      "description": "CEFR-aligned English curriculum lesson with interactive quiz questions.",
+      "description": "CEFR-aligned English curriculum lesson optionally linked to a Course.",
       "type": "object",
       "properties": {
         "title": { "type": "string", "minLength": 2, "maxLength": 120 },
@@ -83,6 +158,7 @@
           "type": "string",
           "enum": ["Speaking", "Listening", "Reading", "Writing", "Grammar", "Vocabulary", "Pronunciation", "Idioms"]
         },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "durationMinutes": { "type": "integer" },
         "difficultyOrder": { "type": "integer" },
         "xpReward": { "type": "integer" },
@@ -116,6 +192,7 @@
       "properties": {
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "lessonId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "lessonTitle": { "type": "string", "maxLength": 120 },
         "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
         "category": { "type": "string", "maxLength": 40 },
@@ -187,11 +264,13 @@
     },
     "WritingSubmission": {
       "title": "WritingSubmission",
-      "description": "Student writing submission with AI and teacher feedback.",
+      "description": "Student writing submission with AI and teacher feedback, optionally linked to course or assignment.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "studentName": { "type": "string", "maxLength": 80 },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignmentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "promptTitle": { "type": "string", "maxLength": 140 },
         "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
         "content": { "type": "string", "maxLength": 5000 },
@@ -209,12 +288,13 @@
     },
     "Assignment": {
       "title": "Assignment",
-      "description": "Teacher-created class assignment.",
+      "description": "Teacher-created class assignment linked to a teacher and optionally to a course and lesson.",
       "type": "object",
       "properties": {
         "title": { "type": "string", "maxLength": 120 },
         "description": { "type": "string", "maxLength": 600 },
-        "lessonId": { "type": "string", "maxLength": 128 },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lessonId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
         "category": { "type": "string", "maxLength": 40 },
         "dueDate": { "type": "string", "maxLength": 24 },
@@ -226,13 +306,47 @@
       },
       "required": ["title", "description", "cefrLevel", "category", "dueDate", "teacherId", "teacherName", "status", "createdAt", "updatedAt"]
     },
+    "AssignmentSubmission": {
+      "title": "AssignmentSubmission",
+      "description": "Student response to a specific assignment using deterministic ID {assignmentId}_{studentId}.",
+      "type": "object",
+      "properties": {
+        "assignmentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignmentTitle": { "type": "string", "maxLength": 120 },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "maxLength": 80 },
+        "teacherId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "content": { "type": "string", "maxLength": 5000 },
+        "wordCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["submitted", "graded"] },
+        "grade": { "type": "number" },
+        "feedback": { "type": "string", "maxLength": 2000 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "assignmentId",
+        "assignmentTitle",
+        "studentId",
+        "studentName",
+        "teacherId",
+        "cefrLevel",
+        "content",
+        "wordCount",
+        "status",
+        "submittedAt",
+        "updatedAt"
+      ]
+    },
     "ActivityItem": {
       "title": "ActivityItem",
       "description": "Recent student learning activity log entry.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["lesson", "quiz", "speaking", "writing", "achievement", "streak"] },
+        "type": { "type": "string", "enum": ["lesson", "quiz", "speaking", "writing", "achievement", "streak", "assignment", "ielts"] },
         "title": { "type": "string", "maxLength": 160 },
         "xpEarned": { "type": "integer" },
         "score": { "type": "number" },
@@ -275,13 +389,106 @@
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "feature": {
           "type": "string",
-          "enum": ["coach_live", "coach_chat", "coach_summary", "coach_tts", "coach_transcribe", "writing_review", "quiz_gen"]
+          "enum": [
+            "coach_live",
+            "coach_chat",
+            "coach_summary",
+            "coach_tts",
+            "coach_transcribe",
+            "writing_review",
+            "quiz_gen",
+            "ielts_speaking",
+            "ielts_writing",
+            "ielts_listening",
+            "ielts_explain"
+          ]
         },
         "model": { "type": "string", "maxLength": 60 },
         "estimatedTokens": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "feature", "model", "estimatedTokens", "createdAt"]
+    },
+    "IeltsProgress": {
+      "title": "IeltsProgress",
+      "description": "Per-student IELTS Navigator progress summary, target band, and latest estimated practice bands.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "preferredTrack": { "type": "string", "enum": ["academic", "general"] },
+        "targetBand": { "type": "number" },
+        "overallPracticeBand": { "type": "number" },
+        "speakingBand": { "type": "number" },
+        "readingBand": { "type": "number" },
+        "writingBand": { "type": "number" },
+        "listeningBand": { "type": "number" },
+        "speakingCriteria": { "type": "object" },
+        "writingCriteria": { "type": "object" },
+        "attemptsCount": { "type": "integer" },
+        "mockExamsCount": { "type": "integer" },
+        "completedModuleIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "preferredTrack",
+        "targetBand",
+        "overallPracticeBand",
+        "speakingBand",
+        "readingBand",
+        "writingBand",
+        "listeningBand",
+        "attemptsCount",
+        "mockExamsCount",
+        "completedModuleIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IeltsAttempt": {
+      "title": "IeltsAttempt",
+      "description": "Immutable historical IELTS practice or mock exam attempt record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "track": { "type": "string", "enum": ["academic", "general"] },
+        "module": { "type": "string", "enum": ["speaking", "reading", "writing", "listening", "mock"] },
+        "taskId": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 140 },
+        "difficulty": { "type": "string", "enum": ["foundation", "standard", "advanced"] },
+        "simulationMode": { "type": "boolean" },
+        "practiceBand": { "type": "number" },
+        "accuracyPct": { "type": "number" },
+        "rawScore": { "type": "integer" },
+        "maxScore": { "type": "integer" },
+        "wordCount": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "criteria": { "type": "object" },
+        "summary": { "type": "string", "maxLength": 1500 },
+        "strengths": { "type": "array" },
+        "improvements": { "type": "array" },
+        "xpEarned": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "track",
+        "module",
+        "taskId",
+        "title",
+        "difficulty",
+        "simulationMode",
+        "practiceBand",
+        "durationSeconds",
+        "summary",
+        "strengths",
+        "improvements",
+        "xpEarned",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -296,6 +503,18 @@
     "/users/{uid}": {
       "schema": { "$ref": "UserProfile" },
       "description": "User profiles and progress metrics (PII protected)."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "Course" },
+      "description": "Teacher-managed CEFR courses."
+    },
+    "/courses/{courseId}/shards/{shardId}": {
+      "schema": { "$ref": "CourseCounterShard" },
+      "description": "Distributed counter shards (0-9) for high-scale enrollment counting."
+    },
+    "/enrollments/{enrollmentId}": {
+      "schema": { "$ref": "Enrollment" },
+      "description": "Student-course-teacher relationship records."
     },
     "/lessons/{lessonId}": {
       "schema": { "$ref": "Lesson" },
@@ -321,6 +540,10 @@
       "schema": { "$ref": "Assignment" },
       "description": "Teacher assignments."
     },
+    "/assignmentSubmissions/{submissionId}": {
+      "schema": { "$ref": "AssignmentSubmission" },
+      "description": "Student assignment submissions linked to assignment, student, and teacher."
+    },
     "/activities/{activityId}": {
       "schema": { "$ref": "ActivityItem" },
       "description": "Student learning activity feed."
@@ -332,6 +555,14 @@
     "/aiUsageLogs/{logId}": {
       "schema": { "$ref": "AiUsageLog" },
       "description": "AI usage telemetry for administrators."
+    },
+    "/ieltsProgress/{uid}": {
+      "schema": { "$ref": "IeltsProgress" },
+      "description": "Per-student IELTS Navigator progress profile."
+    },
+    "/ieltsAttempts/{attemptId}": {
+      "schema": { "$ref": "IeltsAttempt" },
+      "description": "Immutable student IELTS practice and mock exam attempts."
     }
   }
 }

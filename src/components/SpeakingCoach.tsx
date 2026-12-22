@@ -13,6 +13,8 @@ import {
   RotateCcw,
   Send,
   Sparkles,
+  Video,
+  VideoOff,
   Volume2,
   Zap,
 } from 'lucide-react';
@@ -26,14 +28,21 @@ import {
 import { useAuth } from './AuthContext';
 import { db, todayDateString } from '../lib/firebase';
 import { logAiUsage } from '../lib/aiUsage';
+import { authFetch } from '../lib/authFetch';
+import { safeExternalUrl } from '../lib/sanitize';
+import { GeminiLiveClient, LiveCameraEngine } from '../lib/gemini-live';
+import { categoryService } from '../lib/categoryService';
+import { computeAdaptiveSnapshot } from '../lib/adaptiveEngine';
 import { LiveAudioEngine } from '../lib/liveAudio';
 import { sound } from '../lib/sound';
 import {
   AI_COACHES,
   CEFR_LEVELS,
+  COACHING_STYLES,
   CefrLevel,
   CoachMessage,
   CoachPersona,
+  CoachingStyle,
   GrammarCorrection,
   LiveCoachingTurnFeedback,
   ROLEPLAY_SCENARIOS,
@@ -42,6 +51,7 @@ import {
   ScenarioCategory,
   SpeakingSkillScores,
 } from '../types/fluentra';
+import { PhonemePronunciationCoach } from './PhonemePronunciationCoach';
 
 type StudioPhase = 'lobby' | 'connecting' | 'live' | 'summarizing' | 'summary';
 type LiveOrbState = 'idle' | 'connecting' | 'listening' | 'speaking' | 'interrupted' | 'muted';
@@ -87,11 +97,6 @@ function formatClock(totalSeconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-function getWsUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/api/live-coach`;
-}
-
 export function SpeakingCoach() {
   const { user, profile, platformConfig, isVerified, updateLocalAndRemoteProfile } = useAuth();
 
@@ -100,11 +105,16 @@ export function SpeakingCoach() {
   const [selectedCategory, setSelectedCategory] = useState<'All' | ScenarioCategory>('All');
   const [selectedScenario, setSelectedScenario] = useState<RoleplayScenario>(ROLEPLAY_SCENARIOS[2]);
   const [cefrLevel, setCefrLevel] = useState<CefrLevel>(profile?.cefrLevel ?? 'B1');
+  const [coachingStyle, setCoachingStyle] = useState<CoachingStyle>('balanced');
+  const [adaptiveFocusHint, setAdaptiveFocusHint] = useState<string>('');
+  const [showPhonemeLab, setShowPhonemeLab] = useState(false);
 
   // Studio live session state
   const [phase, setPhase] = useState<StudioPhase>('lobby');
   const [orbState, setOrbState] = useState<LiveOrbState>('idle');
   const [muted, setMuted] = useState(false);
+  const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
   const [inputLevel, setInputLevel] = useState(0);
   const [outputLevel, setOutputLevel] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(15 * 60);
@@ -125,16 +135,21 @@ export function SpeakingCoach() {
   const [lastXpPop, setLastXpPop] = useState<number | null>(null);
   const [panelTab, setPanelTab] = useState<'transcript' | 'notes'>('transcript');
   const [unreadNotes, setUnreadNotes] = useState(0);
+  const [analyzingNotes, setAnalyzingNotes] = useState(false);
+  const [notesError, setNotesError] = useState('');
   const [textDraft, setTextDraft] = useState('');
   const [showTextBox, setShowTextBox] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [summary, setSummary] = useState<SessionSummary | null>(null);
 
-  // Refs for fresh values inside WebSocket & Audio callbacks
-  const wsRef = useRef<WebSocket | null>(null);
+  // Refs for fresh values inside gemini-live.ts WebSocket, Camera & Audio callbacks
+  const liveClientRef = useRef<GeminiLiveClient | null>(null);
+  const cameraRef = useRef<LiveCameraEngine | null>(null);
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<LiveAudioEngine | null>(null);
   const timerRef = useRef<number | null>(null);
+  const connectTimeoutRef = useRef<number | null>(null);
   const interruptedResetRef = useRef<number | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const sessionStartMsRef = useRef<number>(0);
@@ -142,12 +157,16 @@ export function SpeakingCoach() {
   const feedbackRef = useRef<LiveCoachingTurnFeedback[]>([]);
   const lastTeacherTextRef = useRef<string>('');
   const cefrRef = useRef<CefrLevel>(cefrLevel);
+  const styleRef = useRef<CoachingStyle>(coachingStyle);
   const coachRef = useRef<CoachPersona>(selectedCoach);
   const scenarioRef = useRef<RoleplayScenario>(selectedScenario);
+  const adaptiveHintRef = useRef<string>('');
   const mutedRef = useRef<boolean>(false);
+  const liveReadyRef = useRef<boolean>(false);
   const sessionXpRef = useRef<number>(0);
   const comboRef = useRef<number>(0);
   const isEndingRef = useRef<boolean>(false);
+  const frozenElapsedRef = useRef<number>(0);
   const phaseRef = useRef<StudioPhase>('lobby');
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -155,15 +174,39 @@ export function SpeakingCoach() {
     phaseRef.current = phase;
   }, [phase]);
 
+  useEffect(() => {
+    adaptiveHintRef.current = adaptiveFocusHint;
+  }, [adaptiveFocusHint]);
+
+  // Built-in browser-side personalization (runs silently with zero UI exposure)
+  useEffect(() => {
+    if (!profile) return;
+    try {
+      const snapshot = computeAdaptiveSnapshot({
+        profile,
+        sessions: [],
+        lessonProgress: [],
+        writingSubmissions: [],
+      });
+      setAdaptiveFocusHint(snapshot.adaptiveFocusHint);
+    } catch {
+      // ignore silently
+    }
+  }, [profile]);
+
   // Daily 15-minute speaking quota
   const today = todayDateString();
   const limitMinutes = Math.min(60, Math.max(5, platformConfig.dailySpeakingLimitMinutes || 15));
   const limitSeconds = limitMinutes * 60;
   const secondsUsedToday =
     profile?.speakingMinutesDate === today
-      ? typeof profile?.speakingSecondsToday === 'number'
-        ? profile.speakingSecondsToday
-        : (profile?.speakingMinutesToday ?? 0) * 60
+      ? Number.isFinite(Number(profile?.speakingSecondsToday))
+        ? Math.max(0, Math.round(Number(profile?.speakingSecondsToday)))
+        : Math.max(0, Math.round((Number(profile?.speakingMinutesToday) || 0) * 60))
+      : 0;
+  const minutesUsedToday =
+    profile?.speakingMinutesDate === today
+      ? Math.max(0, Math.round(Number(profile?.speakingMinutesToday) || 0))
       : 0;
   const secondsRemainingToday = Math.max(0, limitSeconds - secondsUsedToday);
   const limitReached = secondsRemainingToday < 15;
@@ -172,6 +215,10 @@ export function SpeakingCoach() {
   useEffect(() => {
     cefrRef.current = cefrLevel;
   }, [cefrLevel]);
+
+  useEffect(() => {
+    styleRef.current = coachingStyle;
+  }, [coachingStyle]);
 
   useEffect(() => {
     coachRef.current = selectedCoach;
@@ -186,9 +233,14 @@ export function SpeakingCoach() {
   }, [messages, liveStudentText, liveCoachText, panelTab]);
 
   const stopAllHardware = useCallback(() => {
+    liveReadyRef.current = false;
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
+    }
+    if (connectTimeoutRef.current !== null) {
+      window.clearTimeout(connectTimeoutRef.current);
+      connectTimeoutRef.current = null;
     }
     if (interruptedResetRef.current !== null) {
       window.clearTimeout(interruptedResetRef.current);
@@ -198,16 +250,14 @@ export function SpeakingCoach() {
       audioRef.current.stop();
       audioRef.current = null;
     }
-    if (wsRef.current) {
-      try {
-        if (wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'end' }));
-        }
-        wsRef.current.close();
-      } catch {
-        // ignore
-      }
-      wsRef.current = null;
+    if (cameraRef.current) {
+      cameraRef.current.stop();
+      cameraRef.current = null;
+    }
+    setCameraEnabled(false);
+    if (liveClientRef.current) {
+      liveClientRef.current.end();
+      liveClientRef.current = null;
     }
     setInputLevel(0);
     setOutputLevel(0);
@@ -239,31 +289,58 @@ export function SpeakingCoach() {
   );
 
   const analyzeStudentTurn = useCallback(
-    async (studentText: string, teacherBefore: string, turnId: string) => {
+    async (
+      studentText: string,
+      teacherBefore: string,
+      turnId: string,
+      recentHistory: Array<{ role: 'user' | 'assistant'; text: string }>
+    ) => {
       if (!studentText || studentText.trim().split(/\s+/).length < 2) return;
+      setAnalyzingNotes(true);
+      setNotesError('');
       try {
-        const res = await fetch('/api/coach/analyze-turn', {
+        const res = await authFetch('/api/coach/analyze-turn', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             cefrLevel: cefrRef.current,
             scenarioTitle: scenarioRef.current.title,
             lastTeacherText: teacherBefore,
+            recentHistory,
             studentText,
           }),
         });
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setNotesError(typeof data.error === 'string' ? data.error : 'Could not analyze that turn.');
+          return;
+        }
         if (data.usage) {
           void logAiUsage('coach_chat', data.usage.model, data.usage.estimatedTokens);
         }
 
+        const rawScores = data.scores as Record<string, unknown> | undefined;
+        const parseScore = (v: unknown) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
+        };
+        const pron = parseScore(rawScores?.pronunciation);
+        const flu = parseScore(rawScores?.fluency);
+        const gram = parseScore(rawScores?.grammar);
+        const voc = parseScore(rawScores?.vocabulary);
+        const comp = parseScore(rawScores?.comprehension);
+
+        if (pron === null || flu === null || gram === null || voc === null || comp === null) {
+          setNotesError('Turn analysis returned incomplete scores.');
+          return;
+        }
+
         const nextScores: SpeakingSkillScores = {
-          pronunciation: Number(data.scores?.pronunciation ?? 78),
-          fluency: Number(data.scores?.fluency ?? 78),
-          grammar: Number(data.scores?.grammar ?? 78),
-          vocabulary: Number(data.scores?.vocabulary ?? 76),
-          comprehension: Number(data.scores?.comprehension ?? 82),
+          pronunciation: pron,
+          fluency: flu,
+          grammar: gram,
+          vocabulary: voc,
+          comprehension: comp,
         };
 
         const avg = (nextScores.pronunciation + nextScores.fluency + nextScores.grammar + nextScores.vocabulary + nextScores.comprehension) / 5;
@@ -272,21 +349,12 @@ export function SpeakingCoach() {
         setComboStreak(nextCombo);
 
         const multiplier = nextCombo >= 5 ? 2 : nextCombo >= 3 ? 1.5 : 1;
-        const earned = Math.round(Number(data.xpAwarded ?? 15) * multiplier);
+        const rawXp = Number(data.xpAwarded);
+        const earned = Math.round((Number.isFinite(rawXp) ? rawXp : Math.round(avg / 4)) * multiplier);
         sessionXpRef.current += earned;
         setSessionXp(sessionXpRef.current);
         setLastXpPop(earned);
         window.setTimeout(() => setLastXpPop(null), 1600);
-
-        // Smooth rolling average across turns in this session
-        const count = feedbackRef.current.length;
-        setSkillScores((prev) => ({
-          pronunciation: Math.round(((prev.pronunciation * count) + nextScores.pronunciation) / (count + 1)),
-          fluency: Math.round(((prev.fluency * count) + nextScores.fluency) / (count + 1)),
-          grammar: Math.round(((prev.grammar * count) + nextScores.grammar) / (count + 1)),
-          vocabulary: Math.round(((prev.vocabulary * count) + nextScores.vocabulary) / (count + 1)),
-          comprehension: Math.round(((prev.comprehension * count) + nextScores.comprehension) / (count + 1)),
-        }));
 
         const feedbackItem: LiveCoachingTurnFeedback = {
           turnId,
@@ -298,12 +366,20 @@ export function SpeakingCoach() {
           encouragement: String(data.encouragement || ''),
           xpAwarded: earned,
         };
-        feedbackRef.current = [feedbackItem, ...feedbackRef.current].slice(0, 12);
-        setFeedbackFeed(feedbackRef.current);
+        const nextFeed = [feedbackItem, ...feedbackRef.current].slice(0, 12);
+        feedbackRef.current = nextFeed;
+        setFeedbackFeed(nextFeed);
+        setUnreadNotes((n) => n + 1);
 
-        if (feedbackItem.corrections.length > 0) {
-          setUnreadNotes((n) => n + feedbackItem.corrections.length);
-        }
+        // Exact arithmetic mean across all analyzed turns in this session
+        const n = nextFeed.length;
+        setSkillScores({
+          pronunciation: Math.round(nextFeed.reduce((s, f) => s + f.scores.pronunciation, 0) / n),
+          fluency: Math.round(nextFeed.reduce((s, f) => s + f.scores.fluency, 0) / n),
+          grammar: Math.round(nextFeed.reduce((s, f) => s + f.scores.grammar, 0) / n),
+          vocabulary: Math.round(nextFeed.reduce((s, f) => s + f.scores.vocabulary, 0) / n),
+          comprehension: Math.round(nextFeed.reduce((s, f) => s + f.scores.comprehension, 0) / n),
+        });
 
         // Attach subtle coaching data to matching message if still present
         setMessages((prev) =>
@@ -318,8 +394,10 @@ export function SpeakingCoach() {
               : m
           )
         );
-      } catch {
-        // Non-blocking background coaching should never interrupt live voice
+      } catch (err) {
+        setNotesError(err instanceof Error ? err.message : 'Unable to reach Coach Notes right now.');
+      } finally {
+        setAnalyzingNotes(false);
       }
     },
     []
@@ -332,7 +410,10 @@ export function SpeakingCoach() {
 
       const finalElapsed = sessionStartMsRef.current
         ? Math.max(5, Math.round((Date.now() - sessionStartMsRef.current) / 1000))
-        : elapsedSeconds;
+        : frozenElapsedRef.current || elapsedSeconds;
+      sessionStartMsRef.current = 0;
+      frozenElapsedRef.current = finalElapsed;
+      setElapsedSeconds(finalElapsed);
 
       stopAllHardware();
 
@@ -343,17 +424,28 @@ export function SpeakingCoach() {
       const history = messagesRef.current;
       const studentTurns = history.filter((m) => m.role === 'user').length;
 
-      // Always persist daily speaking time even for short calls
-      const nextSecondsToday = Math.min(limitSeconds, secondsUsedToday + finalElapsed);
-      const nextMinutesToday = Math.min(limitMinutes, Math.ceil(nextSecondsToday / 60));
+      // Always persist daily speaking time even for short calls (never decrease same-day counters)
+      const safeElapsed = Math.max(5, Math.min(14400, Math.round(finalElapsed)));
+      const nextSecondsToday = Math.max(
+        secondsUsedToday,
+        Math.min(limitSeconds, secondsUsedToday + safeElapsed)
+      );
+      const nextMinutesToday = Math.max(
+        minutesUsedToday,
+        Math.min(limitMinutes, Math.ceil(nextSecondsToday / 60))
+      );
 
       if (history.length < 2 || studentTurns < 1) {
-        if (user && isVerified && finalElapsed >= 10) {
-          await updateLocalAndRemoteProfile({
-            speakingSecondsToday: nextSecondsToday,
-            speakingMinutesToday: nextMinutesToday,
-            speakingMinutesDate: today,
-          });
+        if (user && isVerified && safeElapsed >= 10) {
+          try {
+            await updateLocalAndRemoteProfile({
+              speakingSecondsToday: nextSecondsToday,
+              speakingMinutesToday: nextMinutesToday,
+              speakingMinutesDate: today,
+            });
+          } catch (err) {
+            console.warn('Could not persist short-call speaking time:', err);
+          }
         }
         setPhase('lobby');
         setOrbState('idle');
@@ -369,7 +461,7 @@ export function SpeakingCoach() {
       setError('');
 
       try {
-        const res = await fetch('/api/coach/summary', {
+        const res = await authFetch('/api/coach/summary', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -384,22 +476,39 @@ export function SpeakingCoach() {
           void logAiUsage('coach_summary', data.usage.model, data.usage.estimatedTokens);
         }
 
-        const totalXp = Math.max(40, sessionXpRef.current + 35);
+        const requireScore = (val: unknown, label: string) => {
+          const n = Number(val);
+          if (!Number.isFinite(n)) {
+            throw new Error(`Incomplete speaking evaluation returned for ${label}.`);
+          }
+          return Math.max(0, Math.min(100, Math.round(n)));
+        };
+
+        const totalXp = Math.min(2000, Math.max(40, Math.round(sessionXpRef.current + 35)));
+        const pronunciationScore = requireScore(data.pronunciationScore, 'pronunciation');
+        const fluencyScore = requireScore(data.fluencyScore, 'fluency');
+        const grammarAccuracy = requireScore(data.grammarAccuracy, 'grammar');
+        const vocabularyScore = requireScore(data.vocabularyScore, 'vocabulary');
+        const comprehensionScore = requireScore(data.comprehensionScore, 'comprehension');
+        const overallScore = Math.round(
+          (pronunciationScore + fluencyScore + grammarAccuracy + vocabularyScore + comprehensionScore) / 5
+        );
+
         const sessionSummary: SessionSummary = {
-          overallScore: data.overallScore,
-          pronunciationScore: data.pronunciationScore,
-          fluencyScore: data.fluencyScore,
-          grammarAccuracy: data.grammarAccuracy,
-          vocabularyScore: data.vocabularyScore,
-          comprehensionScore: data.comprehensionScore,
-          vocabularyRange: data.vocabularyRange,
-          summary: data.summary,
-          strengths: data.strengths || [],
-          focusAreas: data.focusAreas || [],
-          keyCorrections: data.keyCorrections || [],
-          recommendedNextTopic: data.recommendedNextTopic || '',
+          overallScore,
+          pronunciationScore,
+          fluencyScore,
+          grammarAccuracy,
+          vocabularyScore,
+          comprehensionScore,
+          vocabularyRange: String(data.vocabularyRange || `${cefrRef.current} conversational`),
+          summary: String(data.summary || 'Great live speaking practice!'),
+          strengths: Array.isArray(data.strengths) ? data.strengths.map(String).slice(0, 6) : [],
+          focusAreas: Array.isArray(data.focusAreas) ? data.focusAreas.map(String).slice(0, 6) : [],
+          keyCorrections: Array.isArray(data.keyCorrections) ? data.keyCorrections : [],
+          recommendedNextTopic: String(data.recommendedNextTopic || ''),
           xpEarned: totalXp,
-          durationSeconds: finalElapsed,
+          durationSeconds: safeElapsed,
           turnsCompleted: studentTurns,
         };
 
@@ -407,23 +516,28 @@ export function SpeakingCoach() {
         setPhase('summary');
         sound.playSuccess();
 
-        const avgWithPrev = (prev: number | undefined, next: number) =>
-          prev && prev > 0 ? Math.round((prev + next) / 2) : next;
+        const prevSessionWeight = Math.min(6, Math.max(0, profile?.speakingSessionsCount ?? 0));
+        const avgWithPrev = (prev: number | undefined, next: number) => {
+          const p = Number(prev);
+          return Number.isFinite(p) && p > 0 && prevSessionWeight > 0
+            ? Math.round((p * prevSessionWeight + next) / (prevSessionWeight + 1))
+            : next;
+        };
 
         if (user && isVerified) {
           if (sessionIdRef.current) {
             await updateDoc(doc(db, 'speakingSessions', sessionIdRef.current), {
               cefrLevel: cefrRef.current,
               status: 'completed',
-              messageCount: history.length,
-              durationSeconds: finalElapsed,
+              messageCount: Math.min(500, history.length),
+              durationSeconds: safeElapsed,
               overallScore: sessionSummary.overallScore,
               grammarAccuracy: sessionSummary.grammarAccuracy,
               pronunciationScore: sessionSummary.pronunciationScore,
               fluencyScore: sessionSummary.fluencyScore,
               vocabularyScore: sessionSummary.vocabularyScore,
               comprehensionScore: sessionSummary.comprehensionScore,
-              correctionsCount: sessionSummary.keyCorrections.length,
+              correctionsCount: Math.min(200, sessionSummary.keyCorrections.length),
               recommendedNextTopic: sessionSummary.recommendedNextTopic.slice(0, 160),
               summary: sessionSummary.summary.slice(0, 1500),
               strengths: sessionSummary.strengths.slice(0, 6),
@@ -457,27 +571,52 @@ export function SpeakingCoach() {
         }
       } catch (err) {
         sound.playError();
-        setError(err instanceof Error ? err.message : 'Unable to generate session summary.');
+        let friendlyError = 'Unable to generate session summary.';
+        if (err instanceof Error) {
+          try {
+            const parsed = JSON.parse(err.message) as { error?: string };
+            friendlyError = parsed.error ? 'Could not save your session stats right now.' : err.message;
+          } catch {
+            friendlyError = err.message;
+          }
+        }
+        setError(friendlyError);
         setPhase('summary');
-        setSummary({
-          overallScore: Math.round(
-            (skillScores.pronunciation + skillScores.fluency + skillScores.grammar + skillScores.vocabulary + skillScores.comprehension) / 5 || 80
-          ),
-          pronunciationScore: skillScores.pronunciation || 80,
-          fluencyScore: skillScores.fluency || 80,
-          grammarAccuracy: skillScores.grammar || 80,
-          vocabularyScore: skillScores.vocabulary || 80,
-          comprehensionScore: skillScores.comprehension || 80,
-          vocabularyRange: `${cefrRef.current} conversational`,
-          summary: 'Great live speaking practice! Your session transcript was completed.',
-          strengths: ['Completed a live voice English exchange'],
-          focusAreas: ['Keep practicing daily for natural rhythm'],
-          keyCorrections: [],
-          recommendedNextTopic: 'Try another scenario to expand your vocabulary range.',
-          xpEarned: Math.max(30, sessionXpRef.current),
-          durationSeconds: finalElapsed,
-          turnsCompleted: studentTurns,
-        });
+
+        // Only build an aggregate report from real analyzed turns; never invent fake 80% scores
+        const analyzedTurns = feedbackRef.current;
+        if (analyzedTurns.length > 0) {
+          const count = analyzedTurns.length;
+          const pronAvg = Math.round(analyzedTurns.reduce((s, f) => s + f.scores.pronunciation, 0) / count);
+          const fluAvg = Math.round(analyzedTurns.reduce((s, f) => s + f.scores.fluency, 0) / count);
+          const gramAvg = Math.round(analyzedTurns.reduce((s, f) => s + f.scores.grammar, 0) / count);
+          const vocAvg = Math.round(analyzedTurns.reduce((s, f) => s + f.scores.vocabulary, 0) / count);
+          const compAvg = Math.round(analyzedTurns.reduce((s, f) => s + f.scores.comprehension, 0) / count);
+          const overallAvg = Math.round((pronAvg + fluAvg + gramAvg + vocAvg + compAvg) / 5);
+          const realCorrections = analyzedTurns.flatMap((f) => f.corrections).slice(0, 6);
+          setSummary({
+            overallScore: overallAvg,
+            pronunciationScore: pronAvg,
+            fluencyScore: fluAvg,
+            grammarAccuracy: gramAvg,
+            vocabularyScore: vocAvg,
+            comprehensionScore: compAvg,
+            vocabularyRange: `${cefrRef.current} turn-verified`,
+            summary: `Full examiner summary could not be loaded (${friendlyError}). Scores below reflect the exact average across your ${count} analyzed speaking turn${count > 1 ? 's' : ''}.`,
+            strengths: analyzedTurns
+              .map((f) => f.encouragement)
+              .filter(Boolean)
+              .slice(0, 3),
+            focusAreas: realCorrections.map((c) => c.explanation).filter(Boolean).slice(0, 3),
+            keyCorrections: realCorrections,
+            recommendedNextTopic: 'Retry summary or start a new session to get full topic recommendations.',
+            xpEarned: Math.min(2000, Math.max(0, Math.round(sessionXpRef.current))),
+            durationSeconds: safeElapsed,
+            turnsCompleted: studentTurns,
+          });
+        } else {
+          setSummary(null);
+        }
       } finally {
         isEndingRef.current = false;
       }
@@ -487,9 +626,9 @@ export function SpeakingCoach() {
       isVerified,
       limitMinutes,
       limitSeconds,
+      minutesUsedToday,
       profile,
       secondsUsedToday,
-      skillScores,
       stopAllHardware,
       today,
       updateLocalAndRemoteProfile,
@@ -508,6 +647,9 @@ export function SpeakingCoach() {
     }
 
     isEndingRef.current = false;
+    frozenElapsedRef.current = 0;
+    liveReadyRef.current = false;
+    sound.unlock();
     setMessages([]);
     messagesRef.current = [];
     feedbackRef.current = [];
@@ -515,6 +657,8 @@ export function SpeakingCoach() {
     setLiveStudentText('');
     setLiveCoachText('');
     setUnreadNotes(0);
+    setAnalyzingNotes(false);
+    setNotesError('');
     setSessionXp(0);
     sessionXpRef.current = 0;
     setComboStreak(0);
@@ -527,45 +671,52 @@ export function SpeakingCoach() {
     setPhase('connecting');
     setOrbState('connecting');
 
-    // Create active Firestore session record
+    // Create active Firestore session record in background (never block mic/WS handshake)
     sessionIdRef.current = null;
     if (user && isVerified) {
-      try {
-        const ref = await addDoc(collection(db, 'speakingSessions'), {
-          userId: user.uid,
-          coachId: selectedCoach.id,
-          coachName: selectedCoach.name,
-          scenarioTitle: selectedScenario.title,
-          cefrLevel,
-          mode: 'live_voice',
-          status: 'active',
-          messageCount: 0,
-          durationSeconds: 0,
-          overallScore: 0,
-          grammarAccuracy: 0,
-          pronunciationScore: 0,
-          fluencyScore: 0,
-          vocabularyScore: 0,
-          comprehensionScore: 0,
-          correctionsCount: 0,
-          xpEarned: 0,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+      void addDoc(collection(db, 'speakingSessions'), {
+        userId: user.uid,
+        coachId: selectedCoach.id.slice(0, 40),
+        coachName: selectedCoach.name.slice(0, 60),
+        scenarioTitle: selectedScenario.title.slice(0, 120),
+        cefrLevel,
+        mode: 'live_voice',
+        status: 'active',
+        messageCount: 0,
+        durationSeconds: 0,
+        overallScore: 0,
+        grammarAccuracy: 0,
+        pronunciationScore: 0,
+        fluencyScore: 0,
+        vocabularyScore: 0,
+        comprehensionScore: 0,
+        correctionsCount: 0,
+        xpEarned: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+        .then((ref) => {
+          sessionIdRef.current = ref.id;
+        })
+        .catch((err) => {
+          console.warn('Could not persist active session:', err);
         });
-        sessionIdRef.current = ref.id;
-      } catch (err) {
-        console.warn('Could not persist active session:', err);
-      }
     }
 
-    const ws = new WebSocket(getWsUrl());
-    wsRef.current = ws;
+    // Persist latest coach/level/style selection in local Category Service cache
+    categoryService.saveCoachPreferences({
+      coachId: selectedCoach.id,
+      cefrLevel,
+      coachingStyle,
+      scenarioCategory: selectedCategory,
+      scenarioId: selectedScenario.id,
+    });
 
+    // 1. Start microphone & unlock 24kHz Web Audio output FIRST inside the user gesture,
+    //    so WebSocket onopen can never fire before handlers are attached.
     const audio = new LiveAudioEngine({
       onMicPcmBase64: (base64) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'audio', audio: base64 }));
-        }
+        liveClientRef.current?.sendAudioPcm(base64);
       },
       onInputLevel: (lvl) => {
         setInputLevel(lvl);
@@ -594,36 +745,14 @@ export function SpeakingCoach() {
       return;
     }
 
-    ws.onopen = () => {
-      ws.send(
-        JSON.stringify({
-          type: 'start',
-          coachName: selectedCoach.name,
-          coachPersona: selectedCoach.personaPrompt,
-          voice: selectedCoach.voice,
-          scenarioTitle: selectedScenario.title,
-          scenarioPrompt: selectedScenario.prompt,
-          missionGoal: selectedScenario.missionGoal,
-          openingLine: selectedScenario.openingLine,
-          cefrLevel,
-          studentName: profile?.displayName?.split(' ')[0] || '',
-          remainingSeconds: secondsRemainingToday,
-          maxLimitSeconds: limitSeconds,
-        })
-      );
-    };
-
-    ws.onmessage = (event) => {
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(String(event.data));
-      } catch {
-        return;
-      }
-
-      const type = String(msg.type || '');
-
-      if (type === 'ready') {
+    // 2. Open bidirectional Gemini Live WebSocket via Core AI Integration (gemini-live.ts)
+    const client = new GeminiLiveClient({
+      onReady: () => {
+        if (connectTimeoutRef.current !== null) {
+          window.clearTimeout(connectTimeoutRef.current);
+          connectTimeoutRef.current = null;
+        }
+        liveReadyRef.current = true;
         sound.playMicToggle(true);
         sessionStartMsRef.current = Date.now();
         setPhase('live');
@@ -635,28 +764,19 @@ export function SpeakingCoach() {
           setElapsedSeconds(secs);
           setRemainingSeconds(Math.max(0, secondsRemainingToday - secs));
         }, 500);
-        return;
-      }
-
-      if (type === 'audio' && typeof msg.audio === 'string') {
-        audio.enqueuePcm24kBase64(msg.audio);
-        return;
-      }
-
-      if (type === 'input_transcript' && typeof msg.text === 'string') {
-        setLiveStudentText(msg.text);
-        return;
-      }
-
-      if (type === 'output_transcript' && typeof msg.text === 'string') {
-        setLiveCoachText(msg.text);
-        return;
-      }
-
-      if (type === 'interrupted') {
+      },
+      onAudio: (base64) => {
+        audio.enqueuePcm24kBase64(base64);
+      },
+      onInputTranscript: (text) => {
+        setLiveStudentText(text);
+      },
+      onOutputTranscript: (text) => {
+        setLiveCoachText(text);
+      },
+      onInterrupted: (partial) => {
         audio.interruptPlayback();
         setOrbState('interrupted');
-        const partial = typeof msg.partialOutput === 'string' ? msg.partialOutput.trim() : '';
         if (partial) {
           const interruptedMsg: CoachMessage = {
             id: `a_int_${Date.now()}`,
@@ -675,14 +795,9 @@ export function SpeakingCoach() {
         interruptedResetRef.current = window.setTimeout(() => {
           setOrbState(mutedRef.current ? 'muted' : 'listening');
         }, 1200);
-        return;
-      }
-
-      if (type === 'turn_complete') {
-        const studentFinal = typeof msg.inputText === 'string' ? msg.inputText.trim() : '';
-        const teacherFinal = typeof msg.outputText === 'string' ? msg.outputText.trim() : '';
+      },
+      onTurnComplete: (studentFinal, teacherFinal) => {
         const teacherBefore = lastTeacherTextRef.current;
-
         const additions: CoachMessage[] = [];
         let studentMsgId = '';
         if (studentFinal) {
@@ -697,6 +812,10 @@ export function SpeakingCoach() {
           void persistMessage('assistant', teacherFinal);
         }
 
+        const recentBefore = messagesRef.current
+          .slice(-6)
+          .map((m) => ({ role: m.role, text: m.text }));
+
         if (additions.length > 0) {
           messagesRef.current = [...messagesRef.current, ...additions];
           setMessages(messagesRef.current);
@@ -705,61 +824,121 @@ export function SpeakingCoach() {
         setLiveCoachText('');
 
         if (studentFinal && studentMsgId) {
-          void analyzeStudentTurn(studentFinal, teacherBefore, studentMsgId);
+          void analyzeStudentTurn(studentFinal, teacherBefore, studentMsgId, recentBefore);
         }
-        return;
-      }
-
-      if (type === 'level_updated' && typeof msg.cefrLevel === 'string') {
-        setNotice(`Adapted live pace & vocabulary to CEFR ${msg.cefrLevel}.`);
+      },
+      onLevelUpdated: (level) => {
+        setNotice(`Adapted live pace & vocabulary to CEFR ${level}.`);
         window.setTimeout(() => setNotice(''), 3000);
-        return;
-      }
-
-      if (type === 'limit_warning') {
-        const rem = Number(msg.remainingSeconds ?? 60);
+      },
+      onStyleUpdated: (style) => {
+        const found = COACHING_STYLES.find((s) => s.id === style);
+        setNotice(`Conversation feel switched to ${found?.label ?? style}.`);
+        window.setTimeout(() => setNotice(''), 3000);
+      },
+      onCameraModeUpdated: (enabled) => {
+        setNotice(
+          enabled
+            ? `${selectedCoach.name} can now see your live camera feed for multimodal coaching.`
+            : 'Camera vision turned off — continuing in voice mode.'
+        );
+        window.setTimeout(() => setNotice(''), 3200);
+      },
+      onLimitWarning: (rem) => {
         setNotice(
           rem >= 100
             ? '2 minutes left today — wrap up your thought naturally!'
             : '30 seconds left in today’s session.'
         );
-        return;
-      }
-
-      if (type === 'limit_reached') {
+      },
+      onLimitReached: () => {
         void finalizeAndSummarize(
           `Great session! You completed your ${limitMinutes}-minute daily speaking limit.`
         );
-        return;
-      }
-
-      if (type === 'error' && typeof msg.message === 'string') {
-        sound.playError();
-        setError(msg.message);
-        if (phaseRef.current === 'connecting' || !messagesRef.current.some((m) => m.role === 'user')) {
-          stopAllHardware();
+      },
+      onError: (message) => {
+        if (!isEndingRef.current) {
+          sound.playError();
+          setError(message);
+          if (phaseRef.current === 'connecting' || !messagesRef.current.some((m) => m.role === 'user')) {
+            stopAllHardware();
+            setPhase('lobby');
+            setOrbState('idle');
+          }
+        }
+      },
+      onClosed: () => {
+        if (!isEndingRef.current && phaseRef.current === 'connecting') {
           setPhase('lobby');
           setOrbState('idle');
         }
-      }
-    };
+      },
+    });
+    liveClientRef.current = client;
 
-    ws.onerror = () => {
-      if (!isEndingRef.current) {
+    connectTimeoutRef.current = window.setTimeout(() => {
+      if (!liveReadyRef.current && phaseRef.current === 'connecting') {
         sound.playError();
-        setError('Could not connect to the live voice server. Please check your connection and try again.');
         stopAllHardware();
         setPhase('lobby');
         setOrbState('idle');
+        setError(`Could not reach ${selectedCoach.name} on the live voice server. Please check your connection and try again.`);
       }
-    };
+    }, 15000);
 
-    ws.onclose = () => {
-      if (!isEndingRef.current && phaseRef.current === 'connecting') {
-        setPhase('lobby');
-        setOrbState('idle');
-      }
-    };
+    client.connect({
+      coachName: selectedCoach.name,
+      coachPersona: selectedCoach.personaPrompt,
+      voice: selectedCoach.voice,
+      scenarioTitle: selectedScenario.title,
+      scenarioPrompt: selectedScenario.prompt,
+      missionGoal: selectedScenario.missionGoal,
+      openingLine: selectedScenario.openingLine,
+      cefrLevel,
+      coachingStyle: styleRef.current,
+      adaptiveFocusHint: adaptiveHintRef.current || undefined,
+      studentName: profile?.displayName?.split(' ')[0] || '',
+      remainingSeconds: secondsRemainingToday,
+      maxLimitSeconds: limitSeconds,
+      cameraEnabled: false,
+    });
+  };
+
+  const toggleCameraFeed = async () => {
+    if (cameraEnabled) {
+      cameraRef.current?.stop();
+      cameraRef.current = null;
+      setCameraEnabled(false);
+      liveClientRef.current?.updateContext({ cameraEnabled: false });
+      return;
+    }
+
+    setCameraBusy(true);
+    setError('');
+    try {
+      const cam = new LiveCameraEngine();
+      cameraRef.current = cam;
+      await cam.start(
+        cameraVideoRef.current,
+        (base64Jpeg, mimeType) => {
+          liveClientRef.current?.sendVideoFrame(base64Jpeg, mimeType);
+        },
+        1200
+      );
+      setCameraEnabled(true);
+      categoryService.saveCoachPreferences({ cameraPreferred: true });
+      liveClientRef.current?.updateContext({ cameraEnabled: true });
+      window.setTimeout(() => {
+        cam.attachVideoElement(cameraVideoRef.current);
+      }, 60);
+    } catch {
+      cameraRef.current?.stop();
+      cameraRef.current = null;
+      setCameraEnabled(false);
+      setError('Camera permission was denied or no webcam was found. Voice coaching continues normally.');
+    } finally {
+      setCameraBusy(false);
+    }
   };
 
   const toggleMute = () => {
@@ -771,7 +950,7 @@ export function SpeakingCoach() {
     setOrbState(next ? 'muted' : 'listening');
   };
 
-  const handleManualInterrupt = () => {
+  const handleManualInterrupt = useCallback(() => {
     audioRef.current?.interruptPlayback();
     setOrbState(mutedRef.current ? 'muted' : 'interrupted');
     setNotice('Teacher paused — go ahead and speak!');
@@ -779,21 +958,41 @@ export function SpeakingCoach() {
       setNotice('');
       setOrbState(mutedRef.current ? 'muted' : 'listening');
     }, 1400);
-  };
+  }, []);
+
+  // Spacebar shortcut for effortless interruption during live voice calls
+  useEffect(() => {
+    if (phase !== 'live') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (audioRef.current?.hasActivePlayback()) {
+        e.preventDefault();
+        handleManualInterrupt();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [phase, handleManualInterrupt]);
 
   const handleMidSessionLevelChange = (nextLevel: CefrLevel) => {
     setCefrLevel(nextLevel);
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'context_update', cefrLevel: nextLevel }));
-    }
+    liveClientRef.current?.updateContext({ cefrLevel: nextLevel });
+  };
+
+  const handleMidSessionStyleChange = (nextStyle: CoachingStyle) => {
+    setCoachingStyle(nextStyle);
+    liveClientRef.current?.updateContext({ coachingStyle: nextStyle });
   };
 
   const handleTextNudgeSubmit = (e: FormEvent) => {
     e.preventDefault();
     const clean = textDraft.trim();
-    if (!clean || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    if (!clean || !liveClientRef.current?.isReady()) return;
     audioRef.current?.interruptPlayback();
-    wsRef.current.send(JSON.stringify({ type: 'text', text: clean }));
+    liveClientRef.current.sendText(clean);
     setTextDraft('');
   };
 
@@ -822,6 +1021,14 @@ export function SpeakingCoach() {
   if (phase === 'lobby') {
     return (
       <div className="space-y-7">
+        {showPhonemeLab && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div className="w-full max-w-4xl my-auto">
+              <PhonemePronunciationCoach onClose={() => setShowPhonemeLab(false)} />
+            </div>
+          </div>
+        )}
+
         {/* Top Hero Bar with 15-min Daily Budget */}
         <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0e1533] via-[#0b1026] to-[#171137] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div>
@@ -835,6 +1042,16 @@ export function SpeakingCoach() {
             <p className="text-sm text-slate-300 mt-1.5 max-w-xl leading-relaxed">
               Have a natural, live voice conversation with a real-feeling American English teacher. Interrupt anytime, get gentle coaching notes, and track all 5 core speaking skills.
             </p>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowPhonemeLab(true)}
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-violet-500/40 bg-violet-600/15 hover:bg-violet-600/25 text-xs font-semibold text-violet-200 transition"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-sky-300" />
+                Open Phoneme & Accent Lab (IPA Sound Clinic)
+              </button>
+            </div>
           </div>
 
           <div className="w-full lg:w-72 rounded-xl bg-[#070b1d]/90 border border-slate-700/70 p-4 shrink-0">
@@ -881,7 +1098,7 @@ export function SpeakingCoach() {
                   }`}
                 >
                   <img
-                    src={coach.avatarUrl}
+                    src={safeExternalUrl(coach.avatarUrl)}
                     alt={coach.name}
                     referrerPolicy="no-referrer"
                     className={`w-16 h-16 rounded-xl object-cover object-top shrink-0 border-2 ${
@@ -967,41 +1184,75 @@ export function SpeakingCoach() {
           </div>
         </section>
 
-        {/* Step 03: CEFR Level & Launch */}
-        <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-5 sm:p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-5">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-slate-400 mr-1">Speaking Level:</span>
-              {CEFR_LEVELS.map((lvl) => (
-                <button
-                  key={lvl.code}
-                  onClick={() => {
-                    sound.playTab();
-                    setCefrLevel(lvl.code);
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    cefrLevel === lvl.code
-                      ? 'bg-violet-600 text-white'
-                      : 'bg-[#080d20] text-slate-400 border border-slate-700 hover:text-white'
-                  }`}
-                >
-                  {lvl.code}
-                </button>
-              ))}
-            </div>
-            <p className="text-xs text-slate-400">
-              {cefrLevel} adaptation: <span className="text-slate-200">{CEFR_PACING_LABELS[cefrLevel]}</span>
-            </p>
-          </div>
+        {/* Step 03: CEFR Level, Conversation Feel & Launch */}
+        <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-5">
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-slate-400 mr-1">Speaking Level:</span>
+                  {CEFR_LEVELS.map((lvl) => (
+                    <button
+                      key={lvl.code}
+                      onClick={() => {
+                        sound.playTab();
+                        setCefrLevel(lvl.code);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                        cefrLevel === lvl.code
+                          ? 'bg-violet-600 text-white'
+                          : 'bg-[#080d20] text-slate-400 border border-slate-700 hover:text-white'
+                      }`}
+                    >
+                      {lvl.code}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400">
+                  {cefrLevel} adaptation: <span className="text-slate-200">{CEFR_PACING_LABELS[cefrLevel]}</span>
+                </p>
+              </div>
 
-          <button
-            onClick={() => void startLiveSession()}
-            disabled={limitReached}
-            className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-xl bg-gradient-to-r from-violet-600 to-sky-500 hover:from-violet-500 hover:to-sky-400 text-white text-sm font-bold shadow-lg shadow-violet-950/50 transition-all disabled:opacity-50 whitespace-nowrap"
-          >
-            <Mic className="w-4 h-4" />
-            {limitReached ? 'Daily Limit Reached' : `Start Live Call with ${selectedCoach.name}`}
-          </button>
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-slate-400 mr-1">Conversation Feel:</span>
+                  {COACHING_STYLES.map((st) => (
+                    <button
+                      key={st.id}
+                      onClick={() => {
+                        sound.playTab();
+                        setCoachingStyle(st.id);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                        coachingStyle === st.id
+                          ? 'bg-sky-500/20 text-sky-200 border border-sky-400/60'
+                          : 'bg-[#080d20] text-slate-400 border border-slate-700 hover:text-white'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400">
+                  {COACHING_STYLES.find((s) => s.id === coachingStyle)?.description}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:items-end gap-2 shrink-0">
+              <button
+                onClick={() => void startLiveSession()}
+                disabled={limitReached}
+                className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-xl bg-gradient-to-r from-violet-600 to-sky-500 hover:from-violet-500 hover:to-sky-400 text-white text-sm font-bold shadow-lg shadow-violet-950/50 transition-all disabled:opacity-50 whitespace-nowrap"
+              >
+                <Mic className="w-4 h-4" />
+                {limitReached ? 'Daily Limit Reached' : `Start Live Call with ${selectedCoach.name}`}
+              </button>
+              <p className="text-[11px] text-slate-500">
+                Tip: Headphones make natural interruptions feel instant.
+              </p>
+            </div>
+          </div>
         </section>
 
         {(error || notice) && (
@@ -1037,6 +1288,35 @@ export function SpeakingCoach() {
   // -------------------------------------------------------
   // VIEW 3: MISSION COMPLETE SUMMARY
   // -------------------------------------------------------
+  if (phase === 'summary' && !summary) {
+    return (
+      <div className="rounded-2xl border border-rose-500/30 bg-[#0b1026] p-8 text-center space-y-4">
+        <h3 className="font-display text-xl font-bold text-white">Analysis Unavailable</h3>
+        <p className="text-sm text-slate-300 max-w-md mx-auto">
+          {error || 'Could not evaluate this conversation accurately right now. No scores were faked or saved.'}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <button
+            onClick={() => {
+              isEndingRef.current = false;
+              void finalizeAndSummarize();
+            }}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors"
+          >
+            <RotateCcw className="w-4 h-4" />
+            Retry Analysis
+          </button>
+          <button
+            onClick={resetToLobby}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold transition-colors"
+          >
+            Back to Studio
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (phase === 'summary' && summary) {
     const scoreItems = [
       { label: 'Pronunciation', value: summary.pronunciationScore, color: 'bg-sky-400' },
@@ -1052,6 +1332,14 @@ export function SpeakingCoach() {
         animate={{ opacity: 1, y: 0 }}
         className="space-y-6"
       >
+        {showPhonemeLab && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div className="w-full max-w-4xl my-auto">
+              <PhonemePronunciationCoach onClose={() => setShowPhonemeLab(false)} />
+            </div>
+          </div>
+        )}
+
         {/* Top Celebration Card */}
         <section className="rounded-2xl border border-violet-500/40 bg-gradient-to-br from-[#12163b] via-[#0b1026] to-[#0a1c30] p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
@@ -1171,6 +1459,14 @@ export function SpeakingCoach() {
             </p>
           )}
           <button
+            type="button"
+            onClick={() => setShowPhonemeLab(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 text-sm font-semibold transition-colors"
+          >
+            <Volume2 className="w-4 h-4 text-sky-300" />
+            Phoneme Accent Clinic
+          </button>
+          <button
             onClick={resetToLobby}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold transition-colors"
           >
@@ -1201,7 +1497,7 @@ export function SpeakingCoach() {
       <header className="rounded-2xl border border-slate-800 bg-[#0b1026]/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <img
-            src={selectedCoach.avatarUrl}
+            src={safeExternalUrl(selectedCoach.avatarUrl)}
             alt={selectedCoach.name}
             referrerPolicy="no-referrer"
             className="w-10 h-10 rounded-full object-cover object-top border border-violet-500/50 shrink-0"
@@ -1227,6 +1523,20 @@ export function SpeakingCoach() {
             {CEFR_LEVELS.map((l) => (
               <option key={l.code} value={l.code}>
                 CEFR {l.code}
+              </option>
+            ))}
+          </select>
+
+          {/* Live Conversation Feel Switcher */}
+          <select
+            value={coachingStyle}
+            onChange={(e) => handleMidSessionStyleChange(e.target.value as CoachingStyle)}
+            aria-label="Adjust conversation style live"
+            className="hidden sm:block px-2.5 py-1.5 rounded-lg bg-[#080d20] border border-slate-700 text-xs font-medium text-sky-200 focus:outline-none focus:border-sky-500"
+          >
+            {COACHING_STYLES.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.label}
               </option>
             ))}
           </select>
@@ -1277,13 +1587,13 @@ export function SpeakingCoach() {
       </header>
 
       {/* Main Split: Live Voice Stage + Transcript/Notes */}
-      <div className="grid lg:grid-cols-12 gap-5">
+      <div className="grid lg:grid-cols-12 gap-4 sm:gap-5">
         {/* Left: Reactive Voice Orb Stage & 5 Live Skill Bars */}
-        <section className="lg:col-span-7 rounded-2xl border border-slate-800 bg-gradient-to-b from-[#0d1330] via-[#0a0f24] to-[#080c1e] p-6 flex flex-col justify-between min-h-[520px]">
+        <section className="lg:col-span-7 min-w-0 rounded-2xl border border-slate-800 bg-gradient-to-b from-[#0d1330] via-[#0a0f24] to-[#080c1e] p-4 sm:p-6 flex flex-col justify-between min-h-[430px] sm:min-h-[520px]">
           {/* State Label */}
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center justify-between text-xs gap-2">
             <span
-              className={`font-semibold flex items-center gap-2 ${
+              className={`font-semibold flex items-center gap-2 min-w-0 ${
                 orbState === 'speaking'
                   ? 'text-violet-300'
                   : orbState === 'interrupted'
@@ -1294,7 +1604,7 @@ export function SpeakingCoach() {
               }`}
             >
               <span
-                className={`w-2 h-2 rounded-full ${
+                className={`w-2 h-2 rounded-full shrink-0 ${
                   orbState === 'speaking'
                     ? 'bg-violet-400 animate-pulse'
                     : orbState === 'interrupted'
@@ -1306,19 +1616,36 @@ export function SpeakingCoach() {
                           : 'bg-emerald-400 animate-pulse'
                 }`}
               />
-              {orbState === 'connecting' && 'Connecting live voice studio…'}
-              {orbState === 'listening' && 'Listening — speak naturally'}
-              {orbState === 'speaking' && `${selectedCoach.name} is speaking · interrupt anytime`}
-              {orbState === 'interrupted' && 'Got it — listening to you'}
-              {orbState === 'muted' && 'Microphone muted'}
-              {orbState === 'idle' && 'Ready'}
+              <span className="truncate">
+                {orbState === 'connecting' && 'Connecting live voice studio…'}
+                {orbState === 'listening' && 'Listening — speak naturally'}
+                {orbState === 'speaking' && `${selectedCoach.name} is speaking · interrupt anytime`}
+                {orbState === 'interrupted' && 'Got it — listening to you'}
+                {orbState === 'muted' && 'Microphone muted'}
+                {orbState === 'idle' && 'Ready'}
+              </span>
             </span>
-            <span className="text-slate-500 hidden sm:inline">{CEFR_PACING_LABELS[cefrLevel]}</span>
+            <span className="text-slate-500 hidden sm:inline shrink-0">{CEFR_PACING_LABELS[cefrLevel]}</span>
           </div>
 
-          {/* Centerpiece Acoustic Orb */}
-          <div className="flex-1 flex flex-col items-center justify-center py-8">
-            <div className="relative w-52 h-52 sm:w-60 sm:h-60 flex items-center justify-center">
+          {/* Centerpiece Acoustic Orb + Optional Live Camera Feed PiP */}
+          <div className="relative flex-1 flex flex-col items-center justify-center py-5 sm:py-8">
+            {cameraEnabled && (
+              <div className="absolute top-1 right-0 w-24 sm:w-40 aspect-[4/3] rounded-xl overflow-hidden border border-sky-400/50 bg-[#050814] shadow-2xl z-10">
+                <video
+                  ref={cameraVideoRef}
+                  autoPlay
+                  muted
+                  playsInline
+                  className="w-full h-full object-cover -scale-x-100"
+                />
+                <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 text-[9px] sm:text-[10px] font-semibold text-emerald-300">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="hidden sm:inline">Vision </span>Live
+                </span>
+              </div>
+            )}
+            <div className="relative w-44 h-44 sm:w-60 sm:h-60 flex items-center justify-center">
               {/* Outer pulsing halo */}
               <motion.div
                 animate={{
@@ -1361,7 +1688,7 @@ export function SpeakingCoach() {
               {/* Core Portrait Orb */}
               <div className="relative w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden border-2 border-white/25 shadow-2xl">
                 <img
-                  src={selectedCoach.avatarUrl}
+                  src={safeExternalUrl(selectedCoach.avatarUrl)}
                   alt={selectedCoach.name}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover object-top"
@@ -1375,16 +1702,18 @@ export function SpeakingCoach() {
             </div>
 
             {/* Live Caption Line directly under the orb */}
-            <div className="mt-4 min-h-[44px] max-w-md text-center px-4">
+            <div className="mt-4 min-h-[56px] max-w-md text-center px-4 flex items-center justify-center">
               {liveCoachText ? (
-                <p className="text-sm text-violet-100 leading-relaxed line-clamp-2">{liveCoachText}</p>
+                <p className="text-sm text-violet-100 leading-relaxed line-clamp-2 transition-opacity duration-200">
+                  {liveCoachText}
+                </p>
               ) : liveStudentText ? (
-                <p className="text-sm text-sky-200 leading-relaxed line-clamp-2">
+                <p className="text-sm text-sky-200 leading-relaxed line-clamp-2 transition-opacity duration-200">
                   &ldquo;{liveStudentText}&rdquo;
                 </p>
               ) : (
                 <p className="text-xs text-slate-500">
-                  Speak naturally in American English. You can interrupt {selectedCoach.name} anytime just like a real call.
+                  Just speak like a real call — interrupt {selectedCoach.name} anytime by talking (or press Space).
                 </p>
               )}
             </div>
@@ -1414,45 +1743,60 @@ export function SpeakingCoach() {
           </div>
 
           {/* Primary Call Controls */}
-          <div className="flex flex-wrap items-center justify-center gap-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-center gap-2 sm:gap-3">
             <button
               onClick={toggleMute}
               disabled={phase === 'connecting'}
-              className={`inline-flex items-center gap-2 px-5 py-3 rounded-xl text-sm font-semibold border transition-colors ${
+              className={`inline-flex items-center justify-center gap-2 px-3.5 sm:px-5 py-3 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold border transition-colors ${
                 muted
                   ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
                   : 'bg-[#121a3a] border-slate-700 text-white hover:border-violet-400'
               }`}
             >
-              {muted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              {muted ? 'Unmute' : 'Mute Mic'}
+              {muted ? <MicOff className="w-4 h-4 shrink-0" /> : <Mic className="w-4 h-4 shrink-0" />}
+              <span>{muted ? 'Unmute' : 'Mute Mic'}</span>
+            </button>
+
+            <button
+              onClick={() => void toggleCameraFeed()}
+              disabled={phase !== 'live' || cameraBusy}
+              className={`inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-3 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold border transition-colors disabled:opacity-40 ${
+                cameraEnabled
+                  ? 'bg-sky-500/20 border-sky-400/60 text-sky-100'
+                  : 'bg-[#121a3a] border-slate-700 text-slate-200 hover:border-sky-400 hover:text-white'
+              }`}
+              title="Share live camera feed for multimodal coaching"
+            >
+              {cameraEnabled ? <Video className="w-4 h-4 text-sky-300 shrink-0" /> : <VideoOff className="w-4 h-4 shrink-0" />}
+              <span>{cameraBusy ? 'Starting...' : cameraEnabled ? 'Camera On' : 'Camera'}</span>
             </button>
 
             <button
               onClick={handleManualInterrupt}
               disabled={phase !== 'live'}
-              className="inline-flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold bg-[#121a3a] border border-slate-700 text-slate-200 hover:border-sky-400 hover:text-white transition-colors disabled:opacity-40"
+              className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-3 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold bg-[#121a3a] border border-slate-700 text-slate-200 hover:border-sky-400 hover:text-white transition-colors disabled:opacity-40"
               title="Pause teacher immediately so you can speak"
             >
-              <Hand className="w-4 h-4 text-sky-300" />
-              Interrupt
+              <Hand className="w-4 h-4 text-sky-300 shrink-0" />
+              <span>Interrupt</span>
             </button>
 
             <button
               onClick={() => setShowTextBox((v) => !v)}
               disabled={phase !== 'live'}
-              className="inline-flex items-center gap-2 px-3.5 py-3 rounded-xl text-xs font-medium bg-[#080d20] border border-slate-700 text-slate-300 hover:text-white transition-colors disabled:opacity-40"
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-3 min-h-[44px] rounded-xl text-xs font-medium bg-[#080d20] border border-slate-700 text-slate-300 hover:text-white transition-colors disabled:opacity-40"
               title="Type a message in noisy environments"
             >
-              <MessageSquareText className="w-4 h-4" />
+              <MessageSquareText className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">Type</span>
             </button>
 
             <button
               onClick={() => void finalizeAndSummarize()}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors"
+              className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] rounded-xl text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors"
             >
-              <PhoneOff className="w-4 h-4" />
-              End &amp; Report
+              <PhoneOff className="w-4 h-4 shrink-0" />
+              <span>End &amp; Report</span>
             </button>
           </div>
 
@@ -1579,7 +1923,20 @@ export function SpeakingCoach() {
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {feedbackFeed.length === 0 ? (
+              {analyzingNotes && (
+                <div className="rounded-xl bg-sky-500/10 border border-sky-500/30 px-3.5 py-2.5 text-xs text-sky-200 flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse shrink-0" />
+                  Reviewing your latest sentence…
+                </div>
+              )}
+
+              {notesError && (
+                <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-200">
+                  {notesError}
+                </div>
+              )}
+
+              {feedbackFeed.length === 0 && !analyzingNotes && !notesError ? (
                 <p className="text-xs text-slate-500 text-center py-12">
                   Simple-English corrections, vocab upgrades, and pronunciation tips will appear gently after each turn — without interrupting your call.
                 </p>
@@ -1589,6 +1946,10 @@ export function SpeakingCoach() {
                     key={item.turnId}
                     className="rounded-xl bg-[#080d20] border border-slate-800 p-3.5 space-y-2.5 text-xs"
                   >
+                    <p className="text-[11px] text-slate-400 italic line-clamp-2">
+                      &ldquo;{item.studentText}&rdquo;
+                    </p>
+
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-emerald-300 font-medium">{item.encouragement}</span>
                       <span className="font-mono text-[10px] text-sky-300 shrink-0">
@@ -1596,7 +1957,7 @@ export function SpeakingCoach() {
                       </span>
                     </div>
 
-                    {item.corrections.length > 0 && (
+                    {item.corrections.length > 0 ? (
                       <div className="space-y-2 pt-1">
                         {item.corrections.map((c, idx) => (
                           <div key={idx} className="rounded-lg bg-[#0d142c] border border-slate-800 p-2.5">
@@ -1606,6 +1967,10 @@ export function SpeakingCoach() {
                           </div>
                         ))}
                       </div>
+                    ) : (
+                      <p className="text-[11px] text-emerald-300/90">
+                        Sounds natural — no grammar fixes needed!
+                      </p>
                     )}
 
                     {item.vocabularySuggestions.length > 0 && (
@@ -1622,9 +1987,15 @@ export function SpeakingCoach() {
                     )}
 
                     {item.pronunciationTip && (
-                      <p className="text-[11px] text-violet-200/90 border-t border-slate-800/70 pt-2 leading-relaxed">
-                        <span className="font-semibold">Tip:</span> {item.pronunciationTip}
-                      </p>
+                      <div className="rounded-lg bg-violet-500/10 border border-violet-500/30 p-2.5 space-y-1">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-violet-300 flex items-center gap-1.5">
+                          <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                          Say It Like This
+                        </p>
+                        <p className="text-[11px] text-violet-100 leading-relaxed">
+                          {item.pronunciationTip}
+                        </p>
+                      </div>
                     )}
                   </div>
                 ))

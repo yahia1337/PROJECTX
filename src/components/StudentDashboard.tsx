@@ -4,6 +4,7 @@ import {
   Award,
   BookOpen,
   CheckCircle2,
+  Compass,
   Flame,
   Mic,
   PenTool,
@@ -18,17 +19,21 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  collection,
-  getDocs,
-  limit,
-  orderBy,
-  query,
+  DocumentData,
+  QueryDocumentSnapshot,
   where,
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import { WorkspaceView } from './WorkspaceLayout';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { ActivityRecord, CEFR_LEVELS, CefrLevel, LessonProgressRecord } from '../types/fluentra';
+import { fetchPaginatedDocs } from '../lib/firestoreCache';
+import { todayDateString } from '../lib/firebase';
+import {
+  ActivityRecord,
+  CEFR_LEVELS,
+  CefrLevel,
+  EnrollmentRecord,
+  LessonProgressRecord,
+} from '../types/fluentra';
 import { STARTER_CURRICULUM } from '../data/curriculumSeed';
 
 interface StudentDashboardProps {
@@ -39,7 +44,11 @@ interface StudentDashboardProps {
 export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboardProps) {
   const { user, profile, updateLocalAndRemoteProfile } = useAuth();
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
+  const [actCursor, setActCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreActivities, setHasMoreActivities] = useState(false);
+  const [loadingMoreActivities, setLoadingMoreActivities] = useState(false);
   const [progressDocs, setProgressDocs] = useState<LessonProgressRecord[]>([]);
+  const [enrollments, setEnrollments] = useState<EnrollmentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState(profile?.dailyGoalMinutes ?? 20);
@@ -52,37 +61,44 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
     const load = async () => {
       setLoading(true);
       try {
-        const [actSnap, progSnap] = await Promise.all([
-          getDocs(
-            query(
-              collection(db, 'activities'),
-              where('userId', '==', user.uid),
-              orderBy('createdAt', 'desc'),
-              limit(6)
-            )
-          ).catch((err) => {
-            if (String(err).includes('index')) {
-              return getDocs(
-                query(collection(db, 'activities'), where('userId', '==', user.uid), limit(6))
-              );
-            }
-            handleFirestoreError(err, OperationType.LIST, 'activities');
+        const [actPage, progPage, enrollPage] = await Promise.all([
+          fetchPaginatedDocs<ActivityRecord>({
+            collectionPath: 'activities',
+            constraints: [where('userId', '==', user.uid)],
+            orderByField: 'createdAt',
+            orderDirection: 'desc',
+            pageSize: 6,
+            cacheKey: `activities:${user.uid}:p1`,
+            ttlMs: 30_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<ActivityRecord, 'id'>) }),
           }),
-          getDocs(
-            query(
-              collection(db, 'lessonProgress'),
-              where('userId', '==', user.uid),
-              limit(50)
-            )
-          ).catch((err) => {
-            handleFirestoreError(err, OperationType.LIST, 'lessonProgress');
+          fetchPaginatedDocs<LessonProgressRecord>({
+            collectionPath: 'lessonProgress',
+            constraints: [where('userId', '==', user.uid)],
+            orderByField: 'updatedAt',
+            orderDirection: 'desc',
+            pageSize: 50,
+            cacheKey: `lessonProgress:${user.uid}:p1`,
+            ttlMs: 45_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<LessonProgressRecord, 'id'>) }),
           }),
+          fetchPaginatedDocs<EnrollmentRecord>({
+            collectionPath: 'enrollments',
+            constraints: [where('studentId', '==', user.uid)],
+            orderByField: 'updatedAt',
+            orderDirection: 'desc',
+            pageSize: 12,
+            cacheKey: `enrollments:student:${user.uid}:p1`,
+            ttlMs: 45_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<EnrollmentRecord, 'id'>) }),
+          }).catch(() => ({ items: [] as EnrollmentRecord[], hasMore: false, nextCursor: null, fromCache: false })),
         ]);
         if (!active) return;
-        setActivities(actSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ActivityRecord, 'id'>) })));
-        setProgressDocs(
-          progSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LessonProgressRecord, 'id'>) }))
-        );
+        setActivities(actPage.items);
+        setActCursor(actPage.nextCursor);
+        setHasMoreActivities(actPage.hasMore);
+        setProgressDocs(progPage.items);
+        setEnrollments(enrollPage.items.filter((e) => e.status !== 'dropped'));
       } catch (err) {
         console.error('Dashboard fetch error:', err);
       } finally {
@@ -94,6 +110,27 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
       active = false;
     };
   }, [user]);
+
+  const handleLoadMoreActivities = async () => {
+    if (!user || !actCursor || loadingMoreActivities) return;
+    setLoadingMoreActivities(true);
+    try {
+      const next = await fetchPaginatedDocs<ActivityRecord>({
+        collectionPath: 'activities',
+        constraints: [where('userId', '==', user.uid)],
+        orderByField: 'createdAt',
+        orderDirection: 'desc',
+        pageSize: 6,
+        cursor: actCursor,
+        mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<ActivityRecord, 'id'>) }),
+      });
+      setActivities((prev) => [...prev, ...next.items]);
+      setActCursor(next.nextCursor);
+      setHasMoreActivities(next.hasMore);
+    } finally {
+      setLoadingMoreActivities(false);
+    }
+  };
 
   const completedIds = new Set(
     progressDocs.filter((p) => p.status === 'completed').map((p) => p.lessonId)
@@ -127,11 +164,12 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
     { label: '250 XP Milestone', unlocked: (profile?.xp ?? 0) >= 250 },
   ];
 
+  const today = todayDateString();
   const dailyChallenges = [
     {
       title: 'Practice live speaking (15 min goal)',
       xp: 40,
-      done: (profile?.speakingMinutesToday ?? 0) > 0,
+      done: profile?.speakingMinutesDate === today && (profile?.speakingMinutesToday ?? 0) > 0,
       action: () => onNavigate('coach'),
       cta: 'Speak',
     },
@@ -194,6 +232,13 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
           >
             <Mic className="w-4 h-4 text-sky-300" />
             Speaking Coach
+          </button>
+          <button
+            onClick={() => onNavigate('ielts')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-violet-500/40 bg-violet-600/15 hover:bg-violet-600/25 text-violet-100 text-sm font-semibold transition-colors whitespace-nowrap"
+          >
+            <Compass className="w-4 h-4 text-violet-300" />
+            IELTS Navigator
           </button>
           <button
             onClick={() => {
@@ -400,9 +445,65 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
         </div>
       </section>
 
+      {/* Enrolled Courses Strip */}
+      {enrollments.length > 0 && (
+        <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+          <div className="flex items-center justify-between gap-4 mb-4">
+            <div>
+              <h3 className="font-display text-lg font-bold text-white">Enrolled Courses</h3>
+              <p className="text-xs text-slate-400">Your active instructor-guided cohorts</p>
+            </div>
+            <button
+              onClick={() => onNavigate('lessons')}
+              className="text-xs font-medium text-sky-300 hover:text-white transition-colors"
+            >
+              Browse courses
+            </button>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {enrollments.slice(0, 6).map((en) => (
+              <div
+                key={en.id}
+                className="rounded-xl border border-slate-800 bg-[#080d20] p-4 flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <p className="text-xs text-violet-300 font-medium mb-1">
+                    Teacher: {en.teacherName}
+                  </p>
+                  <p className="text-sm font-semibold text-white truncate">{en.courseTitle}</p>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-xs text-slate-400 mb-1.5 tabular-nums">
+                    <span className="capitalize">{en.status}</span>
+                    <span>{Math.round(en.progressPercent)}%</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-sky-400 rounded-full"
+                      style={{ width: `${Math.min(100, Math.round(en.progressPercent))}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Recent Activities */}
       <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-        <h3 className="font-display text-lg font-bold text-white mb-4">Recent Activity</h3>
+        <div className="flex items-center justify-between gap-4 mb-4">
+          <h3 className="font-display text-lg font-bold text-white">Recent Activity</h3>
+          {hasMoreActivities && (
+            <button
+              onClick={() => void handleLoadMoreActivities()}
+              disabled={loadingMoreActivities}
+              className="px-3 py-1.5 rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-300 hover:text-white transition-colors disabled:opacity-50"
+            >
+              {loadingMoreActivities ? 'Loading...' : 'Load More'}
+            </button>
+          )}
+        </div>
         {loading ? (
           <div className="space-y-3">
             {[1, 2, 3].map((n) => (

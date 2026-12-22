@@ -11,9 +11,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { DocumentData, QueryDocumentSnapshot, where } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { fetchCollectionCount, fetchPaginatedDocs } from '../lib/firestoreCache';
 import {
   LessonProgressRecord,
   SpeakingSessionRecord,
@@ -25,6 +25,11 @@ export function ProgressAnalytics() {
   const [lessons, setLessons] = useState<LessonProgressRecord[]>([]);
   const [sessions, setSessions] = useState<SpeakingSessionRecord[]>([]);
   const [writings, setWritings] = useState<WritingSubmissionRecord[]>([]);
+  const [sessionsCursor, setSessionsCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreSessions, setHasMoreSessions] = useState(false);
+  const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
+  const [totalSessionsCount, setTotalSessionsCount] = useState(0);
+  const [totalWritingsCount, setTotalWritingsCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -33,21 +38,48 @@ export function ProgressAnalytics() {
     const load = async () => {
       setLoading(true);
       try {
-        const [lpSnap, spSnap, wrSnap] = await Promise.all([
-          getDocs(
-            query(collection(db, 'lessonProgress'), where('userId', '==', user.uid), limit(50))
-          ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'lessonProgress')),
-          getDocs(
-            query(collection(db, 'speakingSessions'), where('userId', '==', user.uid), limit(30))
-          ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'speakingSessions')),
-          getDocs(
-            query(collection(db, 'writingSubmissions'), where('userId', '==', user.uid), limit(30))
-          ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'writingSubmissions')),
+        const [lpPage, spPage, wrPage, spCount, wrCount] = await Promise.all([
+          fetchPaginatedDocs<LessonProgressRecord>({
+            collectionPath: 'lessonProgress',
+            constraints: [where('userId', '==', user.uid)],
+            orderByField: 'updatedAt',
+            orderDirection: 'desc',
+            pageSize: 40,
+            cacheKey: `progress:lessons:${user.uid}:p1`,
+            ttlMs: 45_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<LessonProgressRecord, 'id'>) }),
+          }),
+          fetchPaginatedDocs<SpeakingSessionRecord>({
+            collectionPath: 'speakingSessions',
+            constraints: [where('userId', '==', user.uid)],
+            orderByField: 'createdAt',
+            orderDirection: 'desc',
+            pageSize: 15,
+            cacheKey: `progress:sessions:${user.uid}:p1`,
+            ttlMs: 45_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<SpeakingSessionRecord, 'id'>) }),
+          }),
+          fetchPaginatedDocs<WritingSubmissionRecord>({
+            collectionPath: 'writingSubmissions',
+            constraints: [where('userId', '==', user.uid)],
+            orderByField: 'createdAt',
+            orderDirection: 'desc',
+            pageSize: 20,
+            cacheKey: `progress:writings:${user.uid}:p1`,
+            ttlMs: 45_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<WritingSubmissionRecord, 'id'>) }),
+          }).catch(() => ({ items: [] as WritingSubmissionRecord[], hasMore: false, nextCursor: null, fromCache: false })),
+          fetchCollectionCount(`count:sessions:${user.uid}`, 'speakingSessions', [where('userId', '==', user.uid)]),
+          fetchCollectionCount(`count:writings:${user.uid}`, 'writingSubmissions', [where('userId', '==', user.uid)]),
         ]);
         if (!active) return;
-        setLessons(lpSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LessonProgressRecord, 'id'>) })));
-        setSessions(spSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SpeakingSessionRecord, 'id'>) })));
-        setWritings(wrSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WritingSubmissionRecord, 'id'>) })));
+        setLessons(lpPage.items);
+        setSessions(spPage.items);
+        setWritings(wrPage.items);
+        setSessionsCursor(spPage.nextCursor);
+        setHasMoreSessions(spPage.hasMore);
+        setTotalSessionsCount(Math.max(spCount, spPage.items.length));
+        setTotalWritingsCount(Math.max(wrCount, wrPage.items.length));
       } catch (err) {
         console.error('Progress load error:', err);
       } finally {
@@ -60,30 +92,83 @@ export function ProgressAnalytics() {
     };
   }, [user]);
 
-  const speakingAvg =
-    sessions.length > 0
-      ? Math.round(sessions.reduce((sum, s) => sum + (s.overallScore || 0), 0) / sessions.length)
-      : 0;
+  const handleLoadMoreSessions = async () => {
+    if (!user || !sessionsCursor || loadingMoreSessions) return;
+    setLoadingMoreSessions(true);
+    try {
+      const next = await fetchPaginatedDocs<SpeakingSessionRecord>({
+        collectionPath: 'speakingSessions',
+        constraints: [where('userId', '==', user.uid)],
+        orderByField: 'createdAt',
+        orderDirection: 'desc',
+        pageSize: 15,
+        cursor: sessionsCursor,
+        mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<SpeakingSessionRecord, 'id'>) }),
+      });
+      setSessions((prev) => [...prev, ...next.items]);
+      setSessionsCursor(next.nextCursor);
+      setHasMoreSessions(next.hasMore);
+    } finally {
+      setLoadingMoreSessions(false);
+    }
+  };
+
+  // Only include genuinely completed / evaluated speaking sessions in score averages
+  const completedSessions = sessions.filter((s) => s.status === 'completed' || s.overallScore > 0);
+  const completedLessons = lessons.filter((l) => l.status === 'completed' && Number.isFinite(l.quizScore));
+  const gradedWritings = writings.filter((w) => {
+    const score = w.teacherGrade ?? w.aiScore;
+    return typeof score === 'number' && Number.isFinite(score) && score > 0;
+  });
 
   const avgField = (key: 'pronunciationScore' | 'fluencyScore' | 'vocabularyScore' | 'comprehensionScore' | 'grammarAccuracy') => {
-    const valid = sessions.filter((s) => typeof s[key] === 'number' && (s[key] ?? 0) > 0);
+    const valid = completedSessions.filter((s) => typeof s[key] === 'number' && (s[key] ?? 0) > 0);
     if (valid.length === 0) return 0;
     return Math.round(valid.reduce((sum, s) => sum + (s[key] || 0), 0) / valid.length);
   };
 
-  const radarData = [
-    { subject: 'Pronunciation', score: Math.round(profile?.pronunciationScore || avgField('pronunciationScore')) },
-    { subject: 'Fluency', score: Math.round(profile?.fluencyScore || avgField('fluencyScore')) },
-    { subject: 'Grammar', score: Math.round(profile?.grammarAccuracy || avgField('grammarAccuracy')) },
-    { subject: 'Vocabulary', score: Math.round(profile?.vocabularyScore || avgField('vocabularyScore')) },
-    { subject: 'Comprehension', score: Math.round(profile?.comprehensionScore || avgField('comprehensionScore')) },
-    { subject: 'Speaking', score: speakingAvg },
-  ];
+  const writingAvg =
+    gradedWritings.length > 0
+      ? Math.round(
+          gradedWritings.reduce((sum, w) => sum + (w.teacherGrade ?? w.aiScore ?? 0), 0) /
+            gradedWritings.length
+        )
+      : Math.round(profile?.writingScore ?? 0);
 
-  const quizBars = lessons.slice(0, 8).map((l) => ({
-    title: l.lessonTitle.length > 16 ? `${l.lessonTitle.slice(0, 15)}…` : l.lessonTitle,
-    score: Math.round(l.quizScore),
-  }));
+  const trueQuizAvg =
+    completedLessons.length > 0
+      ? Math.round(
+          completedLessons.reduce((sum, l) => sum + l.quizScore, 0) / completedLessons.length
+        )
+      : Math.round(profile?.avgQuizScore ?? 0);
+
+  // Use true averages from loaded session logs first; fall back to profile only when no logs loaded
+  const hasLoadedSessions = completedSessions.length > 0;
+  const radarData = [
+    { subject: 'Pronunciation', score: hasLoadedSessions ? avgField('pronunciationScore') : Math.round(profile?.pronunciationScore ?? 0) },
+    { subject: 'Fluency', score: hasLoadedSessions ? avgField('fluencyScore') : Math.round(profile?.fluencyScore ?? 0) },
+    { subject: 'Grammar', score: hasLoadedSessions ? avgField('grammarAccuracy') : Math.round(profile?.grammarAccuracy ?? 0) },
+    { subject: 'Vocabulary', score: hasLoadedSessions ? avgField('vocabularyScore') : Math.round(profile?.vocabularyScore ?? 0) },
+    { subject: 'Comprehension', score: hasLoadedSessions ? avgField('comprehensionScore') : Math.round(profile?.comprehensionScore ?? 0) },
+    { subject: 'Writing', score: writingAvg },
+  ];
+  const hasMeasuredRadar = radarData.some((d) => d.score > 0);
+
+  // Chronological order (oldest -> newest) so the trend reads naturally left-to-right
+  const quizBars = [...completedLessons]
+    .slice(0, 8)
+    .reverse()
+    .map((l) => ({
+      title: l.lessonTitle.length > 16 ? `${l.lessonTitle.slice(0, 15)}…` : l.lessonTitle,
+      score: Math.round(l.quizScore),
+    }));
+
+  const displayedSessionsCount =
+    completedSessions.length > 0
+      ? Math.max(completedSessions.length, profile?.speakingSessionsCount ?? 0)
+      : totalSessionsCount > 0 && sessions.length === 0
+        ? totalSessionsCount
+        : 0;
 
   return (
     <div className="space-y-8">
@@ -97,16 +182,16 @@ export function ProgressAnalytics() {
         </div>
         <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
           <p className="text-xs text-slate-400 mb-1">Speaking Sessions</p>
-          <p className="font-display text-2xl font-bold text-white tabular-nums">{sessions.length}</p>
+          <p className="font-display text-2xl font-bold text-white tabular-nums">{displayedSessionsCount}</p>
         </div>
         <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
           <p className="text-xs text-slate-400 mb-1">Writing Submissions</p>
-          <p className="font-display text-2xl font-bold text-white tabular-nums">{writings.length}</p>
+          <p className="font-display text-2xl font-bold text-white tabular-nums">{totalWritingsCount}</p>
         </div>
         <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
           <p className="text-xs text-slate-400 mb-1">Average Quiz Score</p>
           <p className="font-display text-2xl font-bold text-sky-300 tabular-nums">
-            {Math.round(profile?.avgQuizScore ?? 0)}%
+            {completedLessons.length > 0 || (profile?.completedLessonsCount ?? 0) > 0 ? `${trueQuizAvg}%` : '—'}
           </p>
         </div>
       </section>
@@ -114,29 +199,39 @@ export function ProgressAnalytics() {
       <section className="grid lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
           <h3 className="font-display text-lg font-bold text-white mb-1">Competency Radar</h3>
-          <p className="text-xs text-slate-400 mb-4">Balance across your five core measured dimensions</p>
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadarChart data={radarData}>
-                <PolarGrid stroke="#1e293b" />
-                <PolarAngleAxis dataKey="subject" tick={{ fill: '#94a3b8', fontSize: 12 }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0c1229',
-                    border: '1px solid rgba(148,163,184,0.2)',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                  }}
-                />
-                <Radar name="Score" dataKey="score" stroke="#8b5cf6" fill="#7c3aed" fillOpacity={0.35} />
-              </RadarChart>
-            </ResponsiveContainer>
-          </div>
+          <p className="text-xs text-slate-400 mb-4">
+            Measured averages across completed speaking sessions &amp; graded writing
+          </p>
+          {!hasMeasuredRadar ? (
+            <div className="h-72 rounded-xl border border-dashed border-slate-800 flex items-center justify-center text-center px-6 text-sm text-slate-400">
+              {loading
+                ? 'Loading measured competency scores...'
+                : 'Complete a speaking session or writing review to see your measured skill breakdown.'}
+            </div>
+          ) : (
+            <div className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <RadarChart data={radarData}>
+                  <PolarGrid stroke="#1e293b" />
+                  <PolarAngleAxis dataKey="subject" tick={{ fill: '#94a3b8', fontSize: 12 }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0c1229',
+                      border: '1px solid rgba(148,163,184,0.2)',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Radar name="Score" dataKey="score" stroke="#8b5cf6" fill="#7c3aed" fillOpacity={0.35} />
+                </RadarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
           <h3 className="font-display text-lg font-bold text-white mb-1">Quiz Score History</h3>
-          <p className="text-xs text-slate-400 mb-4">Completed lessons and comprehension scores</p>
+          <p className="text-xs text-slate-400 mb-4">Completed lessons and comprehension scores (oldest to newest)</p>
           {quizBars.length === 0 ? (
             <div className="h-72 rounded-xl border border-dashed border-slate-800 flex items-center justify-center text-sm text-slate-400">
               {loading ? 'Loading analytics...' : 'Complete lessons to view quiz score trends.'}
@@ -165,7 +260,18 @@ export function ProgressAnalytics() {
 
       {/* Speaking Sessions Log */}
       <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-        <h3 className="font-display text-lg font-bold text-white mb-4">Speaking Sessions Archive</h3>
+        <div className="flex items-center justify-between gap-4 mb-4">
+          <h3 className="font-display text-lg font-bold text-white">Speaking Sessions Archive</h3>
+          {hasMoreSessions && (
+            <button
+              onClick={() => void handleLoadMoreSessions()}
+              disabled={loadingMoreSessions}
+              className="px-3 py-1.5 rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-300 hover:text-white transition-colors disabled:opacity-50"
+            >
+              {loadingMoreSessions ? 'Loading...' : 'Load More'}
+            </button>
+          )}
+        </div>
         {sessions.length === 0 ? (
           <p className="text-sm text-slate-400">No speaking sessions completed yet.</p>
         ) : (
@@ -184,22 +290,31 @@ export function ProgressAnalytics() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {sessions.map((s) => (
-                  <tr key={s.id}>
-                    <td className="py-3 pr-4 text-white font-medium">{s.scenarioTitle}</td>
-                    <td className="py-3 pr-4 text-slate-300">{s.coachName}</td>
-                    <td className="py-3 pr-4 text-slate-400">{s.cefrLevel}</td>
-                    <td className="py-3 pr-4 text-slate-300 tabular-nums">
-                      {s.pronunciationScore ? `${Math.round(s.pronunciationScore)}%` : '—'}
-                    </td>
-                    <td className="py-3 pr-4 text-slate-300 tabular-nums">
-                      {s.fluencyScore ? `${Math.round(s.fluencyScore)}%` : '—'}
-                    </td>
-                    <td className="py-3 pr-4 text-slate-300 tabular-nums">{Math.round(s.grammarAccuracy)}%</td>
-                    <td className="py-3 pr-4 text-sky-300 tabular-nums">{Math.round(s.overallScore)}%</td>
-                    <td className="py-3 text-xs capitalize text-slate-400">{s.status}</td>
-                  </tr>
-                ))}
+                {sessions.map((s) => {
+                  const isScored = s.status === 'completed' && s.overallScore > 0;
+                  return (
+                    <tr key={s.id}>
+                      <td className="py-3 pr-4 text-white font-medium">{s.scenarioTitle}</td>
+                      <td className="py-3 pr-4 text-slate-300">{s.coachName}</td>
+                      <td className="py-3 pr-4 text-slate-400">{s.cefrLevel}</td>
+                      <td className="py-3 pr-4 text-slate-300 tabular-nums">
+                        {isScored && s.pronunciationScore ? `${Math.round(s.pronunciationScore)}%` : '—'}
+                      </td>
+                      <td className="py-3 pr-4 text-slate-300 tabular-nums">
+                        {isScored && s.fluencyScore ? `${Math.round(s.fluencyScore)}%` : '—'}
+                      </td>
+                      <td className="py-3 pr-4 text-slate-300 tabular-nums">
+                        {isScored && s.grammarAccuracy ? `${Math.round(s.grammarAccuracy)}%` : '—'}
+                      </td>
+                      <td className="py-3 pr-4 text-sky-300 tabular-nums">
+                        {isScored ? `${Math.round(s.overallScore)}%` : '—'}
+                      </td>
+                      <td className="py-3 text-xs capitalize text-slate-400">
+                        {isScored ? 'completed' : 'incomplete'}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

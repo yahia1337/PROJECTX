@@ -1,20 +1,40 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
   BookOpen,
   Check,
   ChevronDown,
+  Globe,
   Headphones,
   MessageSquare,
   Mic,
+  Moon,
   PenTool,
+  Settings,
   Sparkles,
+  Sun,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { AI_COACHES, CEFR_LEVELS, CefrLevel, PlatformConfig } from '../types/fluentra';
 import { sound } from '../lib/sound';
+import { safeExternalUrl } from '../lib/sanitize';
+import { SUPPORTED_LANGUAGES, useTranslation } from '../lib/i18n';
+import { useTheme } from '../lib/theme';
+import { SettingsModal } from './SettingsModal';
+import {
+  LandingMobileNav,
+  LandingMobileNavTrigger,
+  LandingNavLink,
+} from './LandingMobileNav';
+
+const LANDING_NAV_LINKS: LandingNavLink[] = [
+  { label: 'Speaking Coach', href: '#coach' },
+  { label: 'CEFR Path', href: '#curriculum' },
+  { label: 'Skills', href: '#skills' },
+  { label: 'Pricing', href: '#pricing' },
+];
 
 interface LandingPageProps {
   config: PlatformConfig;
@@ -119,6 +139,11 @@ export function LandingPage({
   onSignIn,
   onOpenDashboard,
 }: LandingPageProps) {
+  const { lang, setLanguage, dir } = useTranslation();
+  const { isDark, toggleTheme } = useTheme();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [selectedCefr, setSelectedCefr] = useState<CefrLevel>('B1');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({});
@@ -139,17 +164,17 @@ export function LandingPage({
   };
 
   return (
-    <div className="min-h-screen bg-[#060918] text-slate-100">
+    <div className="min-h-[100dvh] bg-[#060918] text-slate-100 overflow-x-clip" dir={dir}>
       {/* Announcement Banner (admin controlled) */}
       {config.announcementBanner && (
-        <div className="bg-violet-950/60 border-b border-violet-500/20 px-6 py-2 text-center text-xs text-violet-200">
+        <div className="bg-violet-950/60 border-b border-violet-500/20 px-4 sm:px-6 py-2 text-center text-xs text-violet-200">
           {config.announcementBanner}
         </div>
       )}
 
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/70 bg-[#060918]/85 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+      {/* Strict 3-Zone Top Bar Contract (Desktop unchanged + Classic Mobile Hamburger) */}
+      <header className="sticky top-0 z-40 border-b border-slate-800/70 bg-[#060918]/85 backdrop-blur-md safe-pt">
+        <div className="max-w-7xl mx-auto safe-header-px h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Single text element wordmark */}
           <a
             href="#top"
@@ -158,81 +183,109 @@ export function LandingPage({
             Fluentra
           </a>
 
-          {/* Zone 2: 4 concise single-line nav links */}
+          {/* Zone 2: 4 concise single-line nav links (Desktop) */}
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-400">
-            <a href="#coach" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              Speaking Coach
-            </a>
-            <a href="#curriculum" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              CEFR Path
-            </a>
-            <a href="#skills" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              Skills
-            </a>
-            <a href="#pricing" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              Pricing
-            </a>
+            {LANDING_NAV_LINKS.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                {link.label}
+              </a>
+            ))}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Desktop primary action + Mobile animated hamburger trigger */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={handlePrimaryAction}
-              className="px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center justify-center px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               {isAuthenticated ? 'Open Workspace' : 'Get Started'}
             </button>
+            <LandingMobileNavTrigger
+              isOpen={mobileMenuOpen}
+              onToggle={() => setMobileMenuOpen((v) => !v)}
+              buttonRef={mobileMenuTriggerRef}
+            />
           </div>
         </div>
       </header>
 
+      <LandingMobileNav
+        isOpen={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+        triggerRef={mobileMenuTriggerRef}
+        links={LANDING_NAV_LINKS}
+        isAuthenticated={isAuthenticated}
+        onGetStarted={onGetStarted}
+        onSignIn={onSignIn}
+        onOpenDashboard={onOpenDashboard}
+      />
+
       <main id="top">
         {/* Hero Section */}
-        <section className="hero-radial pt-16 pb-20 lg:pt-24 lg:pb-28 border-b border-slate-800/60">
-          <div className="max-w-7xl mx-auto px-6">
-            <div className="grid lg:grid-cols-12 gap-12 items-center">
+        <section className="hero-radial pt-10 pb-14 sm:pt-16 sm:pb-20 lg:pt-24 lg:pb-28 border-b border-slate-800/60">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6">
+            <div className="grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
               <motion.div
                 initial={{ opacity: 0, y: 18 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                className="lg:col-span-6"
+                className="lg:col-span-6 min-w-0"
               >
-                <p className="text-sm font-medium text-sky-300 mb-4 tracking-wide">
+                <p className="text-xs sm:text-sm font-medium text-sky-300 mb-3 sm:mb-4 tracking-wide">
                   AI-Powered English Education · A1 to C1
                 </p>
                 <h1
-                  className="font-display font-bold tracking-tight text-white leading-[1.06] mb-6"
-                  style={{ fontSize: 'clamp(2.5rem, 4.8vw, 4rem)', textWrap: 'balance' }}
+                  className="font-display font-bold tracking-tight text-white leading-[1.08] mb-4 sm:mb-6"
+                  style={{ fontSize: 'clamp(2rem, 5.2vw, 4rem)', textWrap: 'balance' }}
                 >
                   Your English. Your World. Your Fluentra.
                 </h1>
-                <p className="text-base lg:text-lg text-slate-300 leading-relaxed max-w-xl mb-8">
+                <p className="text-sm sm:text-base lg:text-lg text-slate-300 leading-relaxed max-w-xl mb-6 sm:mb-8">
                   Practice real spoken English with adaptive AI conversation partners, structured CEFR modules,
                   writing feedback, and personal progress analytics built for serious learners.
                 </p>
 
-                <div className="flex flex-wrap items-center gap-4">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 sm:gap-4">
                   <button
                     onClick={handlePrimaryAction}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
                   >
-                    {isAuthenticated ? 'Continue Learning' : 'Get Started Free'}
+                    {isAuthenticated ? 'Continue Learning' : 'Start 3-Day Free Trial'}
                     <ArrowRight className="w-4 h-4" />
                   </button>
                   <a
-                    href="#curriculum"
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold transition-colors whitespace-nowrap"
+                    href="#pricing"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-lg border border-violet-500/40 bg-violet-600/10 hover:bg-violet-600/20 text-violet-200 text-sm font-semibold transition-colors whitespace-nowrap"
                   >
-                    Explore Platform
+                    View Pro Plans
                   </a>
                   {!isAuthenticated && (
                     <button
                       onClick={onSignIn}
-                      className="text-sm font-medium text-slate-400 hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap px-2 py-2"
+                      className="text-sm font-medium text-slate-400 hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap px-2 py-2 min-h-[44px]"
                     >
                       Sign in
                     </button>
                   )}
+                </div>
+
+                {/* Free Trial Banner in Center of Hero */}
+                <div className="mt-6 sm:mt-8 rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-[#0b1026] to-violet-500/10 p-3.5 sm:p-4 max-w-lg flex items-center gap-3.5 sm:gap-4">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center shrink-0">
+                    <span className="font-display font-bold text-amber-300 text-sm">3D</span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-amber-200">
+                      3-Day Unlimited Pro Trial Active
+                    </p>
+                    <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                      Full access to AI Speaking Coach, IELTS timed simulations, and phoneme drill labs with zero commitment.
+                    </p>
+                  </div>
                 </div>
               </motion.div>
 
@@ -240,7 +293,7 @@ export function LandingPage({
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.55, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
-                className="lg:col-span-6"
+                className="lg:col-span-6 min-w-0"
               >
                 <div className="relative rounded-2xl overflow-hidden border border-slate-700/60 bg-[#0b1026] subtle-glow">
                   {!imgFailed.hero ? (
@@ -249,10 +302,10 @@ export function LandingPage({
                       alt="Fluentra modern twilight language studio"
                       referrerPolicy="no-referrer"
                       onError={() => setImgFailed((p) => ({ ...p, hero: true }))}
-                      className="w-full h-[360px] lg:h-[420px] object-cover"
+                      className="w-full h-[240px] sm:h-[340px] lg:h-[420px] object-cover"
                     />
                   ) : (
-                    <div className="w-full h-[360px] lg:h-[420px] bg-gradient-to-br from-violet-950 via-[#0b1026] to-sky-950 flex items-center justify-center">
+                    <div className="w-full h-[240px] sm:h-[340px] lg:h-[420px] bg-gradient-to-br from-violet-950 via-[#0b1026] to-sky-950 flex items-center justify-center">
                       <Mic className="w-12 h-12 text-violet-300/60" />
                     </div>
                   )}
@@ -320,9 +373,9 @@ export function LandingPage({
                   className="rounded-2xl overflow-hidden border border-slate-800 bg-[#0b1026] hover:border-violet-500/40 transition-colors flex flex-col"
                 >
                   <div className="aspect-square overflow-hidden bg-[#0e1430] relative">
-                    {!imgFailed[coach.id] ? (
+                    {!imgFailed[coach.id] && safeExternalUrl(coach.avatarUrl) ? (
                       <img
-                        src={coach.avatarUrl}
+                        src={safeExternalUrl(coach.avatarUrl)}
                         alt={`${coach.name}, ${coach.role}`}
                         referrerPolicy="no-referrer"
                         onError={() => setImgFailed((p) => ({ ...p, [coach.id]: true }))}
@@ -372,13 +425,13 @@ export function LandingPage({
               </p>
             </div>
 
-            {/* Interactive Segmented Level Selector */}
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800 mb-8">
+            {/* Interactive Segmented Level Selector (horizontally scrollable on phones) */}
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800 mb-6 sm:mb-8 overflow-x-auto no-scrollbar max-w-full sm:w-fit">
               {CEFR_LEVELS.map((lvl) => (
                 <button
                   key={lvl.code}
                   onClick={() => setSelectedCefr(lvl.code)}
-                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-3.5 sm:px-4 py-2 min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     selectedCefr === lvl.code
                       ? 'bg-violet-600 text-white'
                       : 'text-slate-400 hover:text-white'
@@ -655,34 +708,82 @@ export function LandingPage({
         </section>
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="py-12 px-6">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-          <div>
-            <p className="font-display text-base font-bold text-white">Fluentra</p>
-            <p className="text-xs text-slate-500 mt-1">
-              AI-powered English education from A1 Beginner to C1 Advanced.
-            </p>
+      {/* Quiet Footer with Language, Theme & Preferences */}
+      <footer className="py-10 sm:py-12 px-4 sm:px-6 safe-pb">
+        <div className="max-w-7xl mx-auto flex flex-col gap-6">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+            <div>
+              <p className="font-display text-base font-bold text-white">Fluentra</p>
+              <p className="text-xs text-slate-500 mt-1">
+                AI-powered English education from A1 Beginner to C1 Advanced.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs text-slate-400">
+              <a href="#coach" className="hover:text-white transition-colors">Speaking Coach</a>
+              <a href="#curriculum" className="hover:text-white transition-colors">CEFR Path</a>
+              <a href="#skills" className="hover:text-white transition-colors">Skills</a>
+              <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
+              <button
+                type="button"
+                data-sound="none"
+                onClick={() => sound.toggle()}
+                aria-label={soundOn ? 'Mute UI sound effects' : 'Enable UI sound effects'}
+                className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
+              >
+                {soundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                <span>{soundOn ? 'Sound on' : 'Muted'}</span>
+              </button>
+              <span className="text-slate-600">© 2026 Fluentra</span>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-6 text-xs text-slate-400">
-            <a href="#coach" className="hover:text-white transition-colors">Speaking Coach</a>
-            <a href="#curriculum" className="hover:text-white transition-colors">CEFR Path</a>
-            <a href="#skills" className="hover:text-white transition-colors">Skills</a>
-            <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
-            <button
-              type="button"
-              data-sound="none"
-              onClick={() => sound.toggle()}
-              aria-label={soundOn ? 'Mute UI sound effects' : 'Enable UI sound effects'}
-              className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
-            >
-              {soundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-              <span>{soundOn ? 'Sound on' : 'Muted'}</span>
-            </button>
-            <span className="text-slate-600">© 2026 Fluentra</span>
+
+          <div className="pt-5 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
+              <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0 mr-1" />
+              {SUPPORTED_LANGUAGES.map((item) => (
+                <button
+                  key={item.code}
+                  type="button"
+                  onClick={() => {
+                    sound.playTab();
+                    setLanguage(item.code);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition ${
+                    lang === item.code
+                      ? 'bg-violet-600/20 text-violet-200 border border-violet-500/40'
+                      : 'text-slate-400 hover:text-white border border-transparent'
+                  }`}
+                >
+                  {item.flag} {item.nativeName}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  toggleTheme();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-800 text-xs text-slate-300 hover:text-white transition"
+              >
+                {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-violet-400" />}
+                <span>{isDark ? 'Light Theme' : 'Dark Theme'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-800 text-xs text-slate-300 hover:text-white transition"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>Settings</span>
+              </button>
+            </div>
           </div>
         </div>
       </footer>
+
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }

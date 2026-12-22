@@ -57,11 +57,15 @@ service cloud.firestore {
     }
 
     function isValidOptionalString(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalId(data, key) {
+      return !(key in data) || data[key] == null || isValidId(data[key]);
     }
 
     function isValidOptionalNumber(data, key, minVal, maxVal) {
-      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+      return !(key in data) || data[key] == null || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
     }
 
     function isValidStringList(data, key, maxItems) {
@@ -98,7 +102,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'uid', 'displayName', 'email', 'avatarUrl', 'role', 'cefrLevel',
-          'dailyGoalMinutes', 'xp', 'streakDays', 'lastActiveDate',
+          'assignedTeacherId', 'dailyGoalMinutes', 'xp', 'streakDays', 'lastActiveDate',
           'completedLessonsCount', 'vocabularyLearnedCount',
           'speakingSessionsCount', 'speakingMinutesToday', 'speakingSecondsToday',
           'speakingMinutesDate', 'avgQuizScore', 'grammarAccuracy',
@@ -112,6 +116,7 @@ service cloud.firestore {
         isValidOptionalString(data, 'avatarUrl', 500) &&
         data.role in ['student', 'teacher', 'admin'] &&
         isValidCefr(data.cefrLevel) &&
+        isValidOptionalId(data, 'assignedTeacherId') &&
         data.dailyGoalMinutes is int && data.dailyGoalMinutes >= 5 && data.dailyGoalMinutes <= 180 &&
         data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
         data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 36500 &&
@@ -136,6 +141,61 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCourse(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'cefrLevel', 'category',
+          'teacherId', 'teacherName', 'status', 'maxStudents', 'enrolledCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'description', 'cefrLevel', 'category',
+          'teacherId', 'teacherName', 'status', 'maxStudents', 'enrolledCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() <= 600 &&
+        isValidCefr(data.cefrLevel) &&
+        isValidCategory(data.category) &&
+        isValidId(data.teacherId) &&
+        data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 80 &&
+        data.status in ['published', 'draft', 'archived'] &&
+        data.maxStudents is int && data.maxStudents >= 1 && data.maxStudents <= 5000 &&
+        data.enrolledCount is int && data.enrolledCount >= 0 && data.enrolledCount <= 5000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCourseShard(data) {
+      return data.keys().hasAll(['count', 'updatedAt']) &&
+        data.keys().hasOnly(['count', 'updatedAt']) &&
+        data.count is int && data.count >= 0 && data.count <= 5000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEnrollment(data) {
+      return data.keys().hasAll([
+          'studentId', 'studentName', 'teacherId', 'teacherName',
+          'courseId', 'courseTitle', 'status', 'progressPercent',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentId', 'studentName', 'studentCefr', 'teacherId', 'teacherName',
+          'courseId', 'courseTitle', 'status', 'progressPercent',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.studentId) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
+        (!('studentCefr' in data) || isValidCefr(data.studentCefr)) &&
+        isValidId(data.teacherId) &&
+        data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 80 &&
+        isValidId(data.courseId) &&
+        data.courseTitle is string && data.courseTitle.size() >= 2 && data.courseTitle.size() <= 120 &&
+        data.status in ['active', 'completed', 'dropped'] &&
+        data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidLesson(data) {
       return data.keys().hasAll([
           'title', 'description', 'cefrLevel', 'category', 'durationMinutes',
@@ -143,7 +203,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'title', 'description', 'cefrLevel', 'category', 'durationMinutes',
+          'title', 'description', 'cefrLevel', 'category', 'courseId', 'durationMinutes',
           'difficultyOrder', 'xpReward', 'status', 'contentMarkdown',
           'objectives', 'quizQuestions', 'authorId', 'createdAt', 'updatedAt'
         ]) &&
@@ -151,6 +211,7 @@ service cloud.firestore {
         data.description is string && data.description.size() <= 400 &&
         isValidCefr(data.cefrLevel) &&
         isValidCategory(data.category) &&
+        isValidOptionalId(data, 'courseId') &&
         data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 180 &&
         data.difficultyOrder is int && data.difficultyOrder >= 1 && data.difficultyOrder <= 500 &&
         data.xpReward is int && data.xpReward >= 10 && data.xpReward <= 2000 &&
@@ -169,11 +230,12 @@ service cloud.firestore {
           'status', 'quizScore', 'xpEarned', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'userId', 'lessonId', 'lessonTitle', 'cefrLevel', 'category',
+          'userId', 'lessonId', 'courseId', 'lessonTitle', 'cefrLevel', 'category',
           'status', 'quizScore', 'xpEarned', 'completedAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
         isValidId(data.lessonId) &&
+        isValidOptionalId(data, 'courseId') &&
         data.lessonTitle is string && data.lessonTitle.size() <= 120 &&
         isValidCefr(data.cefrLevel) &&
         data.category is string && data.category.size() <= 40 &&
@@ -239,12 +301,14 @@ service cloud.firestore {
           'content', 'wordCount', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'userId', 'studentName', 'promptTitle', 'cefrLevel',
+          'userId', 'studentName', 'courseId', 'assignmentId', 'promptTitle', 'cefrLevel',
           'content', 'wordCount', 'status', 'aiScore', 'aiFeedback',
           'teacherFeedback', 'teacherGrade', 'teacherId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
         data.studentName is string && data.studentName.size() <= 80 &&
+        isValidOptionalId(data, 'courseId') &&
+        isValidOptionalId(data, 'assignmentId') &&
         data.promptTitle is string && data.promptTitle.size() <= 140 &&
         isValidCefr(data.cefrLevel) &&
         data.content is string && data.content.size() >= 10 && data.content.size() <= 5000 &&
@@ -254,7 +318,7 @@ service cloud.firestore {
         isValidOptionalString(data, 'aiFeedback', 2000) &&
         isValidOptionalString(data, 'teacherFeedback', 2000) &&
         isValidOptionalNumber(data, 'teacherGrade', 0, 100) &&
-        isValidOptionalString(data, 'teacherId', 128) &&
+        isValidOptionalId(data, 'teacherId') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -265,12 +329,13 @@ service cloud.firestore {
           'teacherId', 'teacherName', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'title', 'description', 'lessonId', 'cefrLevel', 'category', 'dueDate',
+          'title', 'description', 'courseId', 'lessonId', 'cefrLevel', 'category', 'dueDate',
           'teacherId', 'teacherName', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         data.description is string && data.description.size() <= 600 &&
-        isValidOptionalString(data, 'lessonId', 128) &&
+        isValidOptionalId(data, 'courseId') &&
+        isValidOptionalId(data, 'lessonId') &&
         isValidCefr(data.cefrLevel) &&
         data.category is string && data.category.size() <= 40 &&
         data.dueDate is string && data.dueDate.size() <= 24 &&
@@ -281,13 +346,40 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAssignmentSubmission(data) {
+      return data.keys().hasAll([
+          'assignmentId', 'assignmentTitle', 'studentId', 'studentName',
+          'teacherId', 'cefrLevel', 'content', 'wordCount', 'status',
+          'submittedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'assignmentId', 'assignmentTitle', 'courseId', 'studentId', 'studentName',
+          'teacherId', 'cefrLevel', 'content', 'wordCount', 'status',
+          'grade', 'feedback', 'submittedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.assignmentId) &&
+        data.assignmentTitle is string && data.assignmentTitle.size() >= 2 && data.assignmentTitle.size() <= 120 &&
+        isValidOptionalId(data, 'courseId') &&
+        isValidId(data.studentId) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
+        isValidId(data.teacherId) &&
+        isValidCefr(data.cefrLevel) &&
+        data.content is string && data.content.size() >= 10 && data.content.size() <= 5000 &&
+        data.wordCount is int && data.wordCount >= 1 && data.wordCount <= 2000 &&
+        data.status in ['submitted', 'graded'] &&
+        isValidOptionalNumber(data, 'grade', 0, 100) &&
+        isValidOptionalString(data, 'feedback', 2000) &&
+        data.submittedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidActivity(data) {
       return data.keys().hasAll(['userId', 'type', 'title', 'xpEarned', 'createdAt']) &&
         data.keys().hasOnly(['userId', 'type', 'title', 'xpEarned', 'score', 'createdAt']) &&
         isValidId(data.userId) &&
-        data.type in ['lesson', 'quiz', 'speaking', 'writing', 'achievement', 'streak'] &&
+        data.type in ['lesson', 'quiz', 'speaking', 'writing', 'achievement', 'streak', 'assignment', 'ielts'] &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
-        data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 5000 &&
+        data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 2500 &&
         isValidOptionalNumber(data, 'score', 0, 100) &&
         data.createdAt is timestamp;
     }
@@ -318,10 +410,88 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'feature', 'model', 'estimatedTokens', 'createdAt']) &&
         data.keys().hasOnly(['userId', 'feature', 'model', 'estimatedTokens', 'createdAt']) &&
         isValidId(data.userId) &&
-        data.feature in ['coach_live', 'coach_chat', 'coach_summary', 'coach_tts', 'coach_transcribe', 'writing_review', 'quiz_gen'] &&
+        data.feature in [
+          'coach_live', 'coach_chat', 'coach_summary', 'coach_tts', 'coach_transcribe',
+          'writing_review', 'quiz_gen',
+          'ielts_speaking', 'ielts_writing', 'ielts_listening', 'ielts_explain'
+        ] &&
         data.model is string && data.model.size() <= 60 &&
         data.estimatedTokens is int && data.estimatedTokens >= 1 && data.estimatedTokens <= 200000 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidOptionalCriteriaMap(data, key) {
+      return !(key in data) || data[key] == null || (
+        data[key] is map &&
+        data[key].keys().size() <= 6
+      );
+    }
+
+    function isValidIeltsProgress(data) {
+      return data.keys().hasAll([
+          'userId', 'preferredTrack', 'targetBand', 'overallPracticeBand',
+          'speakingBand', 'readingBand', 'writingBand', 'listeningBand',
+          'attemptsCount', 'mockExamsCount', 'completedModuleIds',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'preferredTrack', 'targetBand', 'overallPracticeBand',
+          'speakingBand', 'readingBand', 'writingBand', 'listeningBand',
+          'speakingCriteria', 'writingCriteria',
+          'attemptsCount', 'mockExamsCount', 'completedModuleIds',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.preferredTrack in ['academic', 'general'] &&
+        data.targetBand is number && data.targetBand >= 4.0 && data.targetBand <= 9.0 &&
+        data.overallPracticeBand is number && data.overallPracticeBand >= 0 && data.overallPracticeBand <= 9.0 &&
+        data.speakingBand is number && data.speakingBand >= 0 && data.speakingBand <= 9.0 &&
+        data.readingBand is number && data.readingBand >= 0 && data.readingBand <= 9.0 &&
+        data.writingBand is number && data.writingBand >= 0 && data.writingBand <= 9.0 &&
+        data.listeningBand is number && data.listeningBand >= 0 && data.listeningBand <= 9.0 &&
+        isValidOptionalCriteriaMap(data, 'speakingCriteria') &&
+        isValidOptionalCriteriaMap(data, 'writingCriteria') &&
+        data.attemptsCount is int && data.attemptsCount >= 0 && data.attemptsCount <= 50000 &&
+        data.mockExamsCount is int && data.mockExamsCount >= 0 && data.mockExamsCount <= 5000 &&
+        isValidStringList(data, 'completedModuleIds', 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIeltsAttempt(data) {
+      return data.keys().hasAll([
+          'userId', 'track', 'module', 'taskId', 'title', 'difficulty',
+          'simulationMode', 'practiceBand', 'durationSeconds',
+          'summary', 'strengths', 'improvements', 'xpEarned',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'track', 'module', 'taskId', 'title', 'difficulty',
+          'simulationMode', 'practiceBand', 'accuracyPct', 'rawScore', 'maxScore',
+          'wordCount', 'durationSeconds', 'criteria',
+          'summary', 'strengths', 'improvements', 'xpEarned',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.track in ['academic', 'general'] &&
+        data.module in ['speaking', 'reading', 'writing', 'listening', 'mock'] &&
+        data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 80 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.difficulty in ['foundation', 'standard', 'advanced'] &&
+        data.simulationMode is bool &&
+        data.practiceBand is number && data.practiceBand >= 0 && data.practiceBand <= 9.0 &&
+        isValidOptionalNumber(data, 'accuracyPct', 0, 100) &&
+        isValidOptionalNumber(data, 'rawScore', 0, 200) &&
+        isValidOptionalNumber(data, 'maxScore', 1, 200) &&
+        isValidOptionalNumber(data, 'wordCount', 0, 5000) &&
+        data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 18000 &&
+        isValidOptionalCriteriaMap(data, 'criteria') &&
+        data.summary is string && data.summary.size() <= 1500 &&
+        isValidStringList(data, 'strengths', 6) &&
+        isValidStringList(data, 'improvements', 6) &&
+        data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 2000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     // Collection rules
@@ -342,8 +512,14 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isTeacher() || isAdmin());
-      allow list: if isTeacher() || isAdmin();
+      allow get: if isValidId(uid) && (
+        isOwner(uid) ||
+        isAdmin() ||
+        (isTeacher() && (!('assignedTeacherId' in existing()) || existing().assignedTeacherId == request.auth.uid))
+      );
+      allow list: if isAdmin() || (
+        isTeacher() && (!('assignedTeacherId' in resource.data) || resource.data.assignedTeacherId == request.auth.uid)
+      );
       allow create: if isVerified() &&
         isValidId(uid) &&
         isOwner(uid) &&
@@ -351,36 +527,227 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        !('assignedTeacherId' in incoming()) &&
         (incoming().role == 'student' || (incoming().role == 'admin' && isBootstrappedAdmin()));
       allow update: if isVerified() &&
         isValidId(uid) &&
         isValidUserProfile(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().email == existing().email &&
-        incoming().createdAt == existing().createdAt &&
+        ((!('uid' in existing()) && incoming().uid == uid && incoming().uid == request.auth.uid) || incoming().uid == existing().uid) &&
+        ((!('email' in existing()) && incoming().email == request.auth.token.email) || incoming().email == existing().email) &&
+        ((!('createdAt' in existing()) && incoming().createdAt == request.time) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (
-            isOwner(uid) &&
+            isTeacher() &&
             incoming().role == existing().role &&
             incoming().subscriptionPlan == existing().subscriptionPlan &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'avatarUrl', 'cefrLevel', 'dailyGoalMinutes', 'bio',
-              'xp', 'streakDays', 'lastActiveDate', 'completedLessonsCount',
-              'vocabularyLearnedCount', 'speakingSessionsCount',
-              'speakingMinutesToday', 'speakingSecondsToday', 'speakingMinutesDate',
-              'avgQuizScore', 'grammarAccuracy', 'pronunciationScore', 'fluencyScore',
-              'vocabularyScore', 'comprehensionScore', 'readingScore', 'writingScore',
-              'updatedAt'
-            ])
+            incoming().xp == existing().xp &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['assignedTeacherId', 'updatedAt'])
+          ) ||
+          (
+            isOwner(uid) &&
+            (
+              ('role' in existing() && incoming().role == existing().role) ||
+              (!('role' in existing()) && (incoming().role == 'student' || (incoming().role == 'admin' && isBootstrappedAdmin())))
+            ) &&
+            (
+              ('subscriptionPlan' in existing() && incoming().subscriptionPlan == existing().subscriptionPlan) ||
+              (!('subscriptionPlan' in existing()) && incoming().subscriptionPlan == 'free')
+            ) &&
+            (
+              (
+                'uid' in existing() && 'email' in existing() && 'role' in existing() &&
+                'subscriptionPlan' in existing() && 'createdAt' in existing() &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'avatarUrl', 'cefrLevel', 'dailyGoalMinutes', 'bio',
+                  'xp', 'streakDays', 'lastActiveDate', 'completedLessonsCount',
+                  'vocabularyLearnedCount', 'speakingSessionsCount',
+                  'speakingMinutesToday', 'speakingSecondsToday', 'speakingMinutesDate',
+                  'avgQuizScore', 'grammarAccuracy', 'pronunciationScore', 'fluencyScore',
+                  'vocabularyScore', 'comprehensionScore', 'readingScore', 'writingScore',
+                  'updatedAt'
+                ])
+              ) ||
+              (
+                (!('uid' in existing()) || !('email' in existing()) || !('role' in existing()) ||
+                !('subscriptionPlan' in existing()) || !('createdAt' in existing())) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'uid', 'email', 'role', 'subscriptionPlan', 'createdAt',
+                  'displayName', 'avatarUrl', 'cefrLevel', 'dailyGoalMinutes', 'bio',
+                  'xp', 'streakDays', 'lastActiveDate', 'completedLessonsCount',
+                  'vocabularyLearnedCount', 'speakingSessionsCount',
+                  'speakingMinutesToday', 'speakingSecondsToday', 'speakingMinutesDate',
+                  'avgQuizScore', 'grammarAccuracy', 'pronunciationScore', 'fluencyScore',
+                  'vocabularyScore', 'comprehensionScore', 'readingScore', 'writingScore',
+                  'updatedAt'
+                ])
+              )
+            ) &&
+            (
+              !('xp' in existing())
+                ? (incoming().xp >= 0 && incoming().xp <= 2500)
+                : (incoming().xp >= existing().xp && incoming().xp <= existing().xp + 2500)
+            ) &&
+            (
+              !('streakDays' in existing())
+                ? (incoming().streakDays >= 0 && incoming().streakDays <= 1)
+                : (incoming().streakDays >= existing().streakDays && incoming().streakDays <= existing().streakDays + 1)
+            ) &&
+            (!('completedLessonsCount' in existing()) || existing().completedLessonsCount == null || !('completedLessonsCount' in incoming()) || (
+              incoming().completedLessonsCount >= existing().completedLessonsCount &&
+              incoming().completedLessonsCount <= existing().completedLessonsCount + 1
+            )) &&
+            (!('speakingSessionsCount' in existing()) || existing().speakingSessionsCount == null || !('speakingSessionsCount' in incoming()) || (
+              incoming().speakingSessionsCount >= existing().speakingSessionsCount &&
+              incoming().speakingSessionsCount <= existing().speakingSessionsCount + 1
+            )) &&
+            (!('vocabularyLearnedCount' in existing()) || existing().vocabularyLearnedCount == null || !('vocabularyLearnedCount' in incoming()) || (
+              incoming().vocabularyLearnedCount >= existing().vocabularyLearnedCount &&
+              incoming().vocabularyLearnedCount <= existing().vocabularyLearnedCount + 50
+            )) &&
+            (!('speakingMinutesDate' in existing()) || existing().speakingMinutesDate == null || !('speakingMinutesDate' in incoming()) ||
+              incoming().speakingMinutesDate != existing().speakingMinutesDate || (
+                (!('speakingSecondsToday' in existing()) || existing().speakingSecondsToday == null || !('speakingSecondsToday' in incoming()) ||
+                  incoming().speakingSecondsToday >= existing().speakingSecondsToday) &&
+                (!('speakingMinutesToday' in existing()) || existing().speakingMinutesToday == null || !('speakingMinutesToday' in incoming()) ||
+                  incoming().speakingMinutesToday >= existing().speakingMinutesToday)
+              )
+            )
           )
         );
       allow delete: if isValidId(uid) && isAdmin();
     }
 
+    match /courses/{courseId} {
+      allow get: if isSignedIn() && isValidId(courseId) && (
+        existing().status == 'published' ||
+        existing().teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status == 'published' ||
+        resource.data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(courseId) &&
+        isTeacher() &&
+        isValidCourse(incoming()) &&
+        incoming().teacherId == request.auth.uid &&
+        incoming().enrolledCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(courseId) &&
+        isValidCourse(incoming()) &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isTeacher() &&
+            existing().teacherId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'cefrLevel', 'category', 'status', 'maxStudents', 'enrolledCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(courseId) && (
+        isAdmin() || (isTeacher() && existing().teacherId == request.auth.uid)
+      );
+
+      match /shards/{shardId} {
+        allow get: if isSignedIn() && isValidId(courseId) && shardId in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+        allow list: if isSignedIn();
+        allow create: if isVerified() &&
+          isValidId(courseId) &&
+          shardId in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] &&
+          isValidCourseShard(incoming()) &&
+          incoming().count <= 1 &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/courses/$(courseId));
+        allow update: if isVerified() &&
+          isValidId(courseId) &&
+          shardId in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] &&
+          isValidCourseShard(incoming()) &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              incoming().count >= existing().count - 1 &&
+              incoming().count <= existing().count + 1 &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(courseId) && isAdmin();
+      }
+    }
+
+    match /enrollments/{enrollmentId} {
+      allow get: if isSignedIn() && isValidId(enrollmentId) && (
+        existing().studentId == request.auth.uid ||
+        existing().teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerified() &&
+        isValidId(enrollmentId) &&
+        isValidEnrollment(incoming()) &&
+        enrollmentId == (incoming().studentId + '_' + incoming().courseId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/courses/$(incoming().courseId)) &&
+        get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.teacherId == incoming().teacherId && (
+          isAdmin() ||
+          (
+            incoming().studentId == request.auth.uid &&
+            incoming().status == 'active' &&
+            get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.status == 'published'
+          ) ||
+          (isTeacher() && incoming().teacherId == request.auth.uid)
+        );
+      allow update: if isVerified() &&
+        isValidId(enrollmentId) &&
+        isValidEnrollment(incoming()) &&
+        incoming().studentId == existing().studentId &&
+        incoming().courseId == existing().courseId &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isTeacher() &&
+            existing().teacherId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'progressPercent', 'courseTitle', 'studentName', 'studentCefr', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().studentId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'progressPercent', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(enrollmentId) && (
+        isAdmin() ||
+        (isTeacher() && existing().teacherId == request.auth.uid) ||
+        (isVerified() && existing().studentId == request.auth.uid)
+      );
+    }
+
     match /lessons/{lessonId} {
-      allow get: if isSignedIn() && isValidId(lessonId) && (existing().status == 'published' || isTeacher());
-      allow list: if isSignedIn() && (resource.data.status == 'published' || isTeacher());
+      allow get: if isSignedIn() && isValidId(lessonId) && (
+        existing().status == 'published' ||
+        existing().authorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status == 'published' ||
+        resource.data.authorId == request.auth.uid ||
+        isAdmin()
+      );
       allow create: if isValidId(lessonId) &&
         isTeacher() &&
         isValidLesson(incoming()) &&
@@ -390,19 +757,27 @@ service cloud.firestore {
       allow update: if isValidId(lessonId) &&
         isTeacher() &&
         isValidLesson(incoming()) &&
+        (isAdmin() || existing().authorId == request.auth.uid) &&
+        incoming().authorId == existing().authorId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'description', 'cefrLevel', 'category', 'durationMinutes',
+          'title', 'description', 'cefrLevel', 'category', 'courseId', 'durationMinutes',
           'difficultyOrder', 'xpReward', 'status', 'contentMarkdown',
           'objectives', 'quizQuestions', 'updatedAt'
         ]);
-      allow delete: if isValidId(lessonId) && isTeacher();
+      allow delete: if isValidId(lessonId) && (
+        isAdmin() || (isTeacher() && existing().authorId == request.auth.uid)
+      );
     }
 
     match /lessonProgress/{progressId} {
-      allow get: if isValidId(progressId) && (existing().userId == request.auth.uid || isTeacher());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isTeacher());
+      allow get: if isSignedIn() && isValidId(progressId) && (
+        existing().userId == request.auth.uid || isTeacher() || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isTeacher() || isAdmin()
+      );
       allow create: if isVerified() &&
         isValidId(progressId) &&
         isValidLessonProgress(incoming()) &&
@@ -417,15 +792,19 @@ service cloud.firestore {
         (isAdmin() || (
           existing().userId == request.auth.uid &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'quizScore', 'xpEarned', 'completedAt', 'updatedAt'
+            'status', 'quizScore', 'xpEarned', 'completedAt', 'courseId', 'updatedAt'
           ])
         ));
       allow delete: if isValidId(progressId) && isAdmin();
     }
 
     match /speakingSessions/{sessionId} {
-      allow get: if isValidId(sessionId) && (existing().userId == request.auth.uid || isTeacher());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isTeacher());
+      allow get: if isSignedIn() && isValidId(sessionId) && (
+        existing().userId == request.auth.uid || isTeacher() || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isTeacher() || isAdmin()
+      );
       allow create: if isVerified() &&
         isValidId(sessionId) &&
         isValidSpeakingSession(incoming()) &&
@@ -455,12 +834,13 @@ service cloud.firestore {
       allow delete: if isValidId(sessionId) && isAdmin();
 
       match /messages/{messageId} {
-        allow get: if isValidId(sessionId) && isValidId(messageId) && (
+        allow get: if isSignedIn() && isValidId(sessionId) && isValidId(messageId) && (
           get(/databases/$(database)/documents/speakingSessions/$(sessionId)).data.userId == request.auth.uid ||
-          isTeacher()
+          isTeacher() ||
+          isAdmin()
         );
         allow list: if isSignedIn() && (
-          resource.data.userId == request.auth.uid || isTeacher()
+          resource.data.userId == request.auth.uid || isTeacher() || isAdmin()
         );
         allow create: if isVerified() &&
           isValidId(sessionId) &&
@@ -468,15 +848,24 @@ service cloud.firestore {
           isValidSpeakingMessage(incoming()) &&
           incoming().userId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          get(/databases/$(database)/documents/speakingSessions/$(sessionId)).data.userId == request.auth.uid;
+          get(/databases/$(database)/documents/speakingSessions/$(sessionId)).data.userId == request.auth.uid &&
+          get(/databases/$(database)/documents/speakingSessions/$(sessionId)).data.status == 'active';
         allow update: if false;
         allow delete: if isAdmin();
       }
     }
 
     match /writingSubmissions/{submissionId} {
-      allow get: if isValidId(submissionId) && (existing().userId == request.auth.uid || isTeacher());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isTeacher());
+      allow get: if isSignedIn() && isValidId(submissionId) && (
+        existing().userId == request.auth.uid ||
+        isAdmin() ||
+        (isTeacher() && (!('teacherId' in existing()) || existing().teacherId == request.auth.uid))
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin() ||
+        (isTeacher() && (!('teacherId' in resource.data) || resource.data.teacherId == request.auth.uid))
+      );
       allow create: if isVerified() &&
         isValidId(submissionId) &&
         isValidWritingSubmission(incoming()) &&
@@ -495,6 +884,8 @@ service cloud.firestore {
           isAdmin() ||
           (
             isTeacher() &&
+            (!('teacherId' in existing()) || existing().teacherId == request.auth.uid) &&
+            incoming().teacherId == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'teacherFeedback', 'teacherGrade', 'teacherId', 'updatedAt'
             ])
@@ -508,12 +899,22 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(submissionId) && (isAdmin() || (existing().userId == request.auth.uid && existing().status == 'submitted'));
+      allow delete: if isSignedIn() && isValidId(submissionId) && (
+        isAdmin() || (existing().userId == request.auth.uid && existing().status == 'submitted')
+      );
     }
 
     match /assignments/{assignmentId} {
-      allow get: if isSignedIn() && isValidId(assignmentId);
-      allow list: if isSignedIn() && resource.data.status in ['active', 'archived'];
+      allow get: if isSignedIn() && isValidId(assignmentId) && (
+        existing().status == 'active' ||
+        existing().teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status == 'active' ||
+        resource.data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
       allow create: if isValidId(assignmentId) &&
         isTeacher() &&
         isValidAssignment(incoming()) &&
@@ -523,18 +924,80 @@ service cloud.firestore {
       allow update: if isValidId(assignmentId) &&
         isTeacher() &&
         isValidAssignment(incoming()) &&
+        (isAdmin() || existing().teacherId == request.auth.uid) &&
+        incoming().teacherId == existing().teacherId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'description', 'lessonId', 'cefrLevel', 'category',
+          'title', 'description', 'courseId', 'lessonId', 'cefrLevel', 'category',
           'dueDate', 'status', 'updatedAt'
         ]);
-      allow delete: if isValidId(assignmentId) && isTeacher();
+      allow delete: if isValidId(assignmentId) && (
+        isAdmin() || (isTeacher() && existing().teacherId == request.auth.uid)
+      );
+    }
+
+    match /assignmentSubmissions/{submissionId} {
+      allow get: if isSignedIn() && isValidId(submissionId) && (
+        existing().studentId == request.auth.uid ||
+        existing().teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerified() &&
+        isValidId(submissionId) &&
+        isValidAssignmentSubmission(incoming()) &&
+        submissionId == (incoming().assignmentId + '_' + incoming().studentId) &&
+        incoming().studentId == request.auth.uid &&
+        incoming().status == 'submitted' &&
+        !('grade' in incoming()) &&
+        !('feedback' in incoming()) &&
+        exists(/databases/$(database)/documents/assignments/$(incoming().assignmentId)) &&
+        get(/databases/$(database)/documents/assignments/$(incoming().assignmentId)).data.teacherId == incoming().teacherId &&
+        get(/databases/$(database)/documents/assignments/$(incoming().assignmentId)).data.status == 'active' &&
+        incoming().submittedAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(submissionId) &&
+        isValidAssignmentSubmission(incoming()) &&
+        incoming().assignmentId == existing().assignmentId &&
+        incoming().studentId == existing().studentId &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isTeacher() &&
+            existing().teacherId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'grade', 'feedback', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().studentId == request.auth.uid &&
+            existing().status == 'submitted' &&
+            incoming().status == 'submitted' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'content', 'wordCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(submissionId) && (
+        isAdmin() || (isVerified() && existing().studentId == request.auth.uid && existing().status == 'submitted')
+      );
     }
 
     match /activities/{activityId} {
-      allow get: if isValidId(activityId) && (existing().userId == request.auth.uid || isTeacher());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isTeacher());
+      allow get: if isSignedIn() && isValidId(activityId) && (
+        existing().userId == request.auth.uid || isTeacher() || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isTeacher() || isAdmin()
+      );
       allow create: if isVerified() &&
         isValidId(activityId) &&
         isValidActivity(incoming()) &&
@@ -565,6 +1028,51 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    match /ieltsProgress/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isTeacher() || isAdmin());
+      allow list: if isTeacher() || isAdmin();
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidIeltsProgress(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        isValidIeltsProgress(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            incoming().attemptsCount >= existing().attemptsCount &&
+            incoming().attemptsCount <= existing().attemptsCount + 1 &&
+            incoming().mockExamsCount >= existing().mockExamsCount &&
+            incoming().mockExamsCount <= existing().mockExamsCount + 1
+          )
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /ieltsAttempts/{attemptId} {
+      allow get: if isSignedIn() && isValidId(attemptId) && (
+        existing().userId == request.auth.uid || isTeacher() || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isTeacher() || isAdmin()
+      );
+      allow create: if isVerified() &&
+        isValidId(attemptId) &&
+        isValidIeltsAttempt(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(attemptId) && isAdmin();
     }
   }
 }

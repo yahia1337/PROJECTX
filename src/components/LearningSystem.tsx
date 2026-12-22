@@ -1,31 +1,39 @@
-import { useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
   Clock,
+  GraduationCap,
   Search,
+  Send,
   Trophy,
 } from 'lucide-react';
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
-  getDocs,
-  limit,
-  query,
   serverTimestamp,
   setDoc,
   where,
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import { db, handleFirestoreError, OperationType, sanitizeDocId } from '../lib/firebase';
+import {
+  adjustCourseShard,
+  fetchPaginatedDocs,
+  invalidateCachePrefix,
+} from '../lib/firestoreCache';
 import { STARTER_CURRICULUM } from '../data/curriculumSeed';
 import { sound } from '../lib/sound';
 import {
   AssignmentRecord,
+  AssignmentSubmissionRecord,
   CEFR_LEVELS,
   CefrLevel,
+  CourseRecord,
+  EnrollmentRecord,
   LessonItem,
   LessonProgressRecord,
   SKILL_CATEGORIES,
@@ -42,38 +50,99 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
   const [lessons, setLessons] = useState<LessonItem[]>(
     STARTER_CURRICULUM.map((l) => ({ ...l }))
   );
+  const [courses, setCourses] = useState<CourseRecord[]>([]);
+  const [enrollments, setEnrollments] = useState<Record<string, EnrollmentRecord>>({});
   const [progressMap, setProgressMap] = useState<Record<string, LessonProgressRecord>>({});
   const [assignments, setAssignments] = useState<AssignmentRecord[]>([]);
+  const [submissionsMap, setSubmissionsMap] = useState<Record<string, AssignmentSubmissionRecord>>({});
+  const [selectedCourseId, setSelectedCourseId] = useState<string>('ALL');
   const [selectedLevel, setSelectedLevel] = useState<CefrLevel | 'ALL'>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<SkillCategory | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(9);
+
+  // Active lesson view
   const [activeLesson, setActiveLesson] = useState<LessonItem | null>(null);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [quizResult, setQuizResult] = useState<{ score: number; submitted: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState('');
 
+  // Active assignment submission drawer
+  const [activeAssignment, setActiveAssignment] = useState<AssignmentRecord | null>(null);
+  const [assignmentDraft, setAssignmentDraft] = useState('');
+  const [submittingAssignment, setSubmittingAssignment] = useState(false);
+  const [courseBusyId, setCourseBusyId] = useState<string | null>(null);
+  const [hubNotice, setHubNotice] = useState('');
+
   useEffect(() => {
     if (!user) return;
     let active = true;
     const loadData = async () => {
       try {
-        const [lessonsSnap, progSnap, assignSnap] = await Promise.all([
-          getDocs(
-            query(
-              collection(db, 'lessons'),
-              where('status', '==', 'published'),
-              limit(60)
-            )
-          ).catch(() => null),
-          getDocs(
-            query(collection(db, 'lessonProgress'), where('userId', '==', user.uid), limit(60))
-          ).catch((err) => {
+        const [lessonsPage, coursesPage, enrollPage, progPage, assignPage, subPage] = await Promise.all([
+          fetchPaginatedDocs<LessonItem>({
+            collectionPath: 'lessons',
+            constraints: [where('status', '==', 'published')],
+            orderByField: 'difficultyOrder',
+            orderDirection: 'asc',
+            pageSize: 60,
+            cacheKey: 'lessons:published:p1',
+            ttlMs: 120_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<LessonItem, 'id'>) }),
+          }).catch(() => null),
+          fetchPaginatedDocs<CourseRecord>({
+            collectionPath: 'courses',
+            constraints: [where('status', '==', 'published')],
+            orderByField: 'createdAt',
+            orderDirection: 'desc',
+            pageSize: 20,
+            cacheKey: 'courses:published:p1',
+            ttlMs: 120_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<CourseRecord, 'id'>) }),
+          }).catch(() => null),
+          fetchPaginatedDocs<EnrollmentRecord>({
+            collectionPath: 'enrollments',
+            constraints: [where('studentId', '==', user.uid)],
+            orderByField: 'updatedAt',
+            orderDirection: 'desc',
+            pageSize: 30,
+            cacheKey: `enrollments:student:${user.uid}:p1`,
+            ttlMs: 45_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<EnrollmentRecord, 'id'>) }),
+          }).catch(() => null),
+          fetchPaginatedDocs<LessonProgressRecord>({
+            collectionPath: 'lessonProgress',
+            constraints: [where('userId', '==', user.uid)],
+            orderByField: 'updatedAt',
+            orderDirection: 'desc',
+            pageSize: 60,
+            cacheKey: `lessonProgress:${user.uid}:p1`,
+            ttlMs: 45_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<LessonProgressRecord, 'id'>) }),
+          }).catch((err) => {
             handleFirestoreError(err, OperationType.LIST, 'lessonProgress');
           }),
-          getDocs(
-            query(collection(db, 'assignments'), where('status', '==', 'active'), limit(10))
-          ).catch(() => null),
+          fetchPaginatedDocs<AssignmentRecord>({
+            collectionPath: 'assignments',
+            constraints: [where('status', '==', 'active')],
+            orderByField: 'dueDate',
+            orderDirection: 'asc',
+            pageSize: 18,
+            cacheKey: 'assignments:active:p1',
+            ttlMs: 60_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<AssignmentRecord, 'id'>) }),
+          }).catch(() => null),
+          fetchPaginatedDocs<AssignmentSubmissionRecord>({
+            collectionPath: 'assignmentSubmissions',
+            constraints: [where('studentId', '==', user.uid)],
+            orderByField: 'updatedAt',
+            orderDirection: 'desc',
+            pageSize: 30,
+            cacheKey: `assignmentSubmissions:student:${user.uid}:p1`,
+            ttlMs: 45_000,
+            mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<AssignmentSubmissionRecord, 'id'>) }),
+          }).catch(() => null),
         ]);
 
         if (!active) return;
@@ -83,9 +152,9 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
         for (const s of STARTER_CURRICULUM) {
           mergedMap.set(s.id, { ...s });
         }
-        if (lessonsSnap) {
-          for (const d of lessonsSnap.docs) {
-            mergedMap.set(d.id, { id: d.id, ...(d.data() as Omit<LessonItem, 'id'>) });
+        if (lessonsPage) {
+          for (const item of lessonsPage.items) {
+            mergedMap.set(item.id, item);
           }
         }
         const merged = Array.from(mergedMap.values()).sort(
@@ -93,19 +162,36 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
         );
         setLessons(merged);
 
+        if (coursesPage) {
+          setCourses(coursesPage.items);
+        }
+
+        if (enrollPage) {
+          const eMap: Record<string, EnrollmentRecord> = {};
+          for (const e of enrollPage.items) {
+            if (e.status !== 'dropped') eMap[e.courseId] = e;
+          }
+          setEnrollments(eMap);
+        }
+
         const pMap: Record<string, LessonProgressRecord> = {};
-        if (progSnap) {
-          for (const d of progSnap.docs) {
-            const data = d.data() as Omit<LessonProgressRecord, 'id'>;
-            pMap[data.lessonId] = { id: d.id, ...data };
+        if (progPage) {
+          for (const item of progPage.items) {
+            pMap[item.lessonId] = item;
           }
         }
         setProgressMap(pMap);
 
-        if (assignSnap) {
-          setAssignments(
-            assignSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AssignmentRecord, 'id'>) }))
-          );
+        if (assignPage) {
+          setAssignments(assignPage.items);
+        }
+
+        if (subPage) {
+          const sMap: Record<string, AssignmentSubmissionRecord> = {};
+          for (const s of subPage.items) {
+            sMap[s.assignmentId] = s;
+          }
+          setSubmissionsMap(sMap);
         }
       } catch (err) {
         console.error('Error loading learning hub:', err);
@@ -132,6 +218,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
 
   const filteredLessons = useMemo(() => {
     return lessons.filter((l) => {
+      if (selectedCourseId !== 'ALL' && l.courseId !== selectedCourseId) return false;
       if (selectedLevel !== 'ALL' && l.cefrLevel !== selectedLevel) return false;
       if (selectedCategory !== 'ALL' && l.category !== selectedCategory) return false;
       if (
@@ -142,7 +229,139 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
       }
       return true;
     });
-  }, [lessons, selectedLevel, selectedCategory, searchQuery]);
+  }, [lessons, selectedCourseId, selectedLevel, selectedCategory, searchQuery]);
+
+  const visibleLessons = filteredLessons.slice(0, visibleCount);
+  const hasMoreVisible = visibleLessons.length < filteredLessons.length;
+
+  const handleToggleEnroll = async (course: CourseRecord) => {
+    if (!user) return;
+    if (!isVerified) {
+      setHubNotice('Verify your email first to enroll in courses.');
+      return;
+    }
+    setCourseBusyId(course.id);
+    setHubNotice('');
+    const enrollmentId = sanitizeDocId(`${user.uid}_${course.id}`);
+    const existing = enrollments[course.id];
+
+    try {
+      if (existing) {
+        await deleteDoc(doc(db, 'enrollments', enrollmentId));
+        void adjustCourseShard(course.id, -1);
+        setEnrollments((prev) => {
+          const copy = { ...prev };
+          delete copy[course.id];
+          return copy;
+        });
+        if (selectedCourseId === course.id) setSelectedCourseId('ALL');
+        invalidateCachePrefix('enrollments:');
+        setHubNotice(`Left course "${course.title}".`);
+      } else {
+        const record: Omit<EnrollmentRecord, 'id'> = {
+          studentId: user.uid,
+          studentName: (profile?.displayName || 'Learner').slice(0, 80),
+          studentCefr: profile?.cefrLevel || 'B1',
+          teacherId: course.teacherId,
+          teacherName: course.teacherName,
+          courseId: course.id,
+          courseTitle: course.title.slice(0, 120),
+          status: 'active',
+          progressPercent: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(doc(db, 'enrollments', enrollmentId), record);
+        void adjustCourseShard(course.id, 1);
+        setEnrollments((prev) => ({
+          ...prev,
+          [course.id]: { id: enrollmentId, ...record },
+        }));
+        invalidateCachePrefix('enrollments:');
+        sound.playSuccess();
+        setHubNotice(`Enrolled in "${course.title}" with ${course.teacherName}.`);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `enrollments/${enrollmentId}`);
+    } finally {
+      setCourseBusyId(null);
+    }
+  };
+
+  const handleSubmitAssignment = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!user || !activeAssignment) return;
+    const text = assignmentDraft.trim();
+    if (text.length < 15) {
+      setHubNotice('Please write at least 15 characters before submitting your assignment.');
+      return;
+    }
+    if (!isVerified) {
+      setHubNotice('Please verify your email address before submitting assignments.');
+      return;
+    }
+    setSubmittingAssignment(true);
+    setHubNotice('');
+
+    const submissionId = sanitizeDocId(`${activeAssignment.id}_${user.uid}`);
+    const wordCount = Math.max(1, text.split(/\s+/).length);
+    const alreadySubmitted = Boolean(submissionsMap[activeAssignment.id]);
+
+    try {
+      const payload = {
+        assignmentId: activeAssignment.id,
+        assignmentTitle: activeAssignment.title.slice(0, 120),
+        ...(activeAssignment.courseId ? { courseId: activeAssignment.courseId } : {}),
+        studentId: user.uid,
+        studentName: (profile?.displayName || 'Learner').slice(0, 80),
+        teacherId: activeAssignment.teacherId,
+        cefrLevel: activeAssignment.cefrLevel,
+        content: text.slice(0, 5000),
+        wordCount: Math.min(2000, wordCount),
+        status: 'submitted' as const,
+        ...(alreadySubmitted
+          ? { updatedAt: serverTimestamp() }
+          : { submittedAt: serverTimestamp(), updatedAt: serverTimestamp() }),
+      };
+
+      await setDoc(doc(db, 'assignmentSubmissions', submissionId), payload, { merge: alreadySubmitted });
+
+      if (!alreadySubmitted) {
+        await addDoc(collection(db, 'activities'), {
+          userId: user.uid,
+          type: 'assignment',
+          title: `Submitted assignment: ${activeAssignment.title}`.slice(0, 160),
+          xpEarned: 40,
+          createdAt: serverTimestamp(),
+        });
+        await updateLocalAndRemoteProfile({
+          xp: (profile?.xp ?? 0) + 40,
+        });
+      }
+
+      setSubmissionsMap((prev) => ({
+        ...prev,
+        [activeAssignment.id]: {
+          id: submissionId,
+          ...payload,
+        },
+      }));
+      invalidateCachePrefix('assignmentSubmissions:');
+      invalidateCachePrefix(`activities:${user.uid}`);
+      sound.playSuccess();
+      setHubNotice(
+        alreadySubmitted
+          ? 'Updated assignment submission.'
+          : 'Assignment submitted to your teacher (+40 XP)!'
+      );
+      setActiveAssignment(null);
+      setAssignmentDraft('');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `assignmentSubmissions/${submissionId}`);
+    } finally {
+      setSubmittingAssignment(false);
+    }
+  };
 
   const handleOpenLesson = (lesson: LessonItem) => {
     setActiveLesson(lesson);
@@ -179,6 +398,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
       const progressPayload = {
         userId: user.uid,
         lessonId: activeLesson.id,
+        ...(activeLesson.courseId ? { courseId: activeLesson.courseId } : {}),
         lessonTitle: activeLesson.title.slice(0, 120),
         cefrLevel: activeLesson.cefrLevel,
         category: activeLesson.category,
@@ -200,10 +420,27 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
         createdAt: serverTimestamp(),
       });
 
+      const nextProgressMap = {
+        ...progressMap,
+        [activeLesson.id]: {
+          id: progressId,
+          ...progressPayload,
+        },
+      };
+      const completedEntries = Object.values(nextProgressMap).filter(
+        (p) => p.status === 'completed' && Number.isFinite(p.quizScore)
+      );
       const prevCount = profile?.completedLessonsCount ?? 0;
       const newCount = alreadyDone ? prevCount : prevCount + 1;
-      const prevAvg = profile?.avgQuizScore ?? score;
-      const nextAvg = Math.round((prevAvg + score) / 2);
+      const prevAvg = profile?.avgQuizScore ?? 0;
+      const nextAvg =
+        completedEntries.length > 0
+          ? Math.round(
+              completedEntries.reduce((sum, p) => sum + p.quizScore, 0) / completedEntries.length
+            )
+          : prevCount > 0 && prevAvg > 0
+            ? Math.round((prevAvg * prevCount + score) / (prevCount + 1))
+            : score;
 
       const categoryPatch: Partial<typeof profile> = {
         xp: (profile?.xp ?? 0) + earnedXp,
@@ -214,10 +451,14 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
       };
 
       if (activeLesson.category === 'Grammar') {
-        categoryPatch.grammarAccuracy = Math.round(((profile?.grammarAccuracy || score) + score) / 2);
+        const prevGrammar = profile?.grammarAccuracy ?? 0;
+        categoryPatch.grammarAccuracy =
+          prevGrammar > 0 ? Math.round((prevGrammar + score) / 2) : score;
       }
       if (activeLesson.category === 'Reading') {
-        categoryPatch.readingScore = Math.round(((profile?.readingScore || score) + score) / 2);
+        const prevReading = profile?.readingScore ?? 0;
+        categoryPatch.readingScore =
+          prevReading > 0 ? Math.round((prevReading + score) / 2) : score;
       }
 
       await updateLocalAndRemoteProfile(categoryPatch as Record<string, number>);
@@ -229,6 +470,9 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
           ...progressPayload,
         },
       }));
+      invalidateCachePrefix(`lessonProgress:${user.uid}`);
+      invalidateCachePrefix(`activities:${user.uid}`);
+      invalidateCachePrefix(`progress:lessons:${user.uid}`);
       setSaveNotice(`Progress saved! You earned +${earnedXp} XP.`);
     } catch (err) {
       console.error('Error saving quiz progress:', err);
@@ -438,21 +682,181 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
 
   return (
     <div className="space-y-8">
-      {/* Teacher Assignments Strip */}
-      {assignments.length > 0 && (
-        <section className="rounded-2xl border border-violet-500/30 bg-violet-950/20 p-5">
-          <p className="text-xs font-semibold text-violet-300 mb-3">Active Assignments from Your Teacher</p>
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {assignments.slice(0, 3).map((a) => (
-              <div key={a.id} className="rounded-lg bg-[#0b1026] border border-slate-800 p-4">
-                <p className="text-xs text-slate-400 mb-1">
-                  {a.cefrLevel} · {a.category} · Due {a.dueDate}
-                </p>
-                <p className="text-sm font-semibold text-white mb-1">{a.title}</p>
-                <p className="text-xs text-slate-400 line-clamp-2">{a.description}</p>
-              </div>
-            ))}
+      {hubNotice && (
+        <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-4 py-3 text-xs text-emerald-200 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{hubNotice}</span>
+        </div>
+      )}
+
+      {/* Teacher Courses Catalog & Enrollment */}
+      {courses.length > 0 && (
+        <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <GraduationCap className="w-4 h-4 text-sky-300" />
+              <h3 className="font-display text-base font-bold text-white">Guided Teacher Courses</h3>
+            </div>
+            {selectedCourseId !== 'ALL' && (
+              <button
+                onClick={() => setSelectedCourseId('ALL')}
+                className="text-xs text-sky-300 hover:text-white"
+              >
+                Show all courses
+              </button>
+            )}
           </div>
+
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {courses.map((course) => {
+              const enrolled = Boolean(enrollments[course.id]);
+              const isSelected = selectedCourseId === course.id;
+              return (
+                <div
+                  key={course.id}
+                  className={`rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                    isSelected
+                      ? 'border-violet-500 bg-violet-950/20'
+                      : 'border-slate-800 bg-[#080d20]'
+                  }`}
+                >
+                  <div>
+                    <p className="text-xs text-sky-300 mb-1">
+                      {course.cefrLevel} · {course.category} · {course.teacherName}
+                    </p>
+                    <p className="text-sm font-semibold text-white mb-1">{course.title}</p>
+                    <p className="text-xs text-slate-400 line-clamp-2">{course.description}</p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                    <button
+                      onClick={() => setSelectedCourseId(isSelected ? 'ALL' : course.id)}
+                      className="text-xs text-slate-300 hover:text-white font-medium"
+                    >
+                      {isSelected ? 'Clear Filter' : 'Filter Lessons'}
+                    </button>
+                    <button
+                      onClick={() => void handleToggleEnroll(course)}
+                      disabled={courseBusyId === course.id}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                        enrolled
+                          ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/40'
+                          : 'bg-violet-600 hover:bg-violet-500 text-white'
+                      }`}
+                    >
+                      {courseBusyId === course.id
+                        ? 'Updating...'
+                        : enrolled
+                          ? 'Enrolled'
+                          : 'Enroll'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Teacher Assignments Strip + Interactive Submission */}
+      {assignments.length > 0 && (
+        <section className="rounded-2xl border border-violet-500/30 bg-violet-950/20 p-5 space-y-4">
+          <p className="text-xs font-semibold text-violet-300">Active Assignments from Your Teacher</p>
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {assignments.slice(0, 6).map((a) => {
+              const sub = submissionsMap[a.id];
+              return (
+                <div key={a.id} className="rounded-lg bg-[#0b1026] border border-slate-800 p-4 flex flex-col justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-slate-400 mb-1">
+                      {a.cefrLevel} · {a.category} · Due {a.dueDate}
+                    </p>
+                    <p className="text-sm font-semibold text-white mb-1">{a.title}</p>
+                    <p className="text-xs text-slate-400 line-clamp-2">{a.description}</p>
+                  </div>
+
+                  {sub ? (
+                    <div className="pt-2 border-t border-slate-800/80 space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-emerald-300 font-medium capitalize">
+                          {sub.status === 'graded' && typeof sub.grade === 'number'
+                            ? `Graded: ${Math.round(sub.grade)}%`
+                            : 'Submitted'}
+                        </span>
+                        {sub.status === 'submitted' && (
+                          <button
+                            onClick={() => {
+                              setActiveAssignment(a);
+                              setAssignmentDraft(sub.content);
+                            }}
+                            className="text-sky-300 hover:text-white font-medium"
+                          >
+                            Edit Response
+                          </button>
+                        )}
+                      </div>
+                      {sub.feedback && (
+                        <p className="text-[11px] text-slate-300 line-clamp-2">
+                          Feedback: {sub.feedback}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setActiveAssignment(a);
+                        setAssignmentDraft('');
+                      }}
+                      className="w-full py-1.5 rounded-lg bg-violet-600/25 hover:bg-violet-600 text-violet-100 text-xs font-semibold border border-violet-500/40 transition-colors"
+                    >
+                      Submit Assignment
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {activeAssignment && (
+            <form
+              onSubmit={handleSubmitAssignment}
+              className="rounded-xl border border-violet-500/40 bg-[#0b1026] p-5 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs text-sky-300">
+                    Submitting to {activeAssignment.teacherName} · {activeAssignment.cefrLevel}
+                  </p>
+                  <h4 className="font-display text-sm font-bold text-white">{activeAssignment.title}</h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveAssignment(null)}
+                  className="text-xs text-slate-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+              </div>
+              <textarea
+                value={assignmentDraft}
+                onChange={(e) => setAssignmentDraft(e.target.value)}
+                rows={4}
+                required
+                maxLength={5000}
+                placeholder="Write your assignment response here..."
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#080d20] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={submittingAssignment}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {submittingAssignment ? 'Submitting...' : 'Send to Teacher'}
+                </button>
+              </div>
+            </form>
+          )}
         </section>
       )}
 
@@ -461,7 +865,10 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800">
             <button
-              onClick={() => setSelectedLevel('ALL')}
+              onClick={() => {
+                setSelectedLevel('ALL');
+                setVisibleCount(9);
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 selectedLevel === 'ALL' ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
@@ -471,7 +878,10 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
             {CEFR_LEVELS.map((l) => (
               <button
                 key={l.code}
-                onClick={() => setSelectedLevel(l.code)}
+                onClick={() => {
+                  setSelectedLevel(l.code);
+                  setVisibleCount(9);
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   selectedLevel === l.code ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
@@ -528,51 +938,64 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
           <p className="text-xs text-slate-400 mt-1">Try switching CEFR level or clearing your search query.</p>
         </div>
       ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredLessons.map((lesson) => {
-            const prog = progressMap[lesson.id];
-            const isCompleted = prog?.status === 'completed';
-            return (
-              <div
-                key={lesson.id}
-                onClick={() => handleOpenLesson(lesson)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') handleOpenLesson(lesson);
-                }}
-                className="rounded-2xl border border-slate-800 bg-[#0b1026] hover:border-violet-500/50 p-6 flex flex-col justify-between transition-colors cursor-pointer"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-400 mb-3">
-                    <span>
-                      {lesson.cefrLevel} · {lesson.category}
-                    </span>
-                    {isCompleted && (
-                      <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        {Math.round(prog.quizScore)}%
+        <div className="space-y-6">
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {visibleLessons.map((lesson) => {
+              const prog = progressMap[lesson.id];
+              const isCompleted = prog?.status === 'completed';
+              return (
+                <div
+                  key={lesson.id}
+                  onClick={() => handleOpenLesson(lesson)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') handleOpenLesson(lesson);
+                  }}
+                  className="rounded-2xl border border-slate-800 bg-[#0b1026] hover:border-violet-500/50 p-6 flex flex-col justify-between transition-colors cursor-pointer"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-400 mb-3">
+                      <span>
+                        {lesson.cefrLevel} · {lesson.category}
                       </span>
-                    )}
+                      {isCompleted && (
+                        <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {Math.round(prog.quizScore)}%
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="font-display text-lg font-bold text-white mb-2 leading-snug">
+                      {lesson.title}
+                    </h3>
+                    <p className="text-sm text-slate-400 leading-relaxed line-clamp-2 mb-6">
+                      {lesson.description}
+                    </p>
                   </div>
-                  <h3 className="font-display text-lg font-bold text-white mb-2 leading-snug">
-                    {lesson.title}
-                  </h3>
-                  <p className="text-sm text-slate-400 leading-relaxed line-clamp-2 mb-6">
-                    {lesson.description}
-                  </p>
-                </div>
 
-                <div className="pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5" />
-                    {lesson.durationMinutes} min
-                  </span>
-                  <span className="font-mono text-sky-300 tabular-nums">+{lesson.xpReward} XP</span>
+                  <div className="pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      {lesson.durationMinutes} min
+                    </span>
+                    <span className="font-mono text-sky-300 tabular-nums">+{lesson.xpReward} XP</span>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+
+          {hasMoreVisible && (
+            <div className="flex justify-center">
+              <button
+                onClick={() => setVisibleCount((c) => c + 9)}
+                className="px-5 py-2 rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-semibold text-slate-200 hover:text-white transition-colors"
+              >
+                Show More Lessons ({filteredLessons.length - visibleLessons.length} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

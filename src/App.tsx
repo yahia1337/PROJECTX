@@ -10,8 +10,10 @@ import { LearningSystem } from './components/LearningSystem';
 import { SpeakingCoach } from './components/SpeakingCoach';
 import { WritingLab } from './components/WritingLab';
 import { ProgressAnalytics } from './components/ProgressAnalytics';
+import { IeltsNavigator } from './components/ielts/IeltsNavigator';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
+import { SettingsModal } from './components/SettingsModal';
 import { sound } from './lib/sound';
 
 function FluentraApp() {
@@ -76,9 +78,13 @@ function FluentraApp() {
             )}
             {safeView === 'coach' && <SpeakingCoach />}
             {safeView === 'writing' && <WritingLab />}
+            {safeView === 'ielts' && <IeltsNavigator />}
             {safeView === 'progress' && <ProgressAnalytics />}
             {safeView === 'teacher' && isTeacher && <TeacherDashboard />}
             {safeView === 'admin' && isAdmin && <AdminDashboard />}
+            {safeView === 'settings' && (
+              <SettingsModal open={true} onClose={() => setActiveView('dashboard')} embedded />
+            )}
           </WorkspaceLayout>
         ) : (
           <>

@@ -9,7 +9,11 @@ export async function logAiUsage(
     | 'coach_tts'
     | 'coach_transcribe'
     | 'writing_review'
-    | 'quiz_gen',
+    | 'quiz_gen'
+    | 'ielts_speaking'
+    | 'ielts_writing'
+    | 'ielts_listening'
+    | 'ielts_explain',
   model: string,
   estimatedTokens: number
 ): Promise<void> {
