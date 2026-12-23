@@ -24,6 +24,7 @@ import {
   getDoc,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
 } from 'firebase/firestore';
 import {
@@ -39,12 +40,44 @@ import {
   CefrLevel,
   DEFAULT_PLATFORM_CONFIG,
   PlatformConfig,
+  SubscriptionEntitlements,
+  TrialActivationSource,
+  TrialNotificationItem,
   UserProfile,
 } from '../types/fluentra';
 import { safeExternalUrl, sanitizeText } from '../lib/sanitize';
-import { clearCsrfToken } from '../lib/authFetch';
+import { authFetch, clearCsrfToken } from '../lib/authFetch';
 import { categoryService } from '../lib/categoryService';
 import { clearAllFirestoreCache } from '../lib/firestoreCache';
+import {
+  computeTrialInfo,
+  detectDeviceTimezone,
+  isValidIanaTimezone,
+  TRIAL_DURATION_MS,
+  TrialInfo,
+} from '../lib/trial';
+
+export interface ServerSubscriptionSnapshot {
+  subscriptionPlan?: 'free' | 'pro' | 'cohort';
+  trialStatus?: 'not_started' | 'active' | 'expired';
+  subscriptionStatus?: 'trial' | 'expired' | 'active';
+  hasUsedTrial?: boolean;
+  trialStartedAtMs?: number | null;
+  trialExpiresAtMs?: number | null;
+  lifecycleState?: UserProfile['subscriptionLifecycle'];
+  billing?: {
+    provider?: string | null;
+    customerId?: string | null;
+    subscriptionId?: string | null;
+    currentPeriodEnd?: string | null;
+    status?: string | null;
+  };
+  trial?: {
+    conversionAt?: string | null;
+    extensionCount?: number;
+  };
+  serverNowMs?: number;
+}
 
 interface AuthContextValue {
   user: User | null;
@@ -55,6 +88,13 @@ interface AuthContextValue {
   isAdmin: boolean;
   isTeacher: boolean;
   isVerified: boolean;
+  isOnline: boolean;
+  serverNowMs: number;
+  trialInfo: TrialInfo;
+  trialJustStarted: boolean;
+  trialNotifications: TrialNotificationItem[];
+  entitlements: SubscriptionEntitlements | null;
+  billingPeriodEnd: string | null;
   signInGoogle: () => Promise<void>;
   signInEmail: (email: string, password: string) => Promise<void>;
   registerEmail: (name: string, email: string, password: string, level: CefrLevel) => Promise<void>;
@@ -64,7 +104,14 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   updateLocalAndRemoteProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  updateTimezonePreference: (preferred: string, autoSync: boolean) => Promise<void>;
   refreshPlatformConfig: () => Promise<void>;
+  activateTrialIfNeeded: (source?: TrialActivationSource) => Promise<void>;
+  verifyCheckoutSession: (sessionId: string) => Promise<{ ok: boolean; error?: string; paymentStatus?: string }>;
+  applyServerSnapshot: (snapshot: ServerSubscriptionSnapshot, nextEntitlements?: SubscriptionEntitlements) => void;
+  dismissTrialWelcome: () => void;
+  dismissTrialNotification: (id: string) => void;
+  syncServerTime: () => Promise<number>;
 }
 
 const VALID_CEFR = new Set<CefrLevel>(['A1', 'A2', 'B1', 'B2', 'C1']);
@@ -105,6 +152,24 @@ function normalizeLoadedProfile(raw: Record<string, unknown>, firebaseUser: User
       160
     ) || 'learner@fluentra.app';
 
+  const rawTrialStatus = raw.trialStatus;
+  const trialStatus: UserProfile['trialStatus'] =
+    rawTrialStatus === 'not_started' || rawTrialStatus === 'active' || rawTrialStatus === 'expired'
+      ? rawTrialStatus
+      : 'not_started';
+
+  const rawSubStatus = raw.subscriptionStatus;
+  const subscriptionStatus: UserProfile['subscriptionStatus'] =
+    rawSubStatus === 'trial' || rawSubStatus === 'expired' || rawSubStatus === 'active'
+      ? rawSubStatus
+      : subscriptionPlan === 'pro' || subscriptionPlan === 'cohort'
+        ? 'active'
+        : trialStatus === 'expired'
+          ? 'expired'
+          : 'trial';
+
+  const hasUsedTrial = Boolean(raw.hasUsedTrial === true || trialStatus !== 'not_started');
+
   return {
     uid: typeof raw.uid === 'string' && raw.uid.trim() ? raw.uid : firebaseUser.uid,
     displayName,
@@ -132,6 +197,42 @@ function normalizeLoadedProfile(raw: Record<string, unknown>, firebaseUser: User
     readingScore: finiteInt(raw.readingScore, 0, 0, 100),
     writingScore: finiteInt(raw.writingScore, 0, 0, 100),
     subscriptionPlan,
+    trialStatus,
+    trialStartedAt: raw.trialStartedAt ?? null,
+    trialExpiresAt: raw.trialExpiresAt ?? null,
+    subscriptionStatus,
+    hasUsedTrial,
+    trialActivationSource:
+      typeof raw.trialActivationSource === 'string'
+        ? (raw.trialActivationSource as TrialActivationSource)
+        : null,
+    trialExtensionCount: finiteInt(raw.trialExtensionCount, 0, 0, 100),
+    trialLastExtendedAt: raw.trialLastExtendedAt ?? null,
+    trialLastExtendedBy: typeof raw.trialLastExtendedBy === 'string' ? raw.trialLastExtendedBy : null,
+    subscriptionConvertedAt: raw.subscriptionConvertedAt ?? null,
+    billingProvider: typeof raw.billingProvider === 'string' ? raw.billingProvider : null,
+    billingStatus: typeof raw.billingStatus === 'string' ? raw.billingStatus : null,
+    stripeCustomerId: typeof raw.stripeCustomerId === 'string' ? raw.stripeCustomerId : null,
+    stripeSubscriptionId: typeof raw.stripeSubscriptionId === 'string' ? raw.stripeSubscriptionId : null,
+    subscriptionLifecycle:
+      raw.subscriptionLifecycle === 'NOT_STARTED' ||
+      raw.subscriptionLifecycle === 'ACTIVE' ||
+      raw.subscriptionLifecycle === 'EXPIRED' ||
+      raw.subscriptionLifecycle === 'CONVERTED_TO_PAID' ||
+      raw.subscriptionLifecycle === 'CANCELLED' ||
+      raw.subscriptionLifecycle === 'ADMIN_EXTENDED'
+        ? raw.subscriptionLifecycle
+        : null,
+    ...(raw.timezone && typeof raw.timezone === 'object'
+      ? (() => {
+          const tzObj = raw.timezone as { detected?: unknown; preferred?: unknown; autoSync?: unknown };
+          const fallbackTz = detectDeviceTimezone();
+          const detected = isValidIanaTimezone(tzObj.detected) ? tzObj.detected : fallbackTz;
+          const preferred = isValidIanaTimezone(tzObj.preferred) ? tzObj.preferred : detected;
+          const autoSync = tzObj.autoSync !== false;
+          return { timezone: { detected, preferred, autoSync } };
+        })()
+      : {}),
     bio: sanitizeText(typeof raw.bio === 'string' ? raw.bio : '', 300),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
@@ -228,8 +329,109 @@ function buildSafeProfilePatch(patch: Partial<UserProfile>, base: UserProfile): 
       safePatch[key] = finiteInt(patch[key], 0, 0, 100);
     }
   }
+  if (patch.timezone && typeof patch.timezone === 'object') {
+    const fallbackTz = detectDeviceTimezone();
+    const detected = isValidIanaTimezone(patch.timezone.detected) ? patch.timezone.detected : fallbackTz;
+    const preferred = isValidIanaTimezone(patch.timezone.preferred) ? patch.timezone.preferred : detected;
+    safePatch.timezone = {
+      detected,
+      preferred,
+      autoSync: patch.timezone.autoSync !== false,
+    };
+  }
 
   return safePatch;
+}
+
+const ALLOWED_USER_PROFILE_KEYS = new Set<string>([
+  'uid', 'displayName', 'email', 'avatarUrl', 'role', 'cefrLevel',
+  'assignedTeacherId', 'dailyGoalMinutes', 'xp', 'streakDays', 'lastActiveDate',
+  'completedLessonsCount', 'vocabularyLearnedCount', 'speakingSessionsCount',
+  'speakingMinutesToday', 'speakingSecondsToday', 'speakingMinutesDate',
+  'avgQuizScore', 'grammarAccuracy', 'pronunciationScore', 'fluencyScore',
+  'vocabularyScore', 'comprehensionScore', 'readingScore', 'writingScore',
+  'subscriptionPlan', 'trialStatus', 'trialStartedAt', 'trialExpiresAt',
+  'subscriptionStatus', 'hasUsedTrial', 'trialActivationSource',
+  'trialExtensionCount', 'trialLastExtendedAt', 'trialLastExtendedBy',
+  'subscriptionConvertedAt', 'billingProvider', 'billingStatus',
+  'stripeCustomerId', 'stripeSubscriptionId',
+  'subscriptionLifecycle', 'timezone', 'bio', 'createdAt', 'updatedAt',
+]);
+
+function buildLegacyRepairPatch(
+  raw: Record<string, unknown>,
+  base: UserProfile,
+  firebaseUser: User,
+  existingPatch: Record<string, unknown> = {}
+): Record<string, unknown> {
+  const repair: Record<string, unknown> = {};
+
+  if (typeof raw.uid !== 'string' || !raw.uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(raw.uid)) {
+    repair.uid = firebaseUser.uid;
+  }
+  if (typeof raw.email !== 'string' || raw.email.length < 3 || raw.email.length > 160) {
+    repair.email = firebaseUser.email || base.email;
+  }
+  if (typeof raw.displayName !== 'string' || raw.displayName.trim().length < 1 || raw.displayName.length > 80) {
+    repair.displayName = base.displayName;
+  }
+  if (raw.role !== 'student' && raw.role !== 'teacher' && raw.role !== 'admin') {
+    repair.role = base.role;
+  }
+  if (raw.subscriptionPlan !== 'free' && raw.subscriptionPlan !== 'pro' && raw.subscriptionPlan !== 'cohort') {
+    repair.subscriptionPlan = base.subscriptionPlan;
+  }
+  if (!VALID_CEFR.has(raw.cefrLevel as CefrLevel)) {
+    repair.cefrLevel = base.cefrLevel;
+  }
+  if (raw.dailyGoalMinutes === undefined || raw.dailyGoalMinutes === null || typeof raw.dailyGoalMinutes !== 'number' || !Number.isInteger(raw.dailyGoalMinutes) || raw.dailyGoalMinutes < 5 || raw.dailyGoalMinutes > 180) {
+    repair.dailyGoalMinutes = base.dailyGoalMinutes;
+  }
+  if (raw.xp === undefined || raw.xp === null || typeof raw.xp !== 'number' || !Number.isInteger(raw.xp) || raw.xp < 0 || raw.xp > 10000000) {
+    repair.xp = existingPatch.xp ?? base.xp;
+  }
+  if (raw.streakDays === undefined || raw.streakDays === null || typeof raw.streakDays !== 'number' || !Number.isInteger(raw.streakDays) || raw.streakDays < 0 || raw.streakDays > 36500) {
+    repair.streakDays = existingPatch.streakDays ?? base.streakDays;
+  }
+  if (raw.createdAt === undefined || raw.createdAt === null) {
+    repair.createdAt = serverTimestamp();
+  }
+  if (raw.avatarUrl === null || (raw.avatarUrl !== undefined && (typeof raw.avatarUrl !== 'string' || raw.avatarUrl.length > 500))) {
+    repair.avatarUrl = base.avatarUrl || '';
+  }
+  if (raw.bio === null || (raw.bio !== undefined && (typeof raw.bio !== 'string' || raw.bio.length > 300))) {
+    repair.bio = '';
+  }
+  if (raw.lastActiveDate !== undefined && raw.lastActiveDate !== null && (typeof raw.lastActiveDate !== 'string' || raw.lastActiveDate.length > 20)) {
+    repair.lastActiveDate = base.lastActiveDate || todayDateString();
+  }
+  if (raw.speakingMinutesDate !== undefined && raw.speakingMinutesDate !== null && (typeof raw.speakingMinutesDate !== 'string' || raw.speakingMinutesDate.length > 20)) {
+    repair.speakingMinutesDate = base.speakingMinutesDate || todayDateString();
+  }
+
+  const optionalRanges: Array<[keyof UserProfile, number, number]> = [
+    ['completedLessonsCount', 0, 10000],
+    ['vocabularyLearnedCount', 0, 100000],
+    ['speakingSessionsCount', 0, 100000],
+    ['speakingMinutesToday', 0, 1440],
+    ['speakingSecondsToday', 0, 86400],
+    ['avgQuizScore', 0, 100],
+    ['grammarAccuracy', 0, 100],
+    ['pronunciationScore', 0, 100],
+    ['fluencyScore', 0, 100],
+    ['vocabularyScore', 0, 100],
+    ['comprehensionScore', 0, 100],
+    ['readingScore', 0, 100],
+    ['writingScore', 0, 100],
+  ];
+  for (const [key, min, max] of optionalRanges) {
+    const val = raw[key as string];
+    if (val !== undefined && val !== null && (typeof val !== 'number' || !Number.isFinite(val) || val < min || val > max)) {
+      repair[key as string] = existingPatch[key as string] ?? finiteInt(val, min, min, max);
+    }
+  }
+
+  return repair;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -242,13 +444,132 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [isAdminFlag, setIsAdminFlag] = useState(false);
   const [isTeacherFlag, setIsTeacherFlag] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [serverNowMs, setServerNowMs] = useState(() => Date.now());
+  const [trialJustStarted, setTrialJustStarted] = useState(false);
+  const [trialNotifications, setTrialNotifications] = useState<TrialNotificationItem[]>([]);
+  const [entitlements, setEntitlements] = useState<SubscriptionEntitlements | null>(null);
+  const [billingPeriodEnd, setBillingPeriodEnd] = useState<string | null>(null);
+  const [dismissedNotifIds, setDismissedNotifIds] = useState<Set<string>>(() => {
+    try {
+      const raw = window.localStorage.getItem('fluentra_dismissed_trial_notifs');
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set<string>();
+    } catch {
+      return new Set<string>();
+    }
+  });
 
   const profileRef = useRef<UserProfile | null>(null);
   const remoteDocExistsRef = useRef<boolean>(false);
+  const serverOffsetRef = useRef<number>(0);
+  const activatingTrialRef = useRef<boolean>(false);
+  const expiringTrialRef = useRef<boolean>(false);
+  const authActivationSourceRef = useRef<TrialActivationSource>('auth_login');
+  const dismissedNotifIdsRef = useRef<Set<string>>(dismissedNotifIds);
+
+  useEffect(() => {
+    dismissedNotifIdsRef.current = dismissedNotifIds;
+  }, [dismissedNotifIds]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const updateProfileState = useCallback((next: UserProfile | null) => {
     profileRef.current = next;
     setProfile(next);
+  }, []);
+
+  const applyServerSnapshot = useCallback(
+    (snapshot: ServerSubscriptionSnapshot, nextEntitlements?: SubscriptionEntitlements) => {
+      if (nextEntitlements) {
+        setEntitlements(nextEntitlements);
+      }
+      if (snapshot.serverNowMs && Number.isFinite(snapshot.serverNowMs)) {
+        setServerNowMs(snapshot.serverNowMs);
+      }
+      if (snapshot.billing?.currentPeriodEnd !== undefined) {
+        setBillingPeriodEnd(snapshot.billing.currentPeriodEnd ?? null);
+      }
+      if (snapshot.billing?.status === 'staff_exempt') {
+        return;
+      }
+      const cur = profileRef.current;
+      if (!cur || cur.role === 'admin' || cur.role === 'teacher') return;
+
+      const nextPlan = snapshot.subscriptionPlan ?? cur.subscriptionPlan;
+      const nextSubStatus = snapshot.subscriptionStatus ?? cur.subscriptionStatus;
+      const nextTrialStatus = snapshot.trialStatus ?? cur.trialStatus;
+      const nextLifecycle = snapshot.lifecycleState ?? cur.subscriptionLifecycle;
+      const nextCustomerId = snapshot.billing?.customerId ?? cur.stripeCustomerId ?? null;
+      const nextSubId = snapshot.billing?.subscriptionId ?? cur.stripeSubscriptionId ?? null;
+      const nextProvider = snapshot.billing?.provider ?? cur.billingProvider ?? null;
+      const nextBillingStatus = snapshot.billing?.status ?? cur.billingStatus ?? null;
+      const nextStartedAt =
+        snapshot.trialStartedAtMs !== undefined && snapshot.trialStartedAtMs !== null
+          ? snapshot.trialStartedAtMs
+          : cur.trialStartedAt;
+      const nextExpiresAt =
+        snapshot.trialExpiresAtMs !== undefined && snapshot.trialExpiresAtMs !== null
+          ? snapshot.trialExpiresAtMs
+          : cur.trialExpiresAt;
+      const nextExtCount =
+        snapshot.trial?.extensionCount !== undefined
+          ? snapshot.trial.extensionCount
+          : cur.trialExtensionCount;
+
+      updateProfileState({
+        ...cur,
+        subscriptionPlan: nextPlan,
+        subscriptionStatus: nextSubStatus,
+        trialStatus: nextTrialStatus,
+        hasUsedTrial: snapshot.hasUsedTrial ?? cur.hasUsedTrial,
+        trialStartedAt: nextStartedAt,
+        trialExpiresAt: nextExpiresAt,
+        trialExtensionCount: nextExtCount,
+        subscriptionLifecycle: nextLifecycle,
+        billingProvider: nextProvider,
+        billingStatus: nextBillingStatus,
+        stripeCustomerId: nextCustomerId,
+        stripeSubscriptionId: nextSubId,
+        subscriptionConvertedAt: snapshot.trial?.conversionAt ?? cur.subscriptionConvertedAt,
+      });
+    },
+    [updateProfileState]
+  );
+
+  const syncServerTime = useCallback(async (): Promise<number> => {
+    try {
+      const before = Date.now();
+      const res = await fetch('/api/time', { cache: 'no-store' });
+      if (!res.ok) {
+        return Date.now() + serverOffsetRef.current;
+      }
+      const after = Date.now();
+      const data = (await res.json()) as { serverNowMs?: unknown };
+      const srv = Number(data.serverNowMs);
+      if (Number.isFinite(srv) && srv > 0) {
+        const midpoint = Math.round((before + after) / 2);
+        const offset = srv - midpoint;
+        serverOffsetRef.current = offset;
+        setServerOffsetMs(offset);
+        setServerNowMs(srv);
+        return srv;
+      }
+    } catch {
+      // Keep last known server clock offset
+    }
+    const fallback = Date.now() + serverOffsetRef.current;
+    setServerNowMs(fallback);
+    return fallback;
   }, []);
 
   const refreshPlatformConfig = useCallback(async () => {
@@ -314,39 +635,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
           // Silently backfill legacy user documents missing newly required schema fields
           if (firebaseUser.emailVerified) {
-            const repairPatch: Record<string, unknown> = {};
-            if (typeof raw.uid !== 'string' || !raw.uid) repairPatch.uid = normalized.uid;
-            if (typeof raw.email !== 'string' || !raw.email) repairPatch.email = normalized.email;
-            if (typeof raw.displayName !== 'string' || !raw.displayName.trim()) {
-              repairPatch.displayName = normalized.displayName;
-            }
-            if (raw.role !== 'student' && raw.role !== 'teacher' && raw.role !== 'admin') {
-              repairPatch.role = normalized.role;
-            }
-            if (!VALID_CEFR.has(raw.cefrLevel as CefrLevel)) {
-              repairPatch.cefrLevel = normalized.cefrLevel;
-            }
-            if (raw.subscriptionPlan !== 'free' && raw.subscriptionPlan !== 'pro' && raw.subscriptionPlan !== 'cohort') {
-              repairPatch.subscriptionPlan = normalized.subscriptionPlan;
-            }
-            if (typeof raw.dailyGoalMinutes !== 'number' || !Number.isInteger(raw.dailyGoalMinutes)) {
-              repairPatch.dailyGoalMinutes = normalized.dailyGoalMinutes;
-            }
-            if (typeof raw.xp !== 'number' || !Number.isInteger(raw.xp) || raw.xp < 0) {
-              repairPatch.xp = normalized.xp;
-            }
-            if (typeof raw.streakDays !== 'number' || !Number.isInteger(raw.streakDays) || raw.streakDays < 0) {
-              repairPatch.streakDays = normalized.streakDays;
-            }
-            if (!raw.createdAt) {
-              repairPatch.createdAt = serverTimestamp();
-            }
-            if (raw.avatarUrl === null) {
-              repairPatch.avatarUrl = normalized.avatarUrl || '';
-            }
-            if (raw.bio === null) {
-              repairPatch.bio = '';
-            }
+            const repairPatch = buildLegacyRepairPatch(raw, normalized, firebaseUser);
             if (Object.keys(repairPatch).length > 0) {
               repairPatch.updatedAt = serverTimestamp();
               try {
@@ -355,11 +644,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 console.warn('Could not backfill legacy profile fields:', repairErr);
               }
             }
+
+            // Dedicated atomic backfill for legacy accounts missing trial fields (never overwrites existing trial data)
+            if (
+              !('hasUsedTrial' in raw) &&
+              !('trialStartedAt' in raw) &&
+              !('trialStatus' in raw)
+            ) {
+              try {
+                await updateDoc(userRef, {
+                  trialStatus: 'not_started',
+                  trialStartedAt: null,
+                  trialExpiresAt: null,
+                  subscriptionStatus:
+                    normalized.subscriptionPlan === 'pro' || normalized.subscriptionPlan === 'cohort'
+                      ? 'active'
+                      : 'trial',
+                  hasUsedTrial: false,
+                  updatedAt: serverTimestamp(),
+                });
+              } catch {
+                // Keep safe client fallback if legacy doc has mismatched schema
+              }
+            }
           }
 
           updateProfileState(normalized);
         } else {
           remoteDocExistsRef.current = false;
+          const detectedTz = detectDeviceTimezone();
           const initialProfile: UserProfile = {
             uid: firebaseUser.uid,
             displayName:
@@ -387,6 +700,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             readingScore: 0,
             writingScore: 0,
             subscriptionPlan: 'free',
+            trialStatus: 'not_started',
+            trialStartedAt: null,
+            trialExpiresAt: null,
+            subscriptionStatus: 'trial',
+            hasUsedTrial: false,
+            timezone: {
+              detected: detectedTz,
+              preferred: detectedTz,
+              autoSync: true,
+            },
             bio: '',
           };
 
@@ -404,45 +727,224 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
           updateProfileState(initialProfile);
         }
+
+        // Load backend entitlements, sync timezone, and auto-activate eligible free trial upon verified authentication
+        if (firebaseUser.emailVerified) {
+          const loadedProfile = profileRef.current;
+          const detectedTz = detectDeviceTimezone();
+          if (
+            loadedProfile &&
+            (loadedProfile.timezone?.autoSync ?? true) &&
+            (loadedProfile.timezone?.detected !== detectedTz || loadedProfile.timezone?.preferred !== detectedTz)
+          ) {
+            const nextTz = { detected: detectedTz, preferred: detectedTz, autoSync: true };
+            updateProfileState({ ...loadedProfile, timezone: nextTz });
+            void updateDoc(doc(db, 'users', firebaseUser.uid), {
+              timezone: nextTz,
+              updatedAt: serverTimestamp(),
+            }).catch(() => null);
+          }
+
+          // Automatically activate 72h free trial on first successful verified authentication
+          const shouldAutoActivate =
+            loadedProfile &&
+            !adminStatus &&
+            !teacherStatus &&
+            loadedProfile.role === 'student' &&
+            loadedProfile.subscriptionPlan === 'free' &&
+            loadedProfile.subscriptionStatus !== 'active' &&
+            !loadedProfile.hasUsedTrial &&
+            loadedProfile.trialStatus === 'not_started';
+
+          if (shouldAutoActivate && !activatingTrialRef.current) {
+            const source = authActivationSourceRef.current || 'auth_login';
+            activatingTrialRef.current = true;
+            try {
+              const res = await authFetch('/api/trial/activate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ source }),
+              });
+              let handledByApi = false;
+              if (res.ok) {
+                const payload = (await res.json()) as {
+                  activatedNow?: boolean;
+                  reason?: string;
+                  entitlements?: SubscriptionEntitlements;
+                  notifications?: TrialNotificationItem[];
+                };
+                if (payload.entitlements) setEntitlements(payload.entitlements);
+                if (Array.isArray(payload.notifications)) {
+                  setTrialNotifications(
+                    payload.notifications.filter((n) => !dismissedNotifIdsRef.current.has(n.id))
+                  );
+                }
+                if (payload.activatedNow) {
+                  handledByApi = true;
+                  setTrialJustStarted(true);
+                } else if (
+                  payload.reason &&
+                  payload.reason !== 'profile_unavailable' &&
+                  payload.reason !== 'activation_failed' &&
+                  payload.reason !== 'profile_not_initialized'
+                ) {
+                  handledByApi = true;
+                }
+              }
+
+              if (!handledByApi) {
+                const freshServerNowMs = await syncServerTime();
+                const expiresAtTs = Timestamp.fromMillis(freshServerNowMs + TRIAL_DURATION_MS - 60_000);
+                await updateDoc(doc(db, 'users', firebaseUser.uid), {
+                  trialStatus: 'active',
+                  trialStartedAt: serverTimestamp(),
+                  trialExpiresAt: expiresAtTs,
+                  subscriptionStatus: 'trial',
+                  hasUsedTrial: true,
+                  updatedAt: serverTimestamp(),
+                });
+                setTrialJustStarted(true);
+              }
+
+              const confirmedSnap = await getDoc(doc(db, 'users', firebaseUser.uid));
+              if (confirmedSnap.exists()) {
+                updateProfileState(
+                  normalizeLoadedProfile(
+                    confirmedSnap.data() as Record<string, unknown>,
+                    firebaseUser,
+                    isBootstrapped
+                  )
+                );
+              }
+            } catch (autoErr) {
+              console.warn('Automatic post-auth trial activation deferred:', autoErr);
+            } finally {
+              activatingTrialRef.current = false;
+            }
+          }
+
+          void (async () => {
+            try {
+              const statusRes = await authFetch('/api/trial/status?fresh=1');
+              if (statusRes.ok) {
+                const payload = (await statusRes.json()) as ServerSubscriptionSnapshot & {
+                  entitlements?: SubscriptionEntitlements;
+                  notifications?: TrialNotificationItem[];
+                };
+                applyServerSnapshot(payload, payload.entitlements);
+                if (Array.isArray(payload.notifications)) {
+                  setTrialNotifications(
+                    payload.notifications.filter((n) => !dismissedNotifIdsRef.current.has(n.id))
+                  );
+                }
+              }
+            } catch {
+              // Keep existing client state if optional backend sync is temporarily unavailable
+            }
+          })();
+        } else {
+          setEntitlements(null);
+          setTrialNotifications([]);
+          setBillingPeriodEnd(null);
+        }
       } catch (err) {
         console.error('Failed loading user profile:', err);
       } finally {
         setLoadingProfile(false);
       }
     },
-    [updateProfileState]
+    [applyServerSnapshot, syncServerTime, updateProfileState]
   );
 
   useEffect(() => {
     void refreshPlatformConfig();
+    void syncServerTime();
+    const resyncTimer = window.setInterval(() => {
+      void syncServerTime();
+      if (auth.currentUser?.emailVerified) {
+        void authFetch('/api/trial/status?fresh=1')
+          .then(async (res) => {
+            if (res.ok && auth.currentUser) {
+              const data = (await res.json()) as ServerSubscriptionSnapshot & {
+                entitlements?: SubscriptionEntitlements;
+                notifications?: TrialNotificationItem[];
+              };
+              applyServerSnapshot(data, data.entitlements);
+              if (Array.isArray(data.notifications)) {
+                setTrialNotifications(
+                  data.notifications.filter((n) => !dismissedNotifIdsRef.current.has(n.id))
+                );
+              }
+            }
+          })
+          .catch(() => null);
+      }
+    }, 60_000);
+    const onReconnectOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      void syncServerTime();
+      if (auth.currentUser?.emailVerified) {
+        void authFetch('/api/trial/status?fresh=1')
+          .then(async (res) => {
+            if (res.ok && auth.currentUser) {
+              const data = (await res.json()) as ServerSubscriptionSnapshot & {
+                entitlements?: SubscriptionEntitlements;
+                notifications?: TrialNotificationItem[];
+              };
+              applyServerSnapshot(data, data.entitlements);
+              if (Array.isArray(data.notifications)) {
+                setTrialNotifications(
+                  data.notifications.filter((n) => !dismissedNotifIdsRef.current.has(n.id))
+                );
+              }
+            }
+          })
+          .catch(() => null);
+      }
+    };
+    window.addEventListener('online', onReconnectOrFocus);
+    document.addEventListener('visibilitychange', onReconnectOrFocus);
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser) {
-        await loadProfileAndRoles(nextUser);
+        await Promise.all([loadProfileAndRoles(nextUser), syncServerTime()]);
       } else {
         remoteDocExistsRef.current = false;
+        setTrialJustStarted(false);
         updateProfileState(null);
         setIsAdminFlag(false);
         setIsTeacherFlag(false);
+        setTrialNotifications([]);
+        setEntitlements(null);
+        setBillingPeriodEnd(null);
       }
       setAuthReady(true);
     });
-    return unsubscribe;
-  }, [loadProfileAndRoles, refreshPlatformConfig, updateProfileState]);
+    return () => {
+      window.clearInterval(resyncTimer);
+      window.removeEventListener('online', onReconnectOrFocus);
+      document.removeEventListener('visibilitychange', onReconnectOrFocus);
+      unsubscribe();
+    };
+  }, [applyServerSnapshot, loadProfileAndRoles, refreshPlatformConfig, syncServerTime, updateProfileState]);
 
   const signInGoogle = useCallback(async () => {
+    authActivationSourceRef.current = 'google_login';
     await signInWithPopup(auth, googleProvider);
   }, []);
 
   const signInEmail = useCallback(async (email: string, password: string) => {
+    authActivationSourceRef.current = 'auth_login';
     await signInWithEmailAndPassword(auth, email.trim(), password);
   }, []);
 
   const registerEmail = useCallback(
     async (name: string, email: string, password: string, level: CefrLevel) => {
+      authActivationSourceRef.current = 'auth_register';
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
       const cleanName = sanitizeText(name, 80) || 'Learner';
       const cleanEmail = sanitizeText(email, 160);
+      const detectedTz = detectDeviceTimezone();
       await updateProfile(cred.user, { displayName: cleanName });
       await sendEmailVerification(cred.user);
       remoteDocExistsRef.current = false;
@@ -472,6 +974,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         readingScore: 0,
         writingScore: 0,
         subscriptionPlan: 'free',
+        trialStatus: 'not_started',
+        trialStartedAt: null,
+        trialExpiresAt: null,
+        subscriptionStatus: 'trial',
+        hasUsedTrial: false,
+        timezone: {
+          detected: detectedTz,
+          preferred: detectedTz,
+          autoSync: true,
+        },
         bio: '',
       });
     },
@@ -504,6 +1016,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     categoryService.clearCache();
     clearAllFirestoreCache();
     remoteDocExistsRef.current = false;
+    setTrialNotifications([]);
+    setEntitlements(null);
+    setBillingPeriodEnd(null);
     await signOut(auth);
   }, []);
 
@@ -512,6 +1027,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await loadProfileAndRoles(auth.currentUser);
     }
   }, [loadProfileAndRoles]);
+
+  const verifyCheckoutSession = useCallback(
+    async (sessionId: string): Promise<{ ok: boolean; error?: string; paymentStatus?: string }> => {
+      if (!auth.currentUser) {
+        return { ok: false, error: 'Please sign in to verify your payment.' };
+      }
+      try {
+        const res = await authFetch('/api/subscription/verify-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          paymentStatus?: string;
+          trial?: ServerSubscriptionSnapshot;
+          entitlements?: SubscriptionEntitlements;
+        };
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            error: data.error || 'Could not confirm payment status yet.',
+            paymentStatus: data.paymentStatus,
+          };
+        }
+        if (data.trial) {
+          applyServerSnapshot(data.trial, data.entitlements);
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error verifying checkout session.' };
+      }
+    },
+    [applyServerSnapshot]
+  );
 
   const updateLocalAndRemoteProfile = useCallback(
     async (patch: Partial<UserProfile>) => {
@@ -593,44 +1144,249 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
 
           const reconciledPatch = buildSafeProfilePatch(reconciledDesired, serverBase);
-          if (typeof rawServer.uid !== 'string' || !rawServer.uid) reconciledPatch.uid = serverBase.uid;
-          if (typeof rawServer.email !== 'string' || !rawServer.email) reconciledPatch.email = serverBase.email;
-          if (rawServer.role !== 'student' && rawServer.role !== 'teacher' && rawServer.role !== 'admin') {
-            reconciledPatch.role = serverBase.role;
-          }
-          if (rawServer.subscriptionPlan !== 'free' && rawServer.subscriptionPlan !== 'pro' && rawServer.subscriptionPlan !== 'cohort') {
-            reconciledPatch.subscriptionPlan = serverBase.subscriptionPlan;
-          }
-          if (!VALID_CEFR.has(rawServer.cefrLevel as CefrLevel)) {
-            reconciledPatch.cefrLevel = serverBase.cefrLevel;
-          }
-          if (typeof rawServer.dailyGoalMinutes !== 'number' || !Number.isInteger(rawServer.dailyGoalMinutes)) {
-            reconciledPatch.dailyGoalMinutes = serverBase.dailyGoalMinutes;
-          }
-          if (typeof rawServer.xp !== 'number' || !Number.isInteger(rawServer.xp)) {
-            reconciledPatch.xp = reconciledPatch.xp ?? serverBase.xp;
-          }
-          if (typeof rawServer.streakDays !== 'number' || !Number.isInteger(rawServer.streakDays)) {
-            reconciledPatch.streakDays = reconciledPatch.streakDays ?? serverBase.streakDays;
-          }
-          if (!rawServer.createdAt) {
-            reconciledPatch.createdAt = serverTimestamp();
-          }
-          if (rawServer.avatarUrl === null) {
-            reconciledPatch.avatarUrl = serverBase.avatarUrl || '';
-          }
-          if (rawServer.bio === null) {
-            reconciledPatch.bio = '';
-          }
+          const legacyRepair = buildLegacyRepairPatch(rawServer, serverBase, currentUser, reconciledPatch);
+          const finalPatch: Record<string, unknown> = { ...reconciledPatch, ...legacyRepair };
 
-          await updateDoc(userRef, { ...reconciledPatch, updatedAt: serverTimestamp() });
-          updateProfileState({ ...serverBase, ...(reconciledPatch as Partial<UserProfile>) });
+          try {
+            await updateDoc(userRef, { ...finalPatch, updatedAt: serverTimestamp() });
+            updateProfileState({ ...serverBase, ...(finalPatch as Partial<UserProfile>) });
+          } catch (retryErr) {
+            const unknownKeys = Object.keys(rawServer).filter((k) => !ALLOWED_USER_PROFILE_KEYS.has(k));
+            console.error('Profile update rejected after reconciliation (non-PII):', {
+              patchKeys: Object.keys(finalPatch),
+              unknownKeys,
+              hasCreatedAt: Boolean(rawServer.createdAt),
+              hasEmail: typeof rawServer.email === 'string',
+              hasDisplayName: typeof rawServer.displayName === 'string' && rawServer.displayName.length > 0,
+              roleValid: rawServer.role === 'student' || rawServer.role === 'teacher' || rawServer.role === 'admin',
+              planValid: rawServer.subscriptionPlan === 'free' || rawServer.subscriptionPlan === 'pro' || rawServer.subscriptionPlan === 'cohort',
+              trialStatusType: rawServer.trialStatus === undefined ? 'missing' : rawServer.trialStatus === null ? 'null' : typeof rawServer.trialStatus,
+              subscriptionStatusType: rawServer.subscriptionStatus === undefined ? 'missing' : rawServer.subscriptionStatus === null ? 'null' : typeof rawServer.subscriptionStatus,
+              hasUsedTrialType: rawServer.hasUsedTrial === undefined ? 'missing' : rawServer.hasUsedTrial === null ? 'null' : typeof rawServer.hasUsedTrial,
+            });
+            handleFirestoreError(retryErr ?? firstErr, OperationType.UPDATE, `users/${currentUser.uid}`);
+          }
         } catch (retryErr) {
           handleFirestoreError(retryErr ?? firstErr, OperationType.UPDATE, `users/${currentUser.uid}`);
         }
       }
     },
     [updateProfileState]
+  );
+
+  const dismissTrialWelcome = useCallback(() => {
+    setTrialJustStarted(false);
+  }, []);
+
+  const dismissTrialNotification = useCallback((id: string) => {
+    setDismissedNotifIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      try {
+        window.localStorage.setItem('fluentra_dismissed_trial_notifs', JSON.stringify(Array.from(next).slice(-40)));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+    setTrialNotifications((prev) => prev.filter((n) => n.id !== id));
+  }, []);
+
+  const activateTrialIfNeeded = useCallback(async (source: TrialActivationSource = 'dashboard') => {
+    const currentUser = auth.currentUser;
+    const currentProfile = profileRef.current;
+    if (!currentUser || !currentProfile || !currentUser.emailVerified) return;
+    if (isAdminFlag || isTeacherFlag || currentProfile.role === 'admin' || currentProfile.role === 'teacher') return;
+    if (
+      currentProfile.subscriptionPlan === 'pro' ||
+      currentProfile.subscriptionPlan === 'cohort' ||
+      currentProfile.subscriptionStatus === 'active'
+    ) {
+      return;
+    }
+    if (currentProfile.hasUsedTrial || currentProfile.trialStatus === 'active' || currentProfile.trialStatus === 'expired') {
+      return;
+    }
+    if (activatingTrialRef.current) return;
+    activatingTrialRef.current = true;
+
+    try {
+      const userRef = doc(db, 'users', currentUser.uid);
+      const serverSnap = await getDoc(userRef);
+
+      if (!serverSnap.exists()) {
+        // Ensure initial document exists with not_started before activating
+        await setDoc(userRef, {
+          ...normalizeLoadedProfile(currentProfile as unknown as Record<string, unknown>, currentUser, false),
+          trialStatus: 'not_started',
+          trialStartedAt: null,
+          trialExpiresAt: null,
+          subscriptionStatus: 'trial',
+          hasUsedTrial: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        remoteDocExistsRef.current = true;
+      } else {
+        remoteDocExistsRef.current = true;
+        const liveData = serverSnap.data() as Record<string, unknown>;
+        if (
+          liveData.hasUsedTrial === true ||
+          liveData.trialStatus === 'active' ||
+          liveData.trialStatus === 'expired' ||
+          liveData.subscriptionPlan === 'pro' ||
+          liveData.subscriptionPlan === 'cohort' ||
+          liveData.subscriptionStatus === 'active'
+        ) {
+          // Never restart or overwrite an existing/used trial
+          updateProfileState(normalizeLoadedProfile(liveData, currentUser, false));
+          return;
+        }
+      }
+
+      // Primary path: idempotent backend activation service using server timestamps
+      let handledByApi = false;
+      try {
+        const res = await authFetch('/api/trial/activate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source }),
+        });
+        if (res.ok) {
+          const payload = (await res.json()) as {
+            activatedNow?: boolean;
+            reason?: string;
+            entitlements?: SubscriptionEntitlements;
+            notifications?: TrialNotificationItem[];
+          };
+          if (payload.entitlements) setEntitlements(payload.entitlements);
+          if (Array.isArray(payload.notifications)) {
+            setTrialNotifications(
+              payload.notifications.filter((n) => !dismissedNotifIdsRef.current.has(n.id))
+            );
+          }
+          if (payload.activatedNow) {
+            handledByApi = true;
+            setTrialJustStarted(true);
+          } else if (
+            payload.reason &&
+            payload.reason !== 'profile_unavailable' &&
+            payload.reason !== 'activation_failed' &&
+            payload.reason !== 'profile_not_initialized'
+          ) {
+            // Backend authoritatively confirmed trial is already active, expired, consumed, paid, or staff-exempt
+            handledByApi = true;
+          }
+        }
+      } catch {
+        // Fall through to rule-locked atomic client commit
+      }
+
+      if (!handledByApi) {
+        const freshServerNowMs = await syncServerTime();
+        const expiresAtMs = freshServerNowMs + TRIAL_DURATION_MS - 60_000;
+        const expiresAtTs = Timestamp.fromMillis(expiresAtMs);
+
+        await updateDoc(userRef, {
+          trialStatus: 'active',
+          trialStartedAt: serverTimestamp(),
+          trialExpiresAt: expiresAtTs,
+          subscriptionStatus: 'trial',
+          hasUsedTrial: true,
+          updatedAt: serverTimestamp(),
+        });
+        setTrialJustStarted(true);
+      }
+
+      // Read back the authoritative server timestamps saved by Firestore
+      const confirmedSnap = await getDoc(userRef);
+      if (confirmedSnap.exists()) {
+        updateProfileState(
+          normalizeLoadedProfile(confirmedSnap.data() as Record<string, unknown>, currentUser, false)
+        );
+      }
+    } catch (err) {
+      console.warn('Could not activate free trial:', err);
+    } finally {
+      activatingTrialRef.current = false;
+    }
+  }, [isAdminFlag, isTeacherFlag, syncServerTime, updateProfileState]);
+
+  const trialInfo = computeTrialInfo(profile, serverNowMs, isAdminFlag || isTeacherFlag);
+
+  // Live 1-second server-clock tick while an active free trial countdown is running
+  useEffect(() => {
+    if (trialInfo.state !== 'active') return;
+    const id = window.setInterval(() => {
+      setServerNowMs(Date.now() + serverOffsetRef.current);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [trialInfo.state]);
+
+  // Automatically persist expired status in Firestore once server time passes 72h
+  useEffect(() => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified || !profile) return;
+    if (trialInfo.state !== 'expired') return;
+    if (profile.trialStatus === 'expired' && profile.subscriptionStatus === 'expired') return;
+    if (expiringTrialRef.current) return;
+
+    expiringTrialRef.current = true;
+    const persistExpiration = async () => {
+      try {
+        const userRef = doc(db, 'users', currentUser.uid);
+        await updateDoc(userRef, {
+          trialStatus: 'expired',
+          subscriptionStatus: 'expired',
+          updatedAt: serverTimestamp(),
+        });
+        updateProfileState({
+          ...profile,
+          trialStatus: 'expired',
+          subscriptionStatus: 'expired',
+        });
+      } catch {
+        // Backend already enforces expiration independently even if client write retries later
+      } finally {
+        expiringTrialRef.current = false;
+      }
+    };
+    void persistExpiration();
+  }, [profile, trialInfo.state, updateProfileState]);
+
+  // Sync immediately if any backend API rejects with 403 TRIAL_EXPIRED
+  useEffect(() => {
+    const onTrialExpired = () => {
+      void (async () => {
+        await syncServerTime();
+        if (auth.currentUser) {
+          try {
+            const res = await authFetch('/api/trial/status?fresh=1');
+            if (res.ok) {
+              await loadProfileAndRoles(auth.currentUser);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      })();
+    };
+    window.addEventListener('fluentra:trial-expired', onTrialExpired);
+    return () => window.removeEventListener('fluentra:trial-expired', onTrialExpired);
+  }, [loadProfileAndRoles, syncServerTime]);
+
+  const updateTimezonePreference = useCallback(
+    async (preferred: string, autoSync: boolean) => {
+      const detected = detectDeviceTimezone();
+      const safePreferred = isValidIanaTimezone(preferred) ? preferred : detected;
+      const nextTz = {
+        detected,
+        preferred: autoSync ? detected : safePreferred,
+        autoSync,
+      };
+      await updateLocalAndRemoteProfile({ timezone: nextTz });
+    },
+    [updateLocalAndRemoteProfile]
   );
 
   return (
@@ -644,6 +1400,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAdmin: isAdminFlag,
         isTeacher: isTeacherFlag,
         isVerified: Boolean(user?.emailVerified),
+        isOnline,
+        serverNowMs: serverNowMs || Date.now() + serverOffsetMs,
+        trialInfo,
+        trialJustStarted,
+        trialNotifications,
+        entitlements,
+        billingPeriodEnd,
         signInGoogle,
         signInEmail,
         registerEmail,
@@ -653,7 +1416,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         logout,
         refreshProfile,
         updateLocalAndRemoteProfile,
+        updateTimezonePreference,
         refreshPlatformConfig,
+        activateTrialIfNeeded,
+        verifyCheckoutSession,
+        applyServerSnapshot,
+        dismissTrialWelcome,
+        dismissTrialNotification,
+        syncServerTime,
       }}
     >
       {children}

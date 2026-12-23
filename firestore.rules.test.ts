@@ -14,4 +14,8 @@ export const dirtyDozenCases = [
   { id: 10, name: 'Cross-user speaking message', path: '/speakingSessions/sOther/messages/m1', payload: { text: 'spoof' }, expected: 'PERMISSION_DENIED' },
   { id: 11, name: 'Student self-grades writing', path: '/writingSubmissions/w1', payload: { teacherGrade: 100, status: 'graded' }, expected: 'PERMISSION_DENIED' },
   { id: 12, name: 'Oversized writing payload', path: '/writingSubmissions/w1', payload: { content: 'x'.repeat(6000) }, expected: 'PERMISSION_DENIED' },
+  { id: 13, name: 'Reset hasUsedTrial after activation', path: '/users/u1', payload: { hasUsedTrial: false, trialStatus: 'not_started' }, expected: 'PERMISSION_DENIED' },
+  { id: 14, name: 'Extend trialExpiresAt beyond 72h', path: '/users/u1', payload: { trialExpiresAt: '2099-01-01T00:00:00Z' }, expected: 'PERMISSION_DENIED' },
+  { id: 15, name: 'Self-grant paid active subscriptionStatus', path: '/users/u1', payload: { subscriptionStatus: 'active' }, expected: 'PERMISSION_DENIED' },
+  { id: 16, name: 'Self-expire active trial early', path: '/users/u1', payload: { trialStatus: 'expired', subscriptionStatus: 'expired' }, expected: 'PERMISSION_DENIED' },
 ];

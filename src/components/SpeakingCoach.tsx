@@ -2,10 +2,14 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Award,
+  Briefcase,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Flame,
   Hand,
+  Headphones,
+  LogOut,
   MessageSquareText,
   Mic,
   MicOff,
@@ -33,7 +37,7 @@ import { safeExternalUrl } from '../lib/sanitize';
 import { GeminiLiveClient, LiveCameraEngine } from '../lib/gemini-live';
 import { categoryService } from '../lib/categoryService';
 import { computeAdaptiveSnapshot } from '../lib/adaptiveEngine';
-import { LiveAudioEngine } from '../lib/liveAudio';
+import { LiveAudioEngine, type TurnAudioCapture } from '../lib/liveAudio';
 import { sound } from '../lib/sound';
 import {
   AI_COACHES,
@@ -52,6 +56,21 @@ import {
   SpeakingSkillScores,
 } from '../types/fluentra';
 import { PhonemePronunciationCoach } from './PhonemePronunciationCoach';
+import { InterviewReportPanel } from './InterviewReportPanel';
+import { SessionScorecardPanel } from './SessionScorecardPanel';
+import { VoiceComparisonCard, wavBase64ToObjectUrl } from './VoiceComparisonCard';
+import {
+  CUSTOMER_SCENARIOS,
+  type CustomerScenarioId,
+  type InterviewCompletionReport,
+  type InterviewConfigPayload,
+  type InterviewFeedbackMode,
+  type InterviewRoleplayPhase,
+  detectInterviewRoleplayIntent,
+  getCustomerScenarioById,
+  getInterviewModeDisplayTitle,
+  getInterviewOpeningLine,
+} from '../lib/interviewRoleplay';
 
 type StudioPhase = 'lobby' | 'connecting' | 'live' | 'summarizing' | 'summary';
 type LiveOrbState = 'idle' | 'connecting' | 'listening' | 'speaking' | 'interrupted' | 'muted';
@@ -97,7 +116,7 @@ function formatClock(totalSeconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export function SpeakingCoach() {
+export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string) => void } = {}) {
   const { user, profile, platformConfig, isVerified, updateLocalAndRemoteProfile } = useAuth();
 
   // Lobby selection state
@@ -108,6 +127,9 @@ export function SpeakingCoach() {
   const [coachingStyle, setCoachingStyle] = useState<CoachingStyle>('balanced');
   const [adaptiveFocusHint, setAdaptiveFocusHint] = useState<string>('');
   const [showPhonemeLab, setShowPhonemeLab] = useState(false);
+  const [interviewFeedbackPref, setInterviewFeedbackPref] = useState<InterviewFeedbackMode>('real_interview');
+  const [interviewConfig, setInterviewConfig] = useState<InterviewConfigPayload>({ mode: 'normal' });
+  const [interviewReport, setInterviewReport] = useState<InterviewCompletionReport | null>(null);
 
   // Studio live session state
   const [phase, setPhase] = useState<StudioPhase>('lobby');
@@ -139,6 +161,7 @@ export function SpeakingCoach() {
   const [notesError, setNotesError] = useState('');
   const [textDraft, setTextDraft] = useState('');
   const [showTextBox, setShowTextBox] = useState(false);
+  const [mobileLiveView, setMobileLiveView] = useState<'stage' | 'chat'>('stage');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [summary, setSummary] = useState<SessionSummary | null>(null);
@@ -168,7 +191,22 @@ export function SpeakingCoach() {
   const isEndingRef = useRef<boolean>(false);
   const frozenElapsedRef = useRef<number>(0);
   const phaseRef = useRef<StudioPhase>('lobby');
+  const interviewConfigRef = useRef<InterviewConfigPayload>({ mode: 'normal' });
+  const interviewFeedbackPrefRef = useRef<InterviewFeedbackMode>('real_interview');
+  const inFlightTurnPromisesRef = useRef<Set<Promise<void>>>(new Set());
+  const createdAudioUrlsRef = useRef<string[]>([]);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+
+  const revokeAllCapturedAudio = useCallback(() => {
+    for (const url of createdAudioUrlsRef.current) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore already-revoked blob URLs
+      }
+    }
+    createdAudioUrlsRef.current = [];
+  }, []);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -229,6 +267,14 @@ export function SpeakingCoach() {
   }, [selectedScenario]);
 
   useEffect(() => {
+    interviewConfigRef.current = interviewConfig;
+  }, [interviewConfig]);
+
+  useEffect(() => {
+    interviewFeedbackPrefRef.current = interviewFeedbackPref;
+  }, [interviewFeedbackPref]);
+
+  useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, liveStudentText, liveCoachText, panelTab]);
 
@@ -266,8 +312,9 @@ export function SpeakingCoach() {
   useEffect(() => {
     return () => {
       stopAllHardware();
+      revokeAllCapturedAudio();
     };
-  }, [stopAllHardware]);
+  }, [stopAllHardware, revokeAllCapturedAudio]);
 
   const persistMessage = useCallback(
     async (role: 'user' | 'assistant', text: string, extra?: { grammarScore?: number; pronunciationTip?: string }) => {
@@ -293,112 +340,191 @@ export function SpeakingCoach() {
       studentText: string,
       teacherBefore: string,
       turnId: string,
-      recentHistory: Array<{ role: 'user' | 'assistant'; text: string }>
+      recentHistory: Array<{ role: 'user' | 'assistant'; text: string }>,
+      turnCapture?: TurnAudioCapture,
+      studentAudioUrl?: string
     ) => {
-      if (!studentText || studentText.trim().split(/\s+/).length < 2) return;
-      setAnalyzingNotes(true);
-      setNotesError('');
-      try {
-        const res = await authFetch('/api/coach/analyze-turn', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            cefrLevel: cefrRef.current,
-            scenarioTitle: scenarioRef.current.title,
-            lastTeacherText: teacherBefore,
-            recentHistory,
-            studentText,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          setNotesError(typeof data.error === 'string' ? data.error : 'Could not analyze that turn.');
-          return;
-        }
-        if (data.usage) {
-          void logAiUsage('coach_chat', data.usage.model, data.usage.estimatedTokens);
-        }
+      const cleanText = studentText.trim();
+      const hasAudio = Boolean(turnCapture?.audioWavBase64);
+      if (!cleanText && !hasAudio) return;
 
-        const rawScores = data.scores as Record<string, unknown> | undefined;
-        const parseScore = (v: unknown) => {
-          const n = Number(v);
-          return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
-        };
-        const pron = parseScore(rawScores?.pronunciation);
-        const flu = parseScore(rawScores?.fluency);
-        const gram = parseScore(rawScores?.grammar);
-        const voc = parseScore(rawScores?.vocabulary);
-        const comp = parseScore(rawScores?.comprehension);
+      let task: Promise<void> | null = null;
+      task = (async () => {
+        setAnalyzingNotes(true);
+        setNotesError('');
+        try {
+          const activeInterview = interviewConfigRef.current;
+          const isInterviewActive = activeInterview.mode === 'interview';
+          const effectiveTitle = isInterviewActive
+            ? getInterviewModeDisplayTitle(activeInterview)
+            : scenarioRef.current.title;
+          const wordCount = cleanText ? cleanText.split(/\s+/).filter(Boolean).length : 0;
+          const activeSec = (turnCapture?.metrics?.activeSpeechMs ?? 0) / 1000;
+          const measuredWpm =
+            activeSec >= 0.4 && wordCount > 0 ? Math.round((wordCount / activeSec) * 60) : 0;
 
-        if (pron === null || flu === null || gram === null || voc === null || comp === null) {
-          setNotesError('Turn analysis returned incomplete scores.');
-          return;
-        }
+          const res = await authFetch('/api/coach/analyze-turn', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              cefrLevel: cefrRef.current,
+              scenarioTitle: effectiveTitle,
+              lastTeacherText: teacherBefore,
+              recentHistory,
+              studentText: cleanText,
+              ...(turnCapture?.audioWavBase64
+                ? {
+                    audioBase64: turnCapture.audioWavBase64,
+                    audioMimeType: turnCapture.audioMimeType || 'audio/wav',
+                  }
+                : {}),
+              ...(turnCapture?.metrics
+                ? {
+                    speechMetrics: {
+                      ...turnCapture.metrics,
+                      wpm: measuredWpm,
+                    },
+                  }
+                : {}),
+              ...(isInterviewActive ? { interviewConfig: activeInterview } : {}),
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setNotesError(typeof data.error === 'string' ? data.error : 'Could not analyze that turn.');
+            return;
+          }
+          if (data.usage) {
+            void logAiUsage('coach_chat', data.usage.model, data.usage.estimatedTokens);
+          }
 
-        const nextScores: SpeakingSkillScores = {
-          pronunciation: pron,
-          fluency: flu,
-          grammar: gram,
-          vocabulary: voc,
-          comprehension: comp,
-        };
+          const rawScores = data.scores as Record<string, unknown> | undefined;
+          const parseScore = (v: unknown) => {
+            const n = Number(v);
+            return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
+          };
+          const pron = parseScore(rawScores?.pronunciation);
+          const flu = parseScore(rawScores?.fluency);
+          const gram = parseScore(rawScores?.grammar);
+          const voc = parseScore(rawScores?.vocabulary);
+          const comp = parseScore(rawScores?.comprehension);
 
-        const avg = (nextScores.pronunciation + nextScores.fluency + nextScores.grammar + nextScores.vocabulary + nextScores.comprehension) / 5;
-        const nextCombo = avg >= 70 ? comboRef.current + 1 : 0;
-        comboRef.current = nextCombo;
-        setComboStreak(nextCombo);
+          if (pron === null || flu === null || gram === null || voc === null || comp === null) {
+            setNotesError('Turn analysis returned incomplete scores.');
+            return;
+          }
 
-        const multiplier = nextCombo >= 5 ? 2 : nextCombo >= 3 ? 1.5 : 1;
-        const rawXp = Number(data.xpAwarded);
-        const earned = Math.round((Number.isFinite(rawXp) ? rawXp : Math.round(avg / 4)) * multiplier);
-        sessionXpRef.current += earned;
-        setSessionXp(sessionXpRef.current);
-        setLastXpPop(earned);
-        window.setTimeout(() => setLastXpPop(null), 1600);
+          const finalStudentText =
+            (typeof data.transcribedText === 'string' && data.transcribedText.trim()) ||
+            cleanText ||
+            '[Spoken audio turn]';
 
-        const feedbackItem: LiveCoachingTurnFeedback = {
-          turnId,
-          studentText,
-          scores: nextScores,
-          corrections: Array.isArray(data.corrections) ? data.corrections : [],
-          vocabularySuggestions: Array.isArray(data.vocabularySuggestions) ? data.vocabularySuggestions : [],
-          pronunciationTip: String(data.pronunciationTip || ''),
-          encouragement: String(data.encouragement || ''),
-          xpAwarded: earned,
-        };
-        const nextFeed = [feedbackItem, ...feedbackRef.current].slice(0, 12);
-        feedbackRef.current = nextFeed;
-        setFeedbackFeed(nextFeed);
-        setUnreadNotes((n) => n + 1);
+          const nextScores: SpeakingSkillScores = {
+            pronunciation: pron,
+            fluency: flu,
+            grammar: gram,
+            vocabulary: voc,
+            comprehension: comp,
+          };
 
-        // Exact arithmetic mean across all analyzed turns in this session
-        const n = nextFeed.length;
-        setSkillScores({
-          pronunciation: Math.round(nextFeed.reduce((s, f) => s + f.scores.pronunciation, 0) / n),
-          fluency: Math.round(nextFeed.reduce((s, f) => s + f.scores.fluency, 0) / n),
-          grammar: Math.round(nextFeed.reduce((s, f) => s + f.scores.grammar, 0) / n),
-          vocabulary: Math.round(nextFeed.reduce((s, f) => s + f.scores.vocabulary, 0) / n),
-          comprehension: Math.round(nextFeed.reduce((s, f) => s + f.scores.comprehension, 0) / n),
-        });
+          const avg = (nextScores.pronunciation + nextScores.fluency + nextScores.grammar + nextScores.vocabulary + nextScores.comprehension) / 5;
+          const nextCombo = avg >= 70 ? comboRef.current + 1 : 0;
+          comboRef.current = nextCombo;
+          setComboStreak(nextCombo);
 
-        // Attach subtle coaching data to matching message if still present
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === turnId
+          const multiplier = nextCombo >= 5 ? 2 : nextCombo >= 3 ? 1.5 : 1;
+          const rawXp = Number(data.xpAwarded);
+          const earned = Math.round((Number.isFinite(rawXp) ? rawXp : Math.round(avg / 4)) * multiplier);
+          sessionXpRef.current += earned;
+          setSessionXp(sessionXpRef.current);
+          setLastXpPop(earned);
+          window.setTimeout(() => setLastXpPop(null), 1600);
+
+          const feedbackItem: LiveCoachingTurnFeedback = {
+            turnId,
+            studentText: finalStudentText,
+            scores: nextScores,
+            corrections: Array.isArray(data.corrections) ? data.corrections : [],
+            vocabularySuggestions: Array.isArray(data.vocabularySuggestions) ? data.vocabularySuggestions : [],
+            pronunciationTip: String(data.pronunciationTip || ''),
+            encouragement: String(data.encouragement || ''),
+            xpAwarded: earned,
+            audioVerified: Boolean(data.audioVerified),
+            ...(studentAudioUrl ? { studentAudioUrl } : {}),
+            ...(turnCapture?.metrics
               ? {
-                  ...m,
-                  corrections: feedbackItem.corrections,
-                  grammarScore: nextScores.grammar,
-                  pronunciationTip: feedbackItem.pronunciationTip,
+                  speechMetrics: {
+                    durationMs: turnCapture.metrics.durationMs,
+                    wpm:
+                      Number.isFinite(Number(data.measuredWpm)) && Number(data.measuredWpm) > 0
+                        ? Math.round(Number(data.measuredWpm))
+                        : measuredWpm,
+                    pauseCount: turnCapture.metrics.pauseCount,
+                    longestPauseMs: turnCapture.metrics.longestPauseMs,
+                  },
                 }
-              : m
-          )
-        );
-      } catch (err) {
-        setNotesError(err instanceof Error ? err.message : 'Unable to reach Coach Notes right now.');
-      } finally {
-        setAnalyzingNotes(false);
-      }
+              : {}),
+          };
+
+          // Preserve all turns cleanly (up to 60) with zero skipping
+          const existingIdx = feedbackRef.current.findIndex((f) => f.turnId === turnId);
+          const nextFeed =
+            existingIdx >= 0
+              ? feedbackRef.current.map((f, idx) => (idx === existingIdx ? feedbackItem : f))
+              : [feedbackItem, ...feedbackRef.current].slice(0, 60);
+          feedbackRef.current = nextFeed;
+
+          const hideLiveNotes =
+            interviewConfigRef.current.mode === 'interview' &&
+            interviewConfigRef.current.feedbackMode === 'real_interview';
+          setFeedbackFeed(nextFeed);
+          if (!hideLiveNotes) {
+            setUnreadNotes((n) => n + 1);
+          }
+
+          // Exact arithmetic mean across all analyzed turns in this session
+          const n = nextFeed.length;
+          setSkillScores({
+            pronunciation: Math.round(nextFeed.reduce((s, f) => s + f.scores.pronunciation, 0) / n),
+            fluency: Math.round(nextFeed.reduce((s, f) => s + f.scores.fluency, 0) / n),
+            grammar: Math.round(nextFeed.reduce((s, f) => s + f.scores.grammar, 0) / n),
+            vocabulary: Math.round(nextFeed.reduce((s, f) => s + f.scores.vocabulary, 0) / n),
+            comprehension: Math.round(nextFeed.reduce((s, f) => s + f.scores.comprehension, 0) / n),
+          });
+
+          // Attach resolved transcript + subtle coaching data to matching message
+          setMessages((prev) => {
+            const nextMsgs = prev.map((m) =>
+              m.id === turnId
+                ? {
+                    ...m,
+                    text: m.text || finalStudentText,
+                    ...(!hideLiveNotes
+                      ? {
+                          corrections: feedbackItem.corrections,
+                          grammarScore: nextScores.grammar,
+                          pronunciationTip: feedbackItem.pronunciationTip,
+                        }
+                      : {}),
+                  }
+                : m
+            );
+            messagesRef.current = nextMsgs;
+            return nextMsgs;
+          });
+        } catch (err) {
+          setNotesError(err instanceof Error ? err.message : 'Unable to reach Coach Notes right now.');
+        } finally {
+          if (task) {
+            inFlightTurnPromisesRef.current.delete(task);
+          }
+          setAnalyzingNotes(inFlightTurnPromisesRef.current.size > 0);
+        }
+      })();
+
+      inFlightTurnPromisesRef.current.add(task);
+      setAnalyzingNotes(true);
+      await task;
     },
     []
   );
@@ -419,6 +545,15 @@ export function SpeakingCoach() {
 
       if (reasonNotice) {
         setNotice(reasonNotice);
+      }
+
+      // Wait for all in-flight per-turn acoustic & linguistic evaluations before computing final report (no skipping!)
+      if (inFlightTurnPromisesRef.current.size > 0) {
+        setPhase('summarizing');
+        await Promise.race([
+          Promise.allSettled(Array.from(inFlightTurnPromisesRef.current)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 9000)),
+        ]);
       }
 
       const history = messagesRef.current;
@@ -461,13 +596,26 @@ export function SpeakingCoach() {
       setError('');
 
       try {
+        const activeInterview = interviewConfigRef.current;
+        const isInterviewActive = activeInterview.mode === 'interview';
+        const effectiveSummaryTitle = isInterviewActive
+          ? `[CS Interview] ${getInterviewModeDisplayTitle(activeInterview)}`.slice(0, 100)
+          : scenarioRef.current.title;
+        const turnEvaluations = [...feedbackRef.current].reverse().map((f) => ({
+          studentText: f.studentText,
+          scores: f.scores,
+          audioVerified: Boolean(f.audioVerified),
+          speechMetrics: f.speechMetrics,
+        }));
         const res = await authFetch('/api/coach/summary', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            scenarioTitle: scenarioRef.current.title,
+            scenarioTitle: effectiveSummaryTitle,
             cefrLevel: cefrRef.current,
             messages: history.map((m) => ({ role: m.role, text: m.text })),
+            turnEvaluations,
+            ...(isInterviewActive ? { interviewConfig: activeInterview } : {}),
           }),
         });
         const data = await res.json();
@@ -513,6 +661,11 @@ export function SpeakingCoach() {
         };
 
         setSummary(sessionSummary);
+        setInterviewReport(
+          data.interviewReport && typeof data.interviewReport === 'object'
+            ? (data.interviewReport as InterviewCompletionReport)
+            : null
+        );
         setPhase('summary');
         sound.playSuccess();
 
@@ -527,6 +680,11 @@ export function SpeakingCoach() {
         if (user && isVerified) {
           if (sessionIdRef.current) {
             await updateDoc(doc(db, 'speakingSessions', sessionIdRef.current), {
+              scenarioTitle: (
+                interviewConfigRef.current.mode === 'interview'
+                  ? `[CS Interview] ${getInterviewModeDisplayTitle(interviewConfigRef.current)}`
+                  : scenarioRef.current.title
+              ).slice(0, 120),
               cefrLevel: cefrRef.current,
               status: 'completed',
               messageCount: Math.min(500, history.length),
@@ -550,7 +708,11 @@ export function SpeakingCoach() {
           await addDoc(collection(db, 'activities'), {
             userId: user.uid,
             type: 'speaking',
-            title: `Live voice: ${scenarioRef.current.title}`.slice(0, 160),
+            title: (
+              interviewConfigRef.current.mode === 'interview'
+                ? `[CS Interview] ${getInterviewModeDisplayTitle(interviewConfigRef.current)}`
+                : `Live voice: ${scenarioRef.current.title}`
+            ).slice(0, 160),
             xpEarned: totalXp,
             score: sessionSummary.overallScore,
             createdAt: serverTimestamp(),
@@ -636,10 +798,71 @@ export function SpeakingCoach() {
     ]
   );
 
-  const startLiveSession = async () => {
+  const applyInterviewModeTransition = useCallback(
+    (next: InterviewConfigPayload, bannerNotice?: string) => {
+      interviewConfigRef.current = next;
+      setInterviewConfig(next);
+      liveClientRef.current?.updateContext({ interviewConfig: next });
+      if (next.mode === 'interview' && next.feedbackMode === 'real_interview') {
+        setUnreadNotes(0);
+        setPanelTab('transcript');
+      }
+      if (bannerNotice) {
+        setNotice(bannerNotice);
+        window.setTimeout(() => setNotice(''), 4200);
+      }
+    },
+    []
+  );
+
+  const checkAndHandleRoleplayIntent = useCallback(
+    (studentText: string): boolean => {
+      const current = interviewConfigRef.current;
+      const detected = detectInterviewRoleplayIntent(studentText, current.mode === 'interview');
+      if (detected.action === 'none') return false;
+
+      if (detected.action === 'exit') {
+        applyInterviewModeTransition(
+          { mode: 'normal' },
+          'Returned to Normal Coach Mode.'
+        );
+        return true;
+      }
+
+      const nextPhase: InterviewRoleplayPhase =
+        detected.phase ?? (detected.action === 'switch_scenario' ? 'customer_scenario' : 'hr_interview');
+      const nextFeedback: InterviewFeedbackMode =
+        detected.feedbackMode ??
+        (current.mode === 'interview' && current.feedbackMode
+          ? current.feedbackMode
+          : interviewFeedbackPrefRef.current);
+      const nextConfig: InterviewConfigPayload = {
+        mode: 'interview',
+        feedbackMode: nextFeedback,
+        phase: nextPhase,
+        ...(nextPhase === 'customer_scenario'
+          ? { activeScenarioId: detected.scenarioId ?? 'internet_outage' }
+          : {}),
+      };
+      const label = getInterviewModeDisplayTitle(nextConfig);
+      applyInterviewModeTransition(
+        nextConfig,
+        `Switched to ${label} (${nextFeedback === 'real_interview' ? 'Real Interview — feedback saved for the end' : 'Practice Mode'}). Say "exit interview" anytime to return.`
+      );
+      return true;
+    },
+    [applyInterviewModeTransition]
+  );
+
+  const startLiveSession = async (overrideInterview?: InterviewConfigPayload) => {
     setError('');
     setNotice('');
     setSummary(null);
+    setInterviewReport(null);
+
+    const launchInterview: InterviewConfigPayload = overrideInterview ?? { mode: 'normal' };
+    interviewConfigRef.current = launchInterview;
+    setInterviewConfig(launchInterview);
 
     if (limitReached) {
       setError(`You reached today's ${limitMinutes}-minute speaking limit. Great work — come back tomorrow!`);
@@ -659,6 +882,7 @@ export function SpeakingCoach() {
     setUnreadNotes(0);
     setAnalyzingNotes(false);
     setNotesError('');
+    revokeAllCapturedAudio();
     setSessionXp(0);
     sessionXpRef.current = 0;
     setComboStreak(0);
@@ -678,7 +902,11 @@ export function SpeakingCoach() {
         userId: user.uid,
         coachId: selectedCoach.id.slice(0, 40),
         coachName: selectedCoach.name.slice(0, 60),
-        scenarioTitle: selectedScenario.title.slice(0, 120),
+        scenarioTitle: (
+          launchInterview.mode === 'interview'
+            ? `[CS Interview] ${getInterviewModeDisplayTitle(launchInterview)}`
+            : selectedScenario.title
+        ).slice(0, 120),
         cefrLevel,
         mode: 'live_voice',
         status: 'active',
@@ -797,13 +1025,31 @@ export function SpeakingCoach() {
         }, 1200);
       },
       onTurnComplete: (studentFinal, teacherFinal) => {
+        const turnCapture = audioRef.current?.flushTurnAudioCapture();
+        const hasAudioTurn = Boolean(turnCapture?.audioWavBase64);
+        let studentAudioUrl: string | undefined;
+        if (turnCapture?.audioWavBase64) {
+          try {
+            studentAudioUrl = wavBase64ToObjectUrl(turnCapture.audioWavBase64, 'audio/wav');
+            createdAudioUrlsRef.current.push(studentAudioUrl);
+          } catch {
+            studentAudioUrl = undefined;
+          }
+        }
         const teacherBefore = lastTeacherTextRef.current;
         const additions: CoachMessage[] = [];
         let studentMsgId = '';
-        if (studentFinal) {
+        if (studentFinal || hasAudioTurn) {
           studentMsgId = `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-          additions.push({ id: studentMsgId, role: 'user', text: studentFinal });
-          void persistMessage('user', studentFinal);
+          additions.push({
+            id: studentMsgId,
+            role: 'user',
+            text: studentFinal,
+            ...(studentAudioUrl ? { studentAudioUrl } : {}),
+          });
+          if (studentFinal) {
+            void persistMessage('user', studentFinal);
+          }
         }
         if (teacherFinal) {
           const teacherMsgId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -823,8 +1069,18 @@ export function SpeakingCoach() {
         setLiveStudentText('');
         setLiveCoachText('');
 
-        if (studentFinal && studentMsgId) {
-          void analyzeStudentTurn(studentFinal, teacherBefore, studentMsgId, recentBefore);
+        if (studentMsgId) {
+          if (studentFinal) {
+            checkAndHandleRoleplayIntent(studentFinal);
+          }
+          void analyzeStudentTurn(
+            studentFinal,
+            teacherBefore,
+            studentMsgId,
+            recentBefore,
+            turnCapture,
+            studentAudioUrl
+          );
         }
       },
       onLevelUpdated: (level) => {
@@ -843,6 +1099,10 @@ export function SpeakingCoach() {
             : 'Camera vision turned off — continuing in voice mode.'
         );
         window.setTimeout(() => setNotice(''), 3200);
+      },
+      onInterviewModeUpdated: (cfg) => {
+        interviewConfigRef.current = cfg;
+        setInterviewConfig(cfg);
       },
       onLimitWarning: (rem) => {
         setNotice(
@@ -886,14 +1146,27 @@ export function SpeakingCoach() {
       }
     }, 15000);
 
+    const isInterviewLaunch = launchInterview.mode === 'interview';
     client.connect({
       coachName: selectedCoach.name,
       coachPersona: selectedCoach.personaPrompt,
       voice: selectedCoach.voice,
-      scenarioTitle: selectedScenario.title,
-      scenarioPrompt: selectedScenario.prompt,
-      missionGoal: selectedScenario.missionGoal,
-      openingLine: selectedScenario.openingLine,
+      scenarioTitle: isInterviewLaunch
+        ? getInterviewModeDisplayTitle(launchInterview)
+        : selectedScenario.title,
+      scenarioPrompt: isInterviewLaunch
+        ? launchInterview.phase === 'customer_scenario'
+          ? getCustomerScenarioById(launchInterview.activeScenarioId).summary
+          : 'Realistic international customer service job interview conducted by an HR recruiter.'
+        : selectedScenario.prompt,
+      missionGoal: isInterviewLaunch
+        ? launchInterview.phase === 'customer_scenario'
+          ? getCustomerScenarioById(launchInterview.activeScenarioId).deescalationGoal
+          : 'Answer interview questions clearly, calmly, and professionally using natural American English.'
+        : selectedScenario.missionGoal,
+      openingLine: isInterviewLaunch
+        ? getInterviewOpeningLine(launchInterview, cefrLevel, selectedCoach.name)
+        : selectedScenario.openingLine,
       cefrLevel,
       coachingStyle: styleRef.current,
       adaptiveFocusHint: adaptiveHintRef.current || undefined,
@@ -901,6 +1174,7 @@ export function SpeakingCoach() {
       remainingSeconds: secondsRemainingToday,
       maxLimitSeconds: limitSeconds,
       cameraEnabled: false,
+      ...(isInterviewLaunch ? { interviewConfig: launchInterview } : {}),
     });
   };
 
@@ -992,15 +1266,20 @@ export function SpeakingCoach() {
     const clean = textDraft.trim();
     if (!clean || !liveClientRef.current?.isReady()) return;
     audioRef.current?.interruptPlayback();
+    checkAndHandleRoleplayIntent(clean);
     liveClientRef.current.sendText(clean);
     setTextDraft('');
   };
 
   const resetToLobby = () => {
     stopAllHardware();
+    revokeAllCapturedAudio();
     setPhase('lobby');
     setOrbState('idle');
     setSummary(null);
+    setInterviewReport(null);
+    interviewConfigRef.current = { mode: 'normal' };
+    setInterviewConfig({ mode: 'normal' });
     setError('');
     setNotice('');
     setMessages([]);
@@ -1020,9 +1299,9 @@ export function SpeakingCoach() {
   // -------------------------------------------------------
   if (phase === 'lobby') {
     return (
-      <div className="space-y-7">
+      <div className="space-y-5 sm:space-y-7">
         {showPhonemeLab && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
             <div className="w-full max-w-4xl my-auto">
               <PhonemePronunciationCoach onClose={() => setShowPhonemeLab(false)} />
             </div>
@@ -1030,25 +1309,25 @@ export function SpeakingCoach() {
         )}
 
         {/* Top Hero Bar with 15-min Daily Budget */}
-        <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0e1533] via-[#0b1026] to-[#171137] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0e1533] via-[#0b1026] to-[#171137] p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
           <div>
-            <p className="text-xs font-semibold text-sky-300 tracking-wide uppercase mb-1.5 flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5" />
+            <p className="text-[11px] sm:text-xs font-semibold text-sky-300 tracking-wide uppercase mb-1 sm:mb-1.5 flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5 shrink-0" />
               Real-Time American English Voice Studio
             </p>
-            <h2 className="font-display text-2xl lg:text-3xl font-bold text-white tracking-tight">
+            <h2 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold text-white tracking-tight">
               AI Speaking Coach
             </h2>
-            <p className="text-sm text-slate-300 mt-1.5 max-w-xl leading-relaxed">
+            <p className="text-xs sm:text-sm text-slate-300 mt-1 sm:mt-1.5 max-w-xl leading-relaxed">
               Have a natural, live voice conversation with a real-feeling American English teacher. Interrupt anytime, get gentle coaching notes, and track all 5 core speaking skills.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => setShowPhonemeLab(true)}
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-violet-500/40 bg-violet-600/15 hover:bg-violet-600/25 text-xs font-semibold text-violet-200 transition"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-violet-500/40 bg-violet-600/15 hover:bg-violet-600/25 text-xs font-semibold text-violet-200 transition"
               >
-                <Volume2 className="w-3.5 h-3.5 text-sky-300" />
+                <Volume2 className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                 Open Phoneme & Accent Lab (IPA Sound Clinic)
               </button>
             </div>
@@ -1078,10 +1357,50 @@ export function SpeakingCoach() {
           </div>
         </section>
 
+        {/* FLUENTRA CALL CENTER 2.0 Shift Gateway */}
+        <section className="rounded-2xl border border-emerald-500/35 bg-gradient-to-br from-[#0c1a30] via-[#0b1026] to-[#06181b] p-4 sm:p-5 space-y-4 shadow-xl">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wide px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
+                  <Headphones className="w-3.5 h-3.5 shrink-0" />
+                  SIMULATOR 2.0: Customer Service Shift
+                </span>
+                <span className="text-xs text-amber-300 font-mono font-semibold">15 Calls / Day Max</span>
+              </div>
+              <h3 className="font-display text-base sm:text-lg font-bold text-white">
+                FLUENTRA CALL CENTER — Your Daily Customer Service Shift
+              </h3>
+              <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+                Experience unexpected incoming calls from 12+ AI customer archetypes with authentic accents, real-time dual-frequency ringtones, and 10-competency QA scorecards. Abandoned calls never penalize your daily shift count.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 self-start lg:self-center shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playTab();
+                  if (onNavigateTab) {
+                    onNavigateTab('callcenter');
+                  } else {
+                    window.dispatchEvent(new CustomEvent('fluentra-nav', { detail: 'callcenter' }));
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs sm:text-sm font-bold shadow-lg shadow-emerald-950/40 transition transform active:scale-95"
+              >
+                <Headphones className="w-4 h-4 shrink-0" />
+                <span>Enter Call Center Shift</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </section>
+
         {/* Step 01: Teacher Selection */}
         <section>
-          <p className="text-xs font-semibold text-violet-300 mb-3">01. Choose Your Teacher</p>
-          <div className="grid md:grid-cols-3 gap-4">
+          <p className="text-xs font-semibold text-violet-300 mb-2.5 sm:mb-3">01. Choose Your Teacher</p>
+          <div className="grid md:grid-cols-3 gap-3 sm:gap-4">
             {AI_COACHES.map((coach) => {
               const active = selectedCoach.id === coach.id;
               return (
@@ -1091,7 +1410,7 @@ export function SpeakingCoach() {
                     sound.playTab();
                     setSelectedCoach(coach);
                   }}
-                  className={`text-left rounded-2xl border p-4 transition-all flex items-start gap-4 ${
+                  className={`text-left rounded-2xl border p-3.5 sm:p-4 transition-all flex items-start gap-3 sm:gap-4 ${
                     active
                       ? 'border-violet-500 bg-violet-600/15 shadow-lg shadow-violet-950/40'
                       : 'border-slate-800 bg-[#0b1026] hover:border-slate-700'
@@ -1101,21 +1420,21 @@ export function SpeakingCoach() {
                     src={safeExternalUrl(coach.avatarUrl)}
                     alt={coach.name}
                     referrerPolicy="no-referrer"
-                    className={`w-16 h-16 rounded-xl object-cover object-top shrink-0 border-2 ${
+                    className={`w-12 h-12 sm:w-16 sm:h-16 rounded-xl object-cover object-top shrink-0 border-2 ${
                       active ? 'border-violet-400' : 'border-slate-700'
                     }`}
                   />
                   <div className="min-w-0">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="font-display text-base font-bold text-white">{coach.name}</p>
+                      <p className="font-display text-sm sm:text-base font-bold text-white">{coach.name}</p>
                       {active && (
                         <span className="text-[10px] font-semibold text-violet-200 uppercase tracking-wider">
                           Selected
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-sky-300 mt-0.5">{coach.accent}</p>
-                    <p className="text-xs text-slate-400 leading-relaxed mt-1.5">{coach.specialty}</p>
+                    <p className="text-[11px] sm:text-xs text-sky-300 mt-0.5">{coach.accent}</p>
+                    <p className="text-[11px] sm:text-xs text-slate-400 leading-relaxed mt-1 sm:mt-1.5">{coach.specialty}</p>
                   </div>
                 </button>
               );
@@ -1124,10 +1443,10 @@ export function SpeakingCoach() {
         </section>
 
         {/* Step 02: Scenario Picker */}
-        <section className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <section className="space-y-3 sm:space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
             <p className="text-xs font-semibold text-sky-300">02. Pick a Real-World Mission</p>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap max-w-full">
               {SCENARIO_CATEGORIES.map((cat) => {
                 const active = selectedCategory === cat;
                 return (
@@ -1137,7 +1456,7 @@ export function SpeakingCoach() {
                       sound.playTab();
                       setSelectedCategory(cat);
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`px-3 sm:px-3.5 py-1.5 sm:py-2 min-h-[38px] sm:min-h-[40px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
                         : 'bg-[#0b1026] text-slate-400 border border-slate-800 hover:text-white'
@@ -1150,7 +1469,7 @@ export function SpeakingCoach() {
             </div>
           </div>
 
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
             {filteredScenarios.map((sc) => {
               const active = selectedScenario.id === sc.id;
               return (
@@ -1161,21 +1480,21 @@ export function SpeakingCoach() {
                     setSelectedScenario(sc);
                     setCefrLevel(sc.recommendedLevel);
                   }}
-                  className={`text-left rounded-xl border p-5 transition-all flex flex-col justify-between gap-3 ${
+                  className={`text-left rounded-xl border p-3.5 sm:p-5 transition-all flex flex-col justify-between gap-2.5 sm:gap-3 ${
                     active
                       ? 'border-sky-400/70 bg-sky-500/10 shadow-lg shadow-sky-950/30'
                       : 'border-slate-800 bg-[#0b1026] hover:border-slate-700'
                   }`}
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2 text-[11px] mb-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px] mb-1.5 sm:mb-2">
                       <span className="text-violet-300 font-medium">{sc.category}</span>
                       <span className="font-mono text-slate-400">CEFR {sc.recommendedLevel}</span>
                     </div>
                     <p className="font-display text-sm font-bold text-white">{sc.title}</p>
                     <p className="text-xs text-slate-400 leading-relaxed mt-1">{sc.context}</p>
                   </div>
-                  <p className="text-[11px] text-emerald-300/90 border-t border-slate-800/80 pt-2.5 leading-relaxed">
+                  <p className="text-[11px] text-emerald-300/90 border-t border-slate-800/80 pt-2 sm:pt-2.5 leading-relaxed">
                     Goal: {sc.missionGoal}
                   </p>
                 </button>
@@ -1185,12 +1504,12 @@ export function SpeakingCoach() {
         </section>
 
         {/* Step 03: CEFR Level, Conversation Feel & Launch */}
-        <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-5 sm:p-6 space-y-5">
+        <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-5">
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-5">
-            <div className="space-y-4">
+            <div className="space-y-4 min-w-0">
               <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-slate-400 mr-1">Speaking Level:</span>
+                <span className="block text-xs text-slate-400 sm:inline sm:mr-2">Speaking Level:</span>
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:inline-flex sm:flex-wrap max-w-full">
                   {CEFR_LEVELS.map((lvl) => (
                     <button
                       key={lvl.code}
@@ -1198,7 +1517,7 @@ export function SpeakingCoach() {
                         sound.playTab();
                         setCefrLevel(lvl.code);
                       }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      className={`px-3.5 py-2 min-h-[40px] shrink-0 rounded-xl text-xs font-semibold transition-colors ${
                         cefrLevel === lvl.code
                           ? 'bg-violet-600 text-white'
                           : 'bg-[#080d20] text-slate-400 border border-slate-700 hover:text-white'
@@ -1214,8 +1533,8 @@ export function SpeakingCoach() {
               </div>
 
               <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-slate-400 mr-1">Conversation Feel:</span>
+                <span className="block text-xs text-slate-400 sm:inline sm:mr-2">Conversation Feel:</span>
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:inline-flex sm:flex-wrap max-w-full">
                   {COACHING_STYLES.map((st) => (
                     <button
                       key={st.id}
@@ -1223,7 +1542,7 @@ export function SpeakingCoach() {
                         sound.playTab();
                         setCoachingStyle(st.id);
                       }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      className={`px-3.5 py-2 min-h-[40px] shrink-0 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
                         coachingStyle === st.id
                           ? 'bg-sky-500/20 text-sky-200 border border-sky-400/60'
                           : 'bg-[#080d20] text-slate-400 border border-slate-700 hover:text-white'
@@ -1239,16 +1558,18 @@ export function SpeakingCoach() {
               </div>
             </div>
 
-            <div className="flex flex-col sm:items-end gap-2 shrink-0">
+            <div className="flex flex-col sm:items-end gap-2 shrink-0 w-full xl:w-auto">
               <button
                 onClick={() => void startLiveSession()}
                 disabled={limitReached}
-                className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-xl bg-gradient-to-r from-violet-600 to-sky-500 hover:from-violet-500 hover:to-sky-400 text-white text-sm font-bold shadow-lg shadow-violet-950/50 transition-all disabled:opacity-50 whitespace-nowrap"
+                className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-xl bg-gradient-to-r from-violet-600 to-sky-500 hover:from-violet-500 hover:to-sky-400 text-white text-sm font-bold shadow-lg shadow-violet-950/50 transition-all disabled:opacity-50"
               >
-                <Mic className="w-4 h-4" />
-                {limitReached ? 'Daily Limit Reached' : `Start Live Call with ${selectedCoach.name}`}
+                <Mic className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  {limitReached ? 'Daily Limit Reached' : `Start Live Call with ${selectedCoach.name}`}
+                </span>
               </button>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-500 text-center sm:text-right">
                 Tip: Headphones make natural interruptions feel instant.
               </p>
             </div>
@@ -1275,10 +1596,10 @@ export function SpeakingCoach() {
   // -------------------------------------------------------
   if (phase === 'summarizing') {
     return (
-      <div className="min-h-[520px] rounded-2xl border border-slate-800 bg-[#0b1026] flex flex-col items-center justify-center p-8 text-center">
-        <div className="w-16 h-16 rounded-full border-2 border-violet-500/40 border-t-sky-400 animate-spin mb-5" />
-        <h3 className="font-display text-xl font-bold text-white">Preparing your speaking report…</h3>
-        <p className="text-sm text-slate-400 mt-2 max-w-md">
+      <div className="min-h-[360px] sm:min-h-[520px] rounded-2xl border border-slate-800 bg-[#0b1026] flex flex-col items-center justify-center p-5 sm:p-8 text-center">
+        <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-full border-2 border-violet-500/40 border-t-sky-400 animate-spin mb-4 sm:mb-5" />
+        <h3 className="font-display text-lg sm:text-xl font-bold text-white">Preparing your speaking report…</h3>
+        <p className="text-xs sm:text-sm text-slate-400 mt-2 max-w-md">
           Reviewing your pronunciation, fluency, grammar, vocabulary, and comprehension from your conversation with {selectedCoach.name}.
         </p>
       </div>
@@ -1290,9 +1611,9 @@ export function SpeakingCoach() {
   // -------------------------------------------------------
   if (phase === 'summary' && !summary) {
     return (
-      <div className="rounded-2xl border border-rose-500/30 bg-[#0b1026] p-8 text-center space-y-4">
-        <h3 className="font-display text-xl font-bold text-white">Analysis Unavailable</h3>
-        <p className="text-sm text-slate-300 max-w-md mx-auto">
+      <div className="rounded-2xl border border-rose-500/30 bg-[#0b1026] p-5 sm:p-8 text-center space-y-4">
+        <h3 className="font-display text-lg sm:text-xl font-bold text-white">Analysis Unavailable</h3>
+        <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto">
           {error || 'Could not evaluate this conversation accurately right now. No scores were faked or saved.'}
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -1330,10 +1651,10 @@ export function SpeakingCoach() {
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="space-y-6"
+        className="space-y-4 sm:space-y-6"
       >
         {showPhonemeLab && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
             <div className="w-full max-w-4xl my-auto">
               <PhonemePronunciationCoach onClose={() => setShowPhonemeLab(false)} />
             </div>
@@ -1341,42 +1662,61 @@ export function SpeakingCoach() {
         )}
 
         {/* Top Celebration Card */}
-        <section className="rounded-2xl border border-violet-500/40 bg-gradient-to-br from-[#12163b] via-[#0b1026] to-[#0a1c30] p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-emerald-300 uppercase tracking-wide flex items-center gap-1.5">
-              <Award className="w-4 h-4" />
-              Session Complete · {selectedScenario.title}
+        <section className="rounded-2xl border border-violet-500/40 bg-gradient-to-br from-[#12163b] via-[#0b1026] to-[#0a1c30] p-4 sm:p-6 lg:p-8 flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
+          <div className="space-y-1.5 sm:space-y-2">
+            <p className="text-[11px] sm:text-xs font-semibold text-emerald-300 uppercase tracking-wide flex items-center gap-1.5">
+              <Award className="w-4 h-4 shrink-0" />
+              {interviewConfig.mode === 'interview'
+                ? `Interview Complete · ${getInterviewModeDisplayTitle(interviewConfig)}`
+                : `Session Complete · ${selectedScenario.title}`}
             </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+            <h2 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold text-white">
               Great work with {selectedCoach.name}!
             </h2>
-            <p className="text-sm text-slate-300 max-w-xl leading-relaxed">{summary.summary}</p>
+            <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed">{summary.summary}</p>
             {notice && <p className="text-xs text-sky-300 pt-1">{notice}</p>}
           </div>
 
-          <div className="flex items-center gap-6 shrink-0">
+          <div className="flex items-center gap-5 sm:gap-6 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-800/80">
             <div className="text-center">
-              <p className="font-display text-4xl font-bold text-sky-300 tabular-nums">
+              <p className="font-display text-3xl sm:text-4xl font-bold text-sky-300 tabular-nums">
                 {summary.overallScore}%
               </p>
-              <p className="text-xs text-slate-400 mt-0.5">Overall Score</p>
+              <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">Overall Score</p>
             </div>
-            <div className="h-12 w-px bg-slate-700" />
+            <div className="h-10 sm:h-12 w-px bg-slate-700" />
             <div className="text-center">
-              <p className="font-display text-3xl font-bold text-amber-300 tabular-nums">
+              <p className="font-display text-2xl sm:text-3xl font-bold text-amber-300 tabular-nums">
                 +{summary.xpEarned}
               </p>
-              <p className="text-xs text-slate-400 mt-0.5">XP Earned</p>
+              <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">XP Earned</p>
             </div>
           </div>
         </section>
 
-        <div className="grid lg:grid-cols-12 gap-6">
+        {interviewReport && (
+          <InterviewReportPanel
+            report={interviewReport}
+            onStartScenario={
+              limitReached
+                ? undefined
+                : () =>
+                    void startLiveSession({
+                      mode: 'interview',
+                      feedbackMode: interviewFeedbackPref,
+                      phase: 'customer_scenario',
+                      activeScenarioId: 'internet_outage',
+                    })
+            }
+          />
+        )}
+
+        <div className="grid lg:grid-cols-12 gap-4 sm:gap-6">
           {/* 5-Skill Breakdown */}
-          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-white">5-Skill Breakdown</h3>
-              <span className="text-xs font-mono text-slate-400 tabular-nums">
+          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4 sm:space-y-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-base sm:text-lg font-bold text-white">5-Skill Breakdown</h3>
+              <span className="text-[11px] sm:text-xs font-mono text-slate-400 tabular-nums">
                 {formatClock(summary.durationSeconds)} · {summary.turnsCompleted} turns
               </span>
             </div>
@@ -1407,10 +1747,10 @@ export function SpeakingCoach() {
           </section>
 
           {/* Strengths, Focus Areas & Recommended Next */}
-          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-5">
+          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4 sm:space-y-5">
             <div>
               <p className="text-xs font-semibold text-emerald-300 mb-2">What Went Well</p>
-              <ul className="space-y-2 text-sm text-slate-200">
+              <ul className="space-y-1.5 sm:space-y-2 text-xs sm:text-sm text-slate-200">
                 {summary.strengths.map((s) => (
                   <li key={s} className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -1422,14 +1762,14 @@ export function SpeakingCoach() {
 
             <div>
               <p className="text-xs font-semibold text-amber-300 mb-2">Focus Next Time</p>
-              <ul className="space-y-1.5 text-sm text-slate-300">
+              <ul className="space-y-1.5 text-xs sm:text-sm text-slate-300">
                 {summary.focusAreas.map((f) => (
                   <li key={f}>• {f}</li>
                 ))}
               </ul>
             </div>
 
-            <div className="rounded-xl bg-[#080d20] border border-slate-800 p-4">
+            <div className="rounded-xl bg-[#080d20] border border-slate-800 p-3.5 sm:p-4">
               <p className="text-xs text-slate-400">Recommended Next Mission</p>
               <p className="text-sm font-semibold text-white mt-0.5">{summary.recommendedNextTopic}</p>
             </div>
@@ -1438,11 +1778,11 @@ export function SpeakingCoach() {
 
         {/* Key Simple-English Corrections */}
         {summary.keyCorrections.length > 0 && (
-          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-4">
-            <h3 className="font-display text-lg font-bold text-white">Simple Corrections to Remember</h3>
-            <div className="grid md:grid-cols-2 gap-4">
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-3 sm:space-y-4">
+            <h3 className="font-display text-base sm:text-lg font-bold text-white">Simple Corrections to Remember</h3>
+            <div className="grid md:grid-cols-2 gap-3 sm:gap-4">
               {summary.keyCorrections.map((c, idx) => (
-                <div key={idx} className="rounded-xl bg-[#080d20] border border-slate-800 p-4 text-xs space-y-1.5">
+                <div key={idx} className="rounded-xl bg-[#080d20] border border-slate-800 p-3.5 sm:p-4 text-xs space-y-1.5">
                   <p className="text-rose-300 line-through">{c.original}</p>
                   <p className="text-emerald-300 font-semibold text-sm">{c.corrected}</p>
                   <p className="text-slate-400 leading-relaxed">{c.explanation}</p>
@@ -1452,31 +1792,97 @@ export function SpeakingCoach() {
           </section>
         )}
 
-        <div className="flex flex-wrap items-center justify-end gap-3">
+        {/* Your Voice vs. Native AI Model Comparison */}
+        {feedbackFeed.some((f) => f.studentAudioUrl || f.corrections.length > 0) && (
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-3 sm:space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-base sm:text-lg font-bold text-white">
+                  Your Voice vs. {selectedCoach.name}&apos;s Native Model
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Compare your spoken turns directly against natural phrasing at 1.0x or 0.85x speed.
+                </p>
+              </div>
+            </div>
+            <div className="grid md:grid-cols-2 gap-3 sm:gap-4">
+              {feedbackFeed
+                .filter((f) => f.studentAudioUrl || f.corrections.length > 0)
+                .slice(0, 6)
+                .map((item) => (
+                  <VoiceComparisonCard
+                    key={item.turnId}
+                    studentAudioUrl={item.studentAudioUrl}
+                    studentText={item.studentText}
+                    nativeText={item.corrections[0]?.corrected || item.studentText}
+                    coachVoice={selectedCoach.voice}
+                    coachLabel={`${selectedCoach.name} Model`}
+                    pronunciationTip={item.pronunciationTip}
+                  />
+                ))}
+            </div>
+          </section>
+        )}
+
+        <SessionScorecardPanel
+          draft={{
+            cefrLevel,
+            sessionType: 'speaking_coach',
+            title:
+              interviewConfig.mode === 'interview'
+                ? `Interview · ${getInterviewModeDisplayTitle(interviewConfig)}`
+                : selectedScenario.title,
+            subtitle: `Coach ${selectedCoach.name} (${selectedCoach.role})`,
+            overallScoreLabel: `${summary.overallScore}%`,
+            overallScoreNumeric: summary.overallScore,
+            durationSeconds: summary.durationSeconds,
+            xpEarned: summary.xpEarned,
+            metrics: scoreItems.map((m) => ({
+              label: m.label,
+              value: m.value,
+              maxValue: 100,
+              displayValue: `${m.value}%`,
+            })),
+            strengths: summary.strengths,
+            focusAreas: summary.focusAreas,
+            corrections: summary.keyCorrections.map((c) => ({
+              original: c.original,
+              corrected: c.corrected,
+              explanation: c.explanation,
+            })),
+            summaryText: summary.summary,
+          }}
+        />
+
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-end gap-2.5 sm:gap-3">
           {!isVerified && (
-            <p className="text-xs text-amber-300 mr-auto">
+            <p className="text-xs text-amber-300 sm:mr-auto">
               Verify your email to save speaking progress across devices.
             </p>
           )}
           <button
             type="button"
             onClick={() => setShowPhonemeLab(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 text-sm font-semibold transition-colors"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 text-xs sm:text-sm font-semibold transition-colors"
           >
             <Volume2 className="w-4 h-4 text-sky-300" />
             Phoneme Accent Clinic
           </button>
           <button
             onClick={resetToLobby}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold transition-colors"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-xl border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold transition-colors"
           >
             <RotateCcw className="w-4 h-4" />
             Choose New Mission
           </button>
           <button
-            onClick={() => void startLiveSession()}
+            onClick={() =>
+              void startLiveSession(
+                interviewConfig.mode === 'interview' ? interviewConfig : undefined
+              )
+            }
             disabled={limitReached}
-            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[44px] rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
           >
             <Mic className="w-4 h-4" />
             Practice Again
@@ -1492,33 +1898,125 @@ export function SpeakingCoach() {
   const totalCorrectionsCount = feedbackFeed.reduce((acc, f) => acc + f.corrections.length, 0);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 sm:space-y-4">
       {/* Compact Game HUD Bar */}
-      <header className="rounded-2xl border border-slate-800 bg-[#0b1026]/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="rounded-2xl border border-slate-800 bg-[#0b1026]/90 px-3 py-2.5 sm:px-4 sm:py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <img
             src={safeExternalUrl(selectedCoach.avatarUrl)}
             alt={selectedCoach.name}
             referrerPolicy="no-referrer"
-            className="w-10 h-10 rounded-full object-cover object-top border border-violet-500/50 shrink-0"
+            className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover object-top border border-violet-500/50 shrink-0"
           />
           <div className="min-w-0">
-            <p className="text-sm font-bold text-white truncate">
-              {selectedCoach.name} · {selectedScenario.title}
-            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <p className="text-xs sm:text-sm font-bold text-white truncate">
+                {selectedCoach.name} ·{' '}
+                {interviewConfig.mode === 'interview'
+                  ? getInterviewModeDisplayTitle(interviewConfig)
+                  : selectedScenario.title}
+              </p>
+              {interviewConfig.mode === 'interview' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextFeedback: InterviewFeedbackMode =
+                      interviewConfig.feedbackMode === 'real_interview'
+                        ? 'practice'
+                        : 'real_interview';
+                    applyInterviewModeTransition(
+                      { ...interviewConfig, feedbackMode: nextFeedback },
+                      nextFeedback === 'real_interview'
+                        ? 'Switched to Real Interview Mode (feedback saved for the end).'
+                        : 'Switched to Practice Mode (coaching tips after each turn).'
+                    );
+                  }}
+                  title="Click to toggle between Real Interview Mode and Practice Mode"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-500/20 border border-violet-400/40 hover:bg-violet-500/30 text-[10px] font-semibold text-violet-200 whitespace-nowrap transition-colors"
+                >
+                  <Briefcase className="w-2.5 h-2.5" />
+                  {interviewConfig.feedbackMode === 'real_interview'
+                    ? 'Real Interview'
+                    : 'Practice'}
+                </button>
+              )}
+            </div>
             <p className="text-[11px] text-slate-400 truncate">
-              Goal: {selectedScenario.missionGoal}
+              {interviewConfig.mode === 'interview'
+                ? interviewConfig.phase === 'customer_scenario'
+                  ? `Goal: ${getCustomerScenarioById(interviewConfig.activeScenarioId).deescalationGoal}`
+                  : 'Say "exit interview" anytime to return to Normal Mode.'
+                : `Goal: ${selectedScenario.missionGoal}`}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-3 shrink-0">
+          {interviewConfig.mode === 'interview' && (
+            <>
+              <select
+                value={
+                  interviewConfig.phase === 'customer_scenario'
+                    ? interviewConfig.activeScenarioId || 'internet_outage'
+                    : 'hr_interview'
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === 'hr_interview') {
+                    applyInterviewModeTransition(
+                      {
+                        mode: 'interview',
+                        feedbackMode: interviewConfig.feedbackMode ?? 'real_interview',
+                        phase: 'hr_interview',
+                      },
+                      'Switched to HR Recruiter Interview.'
+                    );
+                  } else {
+                    const scenarioId = val as CustomerScenarioId;
+                    applyInterviewModeTransition(
+                      {
+                        mode: 'interview',
+                        feedbackMode: interviewConfig.feedbackMode ?? 'real_interview',
+                        phase: 'customer_scenario',
+                        activeScenarioId: scenarioId,
+                      },
+                      `Switched to Customer Scenario: ${getCustomerScenarioById(scenarioId).shortLabel}.`
+                    );
+                  }
+                }}
+                aria-label="Switch interview phase"
+                className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-[#080d20] border border-violet-500/50 text-[11px] sm:text-xs font-medium text-violet-200 focus:outline-none focus:border-violet-400"
+              >
+                <option value="hr_interview">HR Recruiter</option>
+                {CUSTOMER_SCENARIOS.map((sc) => (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.shortLabel}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() =>
+                  applyInterviewModeTransition(
+                    { mode: 'normal' },
+                    'Returned to Normal Coach Mode.'
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-slate-700 hover:border-slate-500 text-[11px] sm:text-xs font-medium text-slate-300 hover:text-white transition-colors"
+                title="Exit Interview Roleplay Mode"
+              >
+                <LogOut className="w-3 h-3" />
+                <span className="hidden sm:inline">Exit Roleplay</span>
+              </button>
+            </>
+          )}
           {/* Live CEFR Switcher */}
           <select
             value={cefrLevel}
             onChange={(e) => handleMidSessionLevelChange(e.target.value as CefrLevel)}
             aria-label="Adapt speaking level live"
-            className="px-2.5 py-1.5 rounded-lg bg-[#080d20] border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:border-violet-500"
+            className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-[#080d20] border border-slate-700 text-[11px] sm:text-xs font-semibold text-white focus:outline-none focus:border-violet-500"
           >
             {CEFR_LEVELS.map((l) => (
               <option key={l.code} value={l.code}>
@@ -1542,8 +2040,8 @@ export function SpeakingCoach() {
           </select>
 
           {/* Combo Streak */}
-          <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs font-semibold tabular-nums">
-            <Flame className="w-3.5 h-3.5 text-amber-400" />
+          <div className="inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] sm:text-xs font-semibold tabular-nums">
+            <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400" />
             {comboStreak}
             {comboStreak >= 3 && (
               <span className="text-[10px] text-amber-300 ml-0.5">
@@ -1553,8 +2051,8 @@ export function SpeakingCoach() {
           </div>
 
           {/* Live XP */}
-          <div className="relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-500/15 border border-violet-500/35 text-violet-200 text-xs font-mono font-bold tabular-nums">
-            <Zap className="w-3.5 h-3.5 text-sky-300" />
+          <div className="relative inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-violet-500/15 border border-violet-500/35 text-violet-200 text-[11px] sm:text-xs font-mono font-bold tabular-nums">
+            <Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-300" />
             {sessionXp} XP
             <AnimatePresence>
               {lastXpPop !== null && (
@@ -1572,7 +2070,7 @@ export function SpeakingCoach() {
 
           {/* 15-min Countdown */}
           <div
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono font-bold tabular-nums ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg border text-[11px] sm:text-xs font-mono font-bold tabular-nums ${
               remainingSeconds <= 30
                 ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
                 : remainingSeconds <= 120
@@ -1580,16 +2078,53 @@ export function SpeakingCoach() {
                   : 'bg-[#080d20] border-slate-700 text-sky-200'
             }`}
           >
-            <Clock className="w-3.5 h-3.5" />
+            <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             {formatClock(remainingSeconds)}
           </div>
         </div>
       </header>
 
+      {/* Mobile Live View Switcher: keep Voice Stage & Transcript 1 tap apart without endless scrolling */}
+      <div className="lg:hidden grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800 bg-[#0b1026] p-1.5">
+        <button
+          type="button"
+          onClick={() => setMobileLiveView('stage')}
+          className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+            mobileLiveView === 'stage'
+              ? 'bg-violet-600 text-white shadow-sm'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Mic className="w-3.5 h-3.5" />
+          Voice Studio
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileLiveView('chat')}
+          className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+            mobileLiveView === 'chat'
+              ? 'bg-sky-600/25 text-white border border-sky-500/40'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <MessageSquareText className="w-3.5 h-3.5" />
+          Transcript &amp; Notes
+          {unreadNotes > 0 && (
+            <span className="ml-0.5 px-1.5 py-0.5 rounded bg-sky-400 text-[#060918] text-[10px] font-bold">
+              {unreadNotes}
+            </span>
+          )}
+        </button>
+      </div>
+
       {/* Main Split: Live Voice Stage + Transcript/Notes */}
       <div className="grid lg:grid-cols-12 gap-4 sm:gap-5">
         {/* Left: Reactive Voice Orb Stage & 5 Live Skill Bars */}
-        <section className="lg:col-span-7 min-w-0 rounded-2xl border border-slate-800 bg-gradient-to-b from-[#0d1330] via-[#0a0f24] to-[#080c1e] p-4 sm:p-6 flex flex-col justify-between min-h-[430px] sm:min-h-[520px]">
+        <section
+          className={`lg:col-span-7 min-w-0 rounded-2xl border border-slate-800 bg-gradient-to-b from-[#0d1330] via-[#0a0f24] to-[#080c1e] p-3.5 sm:p-6 flex-col justify-between min-h-[350px] sm:min-h-[520px] ${
+            mobileLiveView === 'stage' ? 'flex' : 'hidden lg:flex'
+          }`}
+        >
           {/* State Label */}
           <div className="flex items-center justify-between text-xs gap-2">
             <span
@@ -1629,7 +2164,7 @@ export function SpeakingCoach() {
           </div>
 
           {/* Centerpiece Acoustic Orb + Optional Live Camera Feed PiP */}
-          <div className="relative flex-1 flex flex-col items-center justify-center py-5 sm:py-8">
+          <div className="relative flex-1 flex flex-col items-center justify-center py-3 sm:py-8">
             {cameraEnabled && (
               <div className="absolute top-1 right-0 w-24 sm:w-40 aspect-[4/3] rounded-xl overflow-hidden border border-sky-400/50 bg-[#050814] shadow-2xl z-10">
                 <video
@@ -1645,15 +2180,15 @@ export function SpeakingCoach() {
                 </span>
               </div>
             )}
-            <div className="relative w-44 h-44 sm:w-60 sm:h-60 flex items-center justify-center">
-              {/* Outer pulsing halo */}
+            <div className="relative w-36 h-36 sm:w-56 sm:h-56 flex items-center justify-center">
+              {/* Outer pulsing halo (lighter blur on phones for smooth 60fps) */}
               <motion.div
                 animate={{
                   scale: ringScale * 1.12,
                   opacity: orbState === 'speaking' ? 0.36 : inputLevel > 0.04 ? 0.34 : 0.14,
                 }}
                 transition={{ type: 'spring', stiffness: 180, damping: 20 }}
-                className={`absolute inset-0 rounded-full blur-2xl ${
+                className={`absolute inset-0 rounded-full blur-xl sm:blur-2xl will-change-transform ${
                   orbState === 'speaking'
                     ? 'bg-violet-500'
                     : orbState === 'interrupted'
@@ -1665,7 +2200,7 @@ export function SpeakingCoach() {
               <motion.div
                 animate={{ scale: ringScale }}
                 transition={{ type: 'spring', stiffness: 220, damping: 22 }}
-                className={`absolute inset-3 rounded-full border ${
+                className={`absolute inset-2.5 sm:inset-3 rounded-full border ${
                   orbState === 'speaking'
                     ? 'border-violet-400/50'
                     : orbState === 'interrupted'
@@ -1677,7 +2212,7 @@ export function SpeakingCoach() {
               <motion.div
                 animate={{ scale: 0.96 + activeEnergy * 0.28 }}
                 transition={{ type: 'spring', stiffness: 260, damping: 24 }}
-                className={`absolute inset-8 rounded-full border-2 ${
+                className={`absolute inset-6 sm:inset-8 rounded-full border-2 ${
                   orbState === 'speaking'
                     ? 'border-violet-300/60'
                     : orbState === 'muted'
@@ -1686,7 +2221,7 @@ export function SpeakingCoach() {
                 }`}
               />
               {/* Core Portrait Orb */}
-              <div className="relative w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden border-2 border-white/25 shadow-2xl">
+              <div className="relative w-24 h-24 sm:w-36 sm:h-36 rounded-full overflow-hidden border-2 border-white/25 shadow-2xl">
                 <img
                   src={safeExternalUrl(selectedCoach.avatarUrl)}
                   alt={selectedCoach.name}
@@ -1694,25 +2229,25 @@ export function SpeakingCoach() {
                   className="w-full h-full object-cover object-top"
                 />
                 {orbState === 'speaking' && (
-                  <div className="absolute inset-0 bg-violet-600/15 flex items-end justify-center pb-2.5">
-                    <Volume2 className="w-4 h-4 text-white drop-shadow" />
+                  <div className="absolute inset-0 bg-violet-600/15 flex items-end justify-center pb-2 sm:pb-2.5">
+                    <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white drop-shadow" />
                   </div>
                 )}
               </div>
             </div>
 
             {/* Live Caption Line directly under the orb */}
-            <div className="mt-4 min-h-[56px] max-w-md text-center px-4 flex items-center justify-center">
+            <div className="mt-2.5 sm:mt-4 min-h-[42px] sm:min-h-[56px] max-w-md text-center px-2 sm:px-4 flex items-center justify-center">
               {liveCoachText ? (
-                <p className="text-sm text-violet-100 leading-relaxed line-clamp-2 transition-opacity duration-200">
+                <p className="text-xs sm:text-sm text-violet-100 leading-relaxed line-clamp-2 transition-opacity duration-200">
                   {liveCoachText}
                 </p>
               ) : liveStudentText ? (
-                <p className="text-sm text-sky-200 leading-relaxed line-clamp-2 transition-opacity duration-200">
+                <p className="text-xs sm:text-sm text-sky-200 leading-relaxed line-clamp-2 transition-opacity duration-200">
                   &ldquo;{liveStudentText}&rdquo;
                 </p>
               ) : (
-                <p className="text-xs text-slate-500">
+                <p className="text-[11px] sm:text-xs text-slate-500">
                   Just speak like a real call — interrupt {selectedCoach.name} anytime by talking (or press Space).
                 </p>
               )}
@@ -1720,12 +2255,12 @@ export function SpeakingCoach() {
           </div>
 
           {/* 5 Live Tracked Skill Bars */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-4 border-t border-slate-800/80 mb-5">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-2.5 pt-3 sm:pt-4 border-t border-slate-800/80 mb-3.5 sm:mb-5">
             {SKILL_META.map((sk) => {
               const val = skillScores[sk.key];
               return (
-                <div key={sk.key} className="rounded-lg bg-[#070c1e] border border-slate-800/80 p-2.5">
-                  <div className="flex items-center justify-between text-[10px] mb-1.5">
+                <div key={sk.key} className="last:col-span-2 sm:last:col-span-1 rounded-lg bg-[#070c1e] border border-slate-800/80 p-2 sm:p-2.5">
+                  <div className="flex items-center justify-between text-[10px] mb-1 sm:mb-1.5">
                     <span className="text-slate-400 truncate">{sk.label}</span>
                     <span className="font-mono font-semibold text-white tabular-nums">
                       {val > 0 ? val : '—'}
@@ -1808,28 +2343,43 @@ export function SpeakingCoach() {
                 onChange={(e) => setTextDraft(e.target.value)}
                 placeholder="Type a quick line if you're in a quiet room..."
                 maxLength={800}
-                className="flex-1 px-3.5 py-2 rounded-lg bg-[#070b1c] border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#070b1c] border border-slate-700 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
               />
               <button
                 type="submit"
                 disabled={!textDraft.trim()}
-                className="px-3.5 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold disabled:opacity-50"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold disabled:opacity-50"
                 aria-label="Send typed message"
               >
-                <Send className="w-3.5 h-3.5" />
+                <Send className="w-4 h-4" />
               </button>
             </form>
           )}
 
           {(error || notice) && (
-            <p className={`mt-3 text-center text-xs ${error ? 'text-rose-300' : 'text-sky-300'}`}>
-              {error || notice}
-            </p>
+            <div
+              className={`mt-3 rounded-xl border px-3.5 py-2.5 text-center text-xs ${
+                error
+                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+                  : 'border-sky-500/30 bg-sky-500/10 text-sky-200'
+              }`}
+            >
+              <p>{error || notice}</p>
+              {error && /mic|permission|audio|denied|notallowed/i.test(error) && (
+                <p className="mt-1 text-[11px] text-rose-300/90">
+                  Mobile tip: Open your browser&apos;s site lock icon &rarr; Allow Microphone, or use Type mode below.
+                </p>
+              )}
+            </div>
           )}
         </section>
 
         {/* Right: Live Transcript & Gentle Teacher Corrections */}
-        <aside className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] flex flex-col h-[520px] lg:h-[580px]">
+        <aside
+          className={`lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] flex-col h-[calc(100svh-220px)] min-h-[340px] max-h-[560px] lg:h-[580px] lg:max-h-none ${
+            mobileLiveView === 'chat' ? 'flex' : 'hidden lg:flex'
+          }`}
+        >
           <div className="p-3 border-b border-slate-800 flex items-center gap-2">
             <button
               onClick={() => setPanelTab('transcript')}
@@ -1923,20 +2473,38 @@ export function SpeakingCoach() {
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {analyzingNotes && (
+              {interviewConfig.mode === 'interview' &&
+              interviewConfig.feedbackMode === 'real_interview' ? (
+                <div className="rounded-xl bg-violet-500/10 border border-violet-500/30 p-4 text-xs space-y-2 text-center my-6">
+                  <Briefcase className="w-5 h-5 text-violet-300 mx-auto" />
+                  <p className="font-semibold text-white">Real Interview Mode Active</p>
+                  <p className="text-slate-300 leading-relaxed">
+                    All grammar, pronunciation, vocabulary, and hiring-manager notes are being saved silently so nothing interrupts your interview. Click{' '}
+                    <span className="text-white font-semibold">End &amp; Report</span> when you finish to unlock your full coaching breakdown.
+                  </p>
+                </div>
+              ) : analyzingNotes ? (
                 <div className="rounded-xl bg-sky-500/10 border border-sky-500/30 px-3.5 py-2.5 text-xs text-sky-200 flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse shrink-0" />
                   Reviewing your latest sentence…
                 </div>
-              )}
+              ) : null}
 
-              {notesError && (
+              {notesError &&
+                !(
+                  interviewConfig.mode === 'interview' &&
+                  interviewConfig.feedbackMode === 'real_interview'
+                ) && (
                 <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-200">
                   {notesError}
                 </div>
               )}
 
-              {feedbackFeed.length === 0 && !analyzingNotes && !notesError ? (
+              {interviewConfig.mode === 'interview' &&
+              interviewConfig.feedbackMode === 'real_interview' ? null : feedbackFeed.length ===
+                  0 &&
+                !analyzingNotes &&
+                !notesError ? (
                 <p className="text-xs text-slate-500 text-center py-12">
                   Simple-English corrections, vocab upgrades, and pronunciation tips will appear gently after each turn — without interrupting your call.
                 </p>
@@ -1946,9 +2514,21 @@ export function SpeakingCoach() {
                     key={item.turnId}
                     className="rounded-xl bg-[#080d20] border border-slate-800 p-3.5 space-y-2.5 text-xs"
                   >
-                    <p className="text-[11px] text-slate-400 italic line-clamp-2">
-                      &ldquo;{item.studentText}&rdquo;
-                    </p>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-[11px] text-slate-400 italic line-clamp-2">
+                        &ldquo;{item.studentText}&rdquo;
+                      </p>
+                      <span
+                        className={`shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                          item.audioVerified
+                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                            : 'border-slate-700 bg-slate-800/60 text-slate-400'
+                        }`}
+                      >
+                        {item.audioVerified ? 'Audio' : 'Text'}
+                        {item.speechMetrics?.wpm ? ` · ${item.speechMetrics.wpm} wpm` : ''}
+                      </span>
+                    </div>
 
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-emerald-300 font-medium">{item.encouragement}</span>
@@ -1997,11 +2577,95 @@ export function SpeakingCoach() {
                         </p>
                       </div>
                     )}
+
+                    {(item.studentAudioUrl || item.corrections[0]?.corrected) && (
+                      <VoiceComparisonCard
+                        compact
+                        studentAudioUrl={item.studentAudioUrl}
+                        studentText={item.studentText}
+                        nativeText={item.corrections[0]?.corrected || item.studentText}
+                        coachVoice={selectedCoach.voice}
+                        coachLabel={`${selectedCoach.name} Model`}
+                        onBeforePlay={() => {
+                          audioRef.current?.interruptPlayback();
+                          if (audioRef.current && !mutedRef.current) {
+                            audioRef.current.setMuted(true);
+                            mutedRef.current = true;
+                            setMuted(true);
+                          }
+                        }}
+                      />
+                    )}
                   </div>
                 ))
               )}
             </div>
           )}
+
+          {/* Mobile Sticky Call Bar while viewing Transcript / Coach Notes */}
+          <div className="lg:hidden border-t border-slate-800 p-2.5 space-y-2 bg-[#080d20]/95 rounded-b-2xl">
+            {showTextBox && phase === 'live' && (
+              <form onSubmit={handleTextNudgeSubmit} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={textDraft}
+                  onChange={(e) => setTextDraft(e.target.value)}
+                  placeholder="Type a response..."
+                  maxLength={800}
+                  className="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-[#0b1026] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                />
+                <button
+                  type="submit"
+                  disabled={!textDraft.trim()}
+                  className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl bg-violet-600 text-white disabled:opacity-50"
+                  aria-label="Send message"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+            )}
+            <div className="grid grid-cols-4 gap-1.5">
+              <button
+                type="button"
+                onClick={toggleMute}
+                disabled={phase === 'connecting'}
+                className={`min-h-[42px] rounded-xl text-xs font-semibold border flex items-center justify-center gap-1 ${
+                  muted
+                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                    : 'bg-[#121a3a] border-slate-700 text-white'
+                }`}
+              >
+                {muted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                <span>{muted ? 'Unmute' : 'Mute'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleManualInterrupt}
+                disabled={phase !== 'live'}
+                className="min-h-[42px] rounded-xl text-xs font-semibold bg-[#121a3a] border border-slate-700 text-slate-200 flex items-center justify-center gap-1 disabled:opacity-40"
+              >
+                <Hand className="w-3.5 h-3.5 text-sky-300" />
+                <span>Pause</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTextBox((v) => !v)}
+                disabled={phase !== 'live'}
+                className="min-h-[42px] rounded-xl text-xs font-semibold bg-[#0b1026] border border-slate-700 text-slate-200 flex items-center justify-center gap-1 disabled:opacity-40"
+              >
+                <MessageSquareText className="w-3.5 h-3.5" />
+                <span>Type</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void finalizeAndSummarize()}
+                className="min-h-[42px] rounded-xl text-xs font-semibold bg-rose-600 text-white flex items-center justify-center gap-1"
+              >
+                <PhoneOff className="w-3.5 h-3.5" />
+                <span>End</span>
+              </button>
+            </div>
+          </div>
         </aside>
       </div>
     </div>

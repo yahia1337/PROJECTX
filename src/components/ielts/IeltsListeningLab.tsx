@@ -461,7 +461,7 @@ export function IeltsListeningLab({
 
           <div className="flex flex-wrap items-center gap-2">
             {!simulationMode && (
-              <div className="inline-flex rounded-lg border border-slate-800 bg-[#080d20] p-1">
+              <div className="inline-flex rounded-xl border border-slate-800 bg-[#080d20] p-1">
                 {[0.9, 1.0, 1.1].map((rate) => (
                   <button
                     key={rate}
@@ -470,7 +470,7 @@ export function IeltsListeningLab({
                       setPlaybackRate(rate);
                       if (audioElRef.current) audioElRef.current.playbackRate = rate;
                     }}
-                    className={`rounded-md px-2.5 py-1 font-mono text-xs transition ${
+                    className={`rounded-lg px-3 py-1.5 min-h-[38px] font-mono text-xs transition ${
                       playbackRate === rate
                         ? 'bg-violet-600 text-white'
                         : 'text-slate-400 hover:text-white'
@@ -546,8 +546,8 @@ export function IeltsListeningLab({
       </div>
 
       {/* Question Sheet + Post-Submit Transcript */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className={`rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-6 ${submitted ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
+      <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
+        <div className={`rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-6 ${submitted ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
           <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
             <h3 className="text-sm font-semibold uppercase tracking-wider text-violet-300">
               Listening Questions
@@ -609,7 +609,7 @@ export function IeltsListeningLab({
                           type="button"
                           disabled={submitted}
                           onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
-                          className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition ${
+                          className={`w-full min-h-[44px] rounded-xl border px-3 py-2.5 text-left text-xs transition ${
                             userVal === opt
                               ? 'border-violet-500 bg-violet-600/20 text-white'
                               : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-600'
@@ -626,7 +626,7 @@ export function IeltsListeningLab({
                       value={userVal}
                       onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
                       placeholder="Write exact word or number heard..."
-                      className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+                      className="mt-3 w-full min-h-[44px] rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
                     />
                   )}
 
@@ -679,7 +679,7 @@ export function IeltsListeningLab({
                   type="button"
                   onClick={handleSubmit}
                   disabled={submitting}
-                  className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-60"
+                  className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-60"
                 >
                   {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                   Submit Listening Answers
@@ -715,7 +715,7 @@ export function IeltsListeningLab({
 
         {/* Post-Submit Evidence Transcript */}
         {submitted && (
-          <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-6 lg:col-span-5">
+          <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-6 lg:col-span-5">
             <div className="flex items-center gap-2 border-b border-slate-800/80 pb-3 text-xs font-semibold uppercase tracking-wider text-sky-300">
               <FileAudio className="h-4 w-4" />
               Audio Transcript & Evidence Lines

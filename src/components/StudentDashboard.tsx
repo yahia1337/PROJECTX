@@ -5,7 +5,10 @@ import {
   BookOpen,
   CheckCircle2,
   Compass,
+  Download,
+  FileText,
   Flame,
+  Headphones,
   Mic,
   PenTool,
   Settings2,
@@ -25,14 +28,19 @@ import {
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import { WorkspaceView } from './WorkspaceLayout';
+import { TrialBanner } from './TrialBanner';
 import { fetchPaginatedDocs } from '../lib/firestoreCache';
 import { todayDateString } from '../lib/firebase';
+import { buildGuidedDailyRoutine, type RoutineStep } from '../lib/dailyRoutineEngine';
+import { downloadScorecardPdf } from '../lib/scorecardPdf';
+import { listMyScorecards } from '../lib/scorecardService';
 import {
   ActivityRecord,
   CEFR_LEVELS,
   CefrLevel,
   EnrollmentRecord,
   LessonProgressRecord,
+  ScorecardRecord,
 } from '../types/fluentra';
 import { STARTER_CURRICULUM } from '../data/curriculumSeed';
 
@@ -49,11 +57,13 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
   const [loadingMoreActivities, setLoadingMoreActivities] = useState(false);
   const [progressDocs, setProgressDocs] = useState<LessonProgressRecord[]>([]);
   const [enrollments, setEnrollments] = useState<EnrollmentRecord[]>([]);
+  const [recentScorecards, setRecentScorecards] = useState<ScorecardRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState(profile?.dailyGoalMinutes ?? 20);
   const [levelDraft, setLevelDraft] = useState<CefrLevel>(profile?.cefrLevel ?? 'B1');
   const [savingGoal, setSavingGoal] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'focus' | 'skills' | 'activity'>('focus');
 
   useEffect(() => {
     if (!user) return;
@@ -61,7 +71,7 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
     const load = async () => {
       setLoading(true);
       try {
-        const [actPage, progPage, enrollPage] = await Promise.all([
+        const [actPage, progPage, enrollPage, scorecards] = await Promise.all([
           fetchPaginatedDocs<ActivityRecord>({
             collectionPath: 'activities',
             constraints: [where('userId', '==', user.uid)],
@@ -92,6 +102,7 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
             ttlMs: 45_000,
             mapDoc: (d) => ({ id: d.id, ...(d.data() as Omit<EnrollmentRecord, 'id'>) }),
           }).catch(() => ({ items: [] as EnrollmentRecord[], hasMore: false, nextCursor: null, fromCache: false })),
+          listMyScorecards(user.uid, 4).catch(() => [] as ScorecardRecord[]),
         ]);
         if (!active) return;
         setActivities(actPage.items);
@@ -99,6 +110,7 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
         setHasMoreActivities(actPage.hasMore);
         setProgressDocs(progPage.items);
         setEnrollments(enrollPage.items.filter((e) => e.status !== 'dropped'));
+        setRecentScorecards(scorecards);
       } catch (err) {
         console.error('Dashboard fetch error:', err);
       } finally {
@@ -165,29 +177,20 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
   ];
 
   const today = todayDateString();
-  const dailyChallenges = [
-    {
-      title: 'Practice live speaking (15 min goal)',
-      xp: 40,
-      done: profile?.speakingMinutesDate === today && (profile?.speakingMinutesToday ?? 0) > 0,
-      action: () => onNavigate('coach'),
-      cta: 'Speak',
-    },
-    {
-      title: 'Finish one CEFR lesson quiz',
-      xp: 60,
-      done: completedCount >= 1,
-      action: () => (onStartLesson ? onStartLesson(recommendedLesson.id) : onNavigate('lessons')),
-      cta: 'Start',
-    },
-    {
-      title: 'Draft a short writing reflection',
-      xp: 50,
-      done: (profile?.writingScore ?? 0) > 0,
-      action: () => onNavigate('writing'),
-      cta: 'Write',
-    },
-  ];
+  const routine = buildGuidedDailyRoutine({
+    profile,
+    activities,
+    lessonProgress: progressDocs,
+    todayDate: today,
+  });
+
+  const handleLaunchStep = (step: RoutineStep) => {
+    if (step.targetView === 'lessons' && step.lessonId && onStartLesson) {
+      onStartLesson(step.lessonId);
+      return;
+    }
+    onNavigate(step.targetView);
+  };
 
   const handleSaveGoal = async () => {
     setSavingGoal(true);
@@ -203,42 +206,72 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
   };
 
   return (
-    <div className="space-y-8">
-      {/* Welcome Banner */}
-      <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0e1533] via-[#0b1026] to-[#131032] p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div>
-          <p className="text-xs font-medium text-sky-300 tracking-wide mb-2">
-            Level {profile?.cefrLevel || 'B1'} · Daily Goal {profile?.dailyGoalMinutes || 20} min
-          </p>
-          <h2 className="font-display text-2xl lg:text-3xl font-bold text-white tracking-tight mb-2">
+    <div className="space-y-5 sm:space-y-8">
+      <TrialBanner onNavigate={onNavigate} />
+
+      {/* Welcome Banner (Prioritizes Next Learning Activity first) */}
+      <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0e1533] via-[#0b1026] to-[#131032] p-4 sm:p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
+        <div className="min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <p className="text-xs font-medium text-sky-300 tracking-wide">
+              Level {profile?.cefrLevel || 'B1'} · Daily Goal {profile?.dailyGoalMinutes || 20} min
+            </p>
+            <button
+              onClick={() => {
+                setGoalDraft(profile?.dailyGoalMinutes ?? 20);
+                setLevelDraft(profile?.cefrLevel ?? 'B1');
+                setEditingGoal((prev) => !prev);
+              }}
+              aria-label="Adjust learning goal and CEFR level"
+              className="lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-slate-700/80 text-slate-300 active:bg-white/10 transition-colors shrink-0"
+            >
+              <Settings2 className="w-4 h-4" />
+            </button>
+          </div>
+          <h2 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold text-white tracking-tight mb-1.5 sm:mb-2">
             Welcome back, {profile?.displayName?.split(' ')[0] || 'Learner'}.
           </h2>
-          <p className="text-sm text-slate-300 max-w-xl leading-relaxed">
-            Your next recommended step is <span className="text-white font-semibold">{recommendedLesson.title}</span> ({recommendedLesson.cefrLevel} · {recommendedLesson.category}).
+          <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed">
+            {routine.coachHeadline}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 shrink-0">
           <button
-            onClick={() => (onStartLesson ? onStartLesson(recommendedLesson.id) : onNavigate('lessons'))}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
+            onClick={() =>
+              routine.nextStep
+                ? handleLaunchStep(routine.nextStep)
+                : onStartLesson
+                  ? onStartLesson(recommendedLesson.id)
+                  : onNavigate('lessons')
+            }
+            className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-5 py-3 sm:py-2.5 min-h-[44px] rounded-xl sm:rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
           >
-            Continue Learning
+            {routine.nextStep
+              ? `Start ${routine.nextStep.phaseLabel}`
+              : 'Continue Learning'}
             <ArrowRight className="w-4 h-4" />
           </button>
           <button
             onClick={() => onNavigate('coach')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl sm:rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
           >
-            <Mic className="w-4 h-4 text-sky-300" />
-            Speaking Coach
+            <Mic className="w-4 h-4 text-sky-300 shrink-0" />
+            <span>AI Coach</span>
           </button>
           <button
             onClick={() => onNavigate('ielts')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-violet-500/40 bg-violet-600/15 hover:bg-violet-600/25 text-violet-100 text-sm font-semibold transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl sm:rounded-lg border border-violet-500/40 bg-violet-600/15 hover:bg-violet-600/25 text-violet-100 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
           >
-            <Compass className="w-4 h-4 text-violet-300" />
-            IELTS Navigator
+            <Compass className="w-4 h-4 text-violet-300 shrink-0" />
+            <span>IELTS</span>
+          </button>
+          <button
+            onClick={() => onNavigate('callcenter')}
+            className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl sm:rounded-lg border border-emerald-500/40 bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-100 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
+          >
+            <Headphones className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>Call Center (15)</span>
           </button>
           <button
             onClick={() => {
@@ -247,7 +280,7 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
               setEditingGoal((prev) => !prev);
             }}
             aria-label="Adjust learning goal and CEFR level"
-            className="p-2.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
+            className="hidden lg:inline-flex p-2.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
           >
             <Settings2 className="w-4 h-4" />
           </button>
@@ -256,13 +289,13 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
 
       {/* Inline Goal / CEFR Editor */}
       {editingGoal && (
-        <section className="rounded-xl border border-violet-500/40 bg-[#0d132c] p-5 flex flex-wrap items-end gap-4">
-          <div>
+        <section className="rounded-xl border border-violet-500/40 bg-[#0d132c] p-4 sm:p-5 grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-3 sm:gap-4">
+          <div className="min-w-0">
             <label className="block text-xs text-slate-400 mb-1.5">Current CEFR Level</label>
             <select
               value={levelDraft}
               onChange={(e) => setLevelDraft(e.target.value as CefrLevel)}
-              className="px-3.5 py-2 rounded-lg bg-[#080d20] border border-slate-700 text-sm text-white focus:outline-none focus:border-violet-500"
+              className="w-full sm:w-auto px-3.5 py-2.5 min-h-[44px] rounded-lg bg-[#080d20] border border-slate-700 text-sm text-white focus:outline-none focus:border-violet-500"
             >
               {CEFR_LEVELS.map((l) => (
                 <option key={l.code} value={l.code}>
@@ -279,75 +312,105 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
               max={180}
               value={goalDraft}
               onChange={(e) => setGoalDraft(Number(e.target.value))}
-              className="w-28 px-3.5 py-2 rounded-lg bg-[#080d20] border border-slate-700 text-sm text-white tabular-nums focus:outline-none focus:border-violet-500"
+              className="w-full sm:w-28 px-3.5 py-2.5 min-h-[44px] rounded-lg bg-[#080d20] border border-slate-700 text-sm text-white tabular-nums focus:outline-none focus:border-violet-500"
             />
           </div>
-          <button
-            onClick={() => void handleSaveGoal()}
-            disabled={savingGoal}
-            className="px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors"
-          >
-            {savingGoal ? 'Saving...' : 'Save Preferences'}
-          </button>
-          <button
-            onClick={() => setEditingGoal(false)}
-            className="px-3 py-2 text-xs text-slate-400 hover:text-white"
-          >
-            Cancel
-          </button>
+          <div className="flex items-center gap-2 pt-1 sm:pt-0">
+            <button
+              onClick={() => void handleSaveGoal()}
+              disabled={savingGoal}
+              className="flex-1 sm:flex-initial px-4 py-2.5 min-h-[44px] rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors"
+            >
+              {savingGoal ? 'Saving...' : 'Save Preferences'}
+            </button>
+            <button
+              onClick={() => setEditingGoal(false)}
+              className="px-3 py-2.5 min-h-[44px] text-xs text-slate-400 hover:text-white"
+            >
+              Cancel
+            </button>
+          </div>
         </section>
       )}
 
       {/* Key KPI Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
-          <p className="text-xs text-slate-400 mb-2">Overall Progress</p>
-          <p className="font-display text-2xl font-bold text-white tabular-nums">{overallPct}%</p>
-          <div className="mt-3 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-3.5 sm:p-5">
+          <p className="text-[11px] sm:text-xs text-slate-400 mb-1.5 sm:mb-2">Overall Progress</p>
+          <p className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums">{overallPct}%</p>
+          <div className="mt-2.5 sm:mt-3 h-1.5 rounded-full bg-slate-800 overflow-hidden">
             <div className="h-full bg-violet-500 rounded-full" style={{ width: `${overallPct}%` }} />
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
-          <p className="text-xs text-slate-400 mb-2 flex items-center gap-1.5">
-            <Flame className="w-3.5 h-3.5 text-amber-400" />
-            Learning Streak
+        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-3.5 sm:p-5">
+          <p className="text-[11px] sm:text-xs text-slate-400 mb-1.5 sm:mb-2 flex items-center gap-1.5">
+            <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="truncate">Learning Streak</span>
           </p>
-          <p className="font-display text-2xl font-bold text-white tabular-nums">
-            {profile?.streakDays ?? 1} <span className="text-sm font-normal text-slate-400">days</span>
+          <p className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums">
+            {profile?.streakDays ?? 1} <span className="text-xs sm:text-sm font-normal text-slate-400">days</span>
           </p>
-          <p className="text-xs text-slate-500 mt-2">Keep practicing daily</p>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1.5 sm:mt-2 truncate">Keep practicing daily</p>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
-          <p className="text-xs text-slate-400 mb-2 flex items-center gap-1.5">
-            <BookOpen className="w-3.5 h-3.5 text-sky-400" />
-            Lessons Completed
+        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-3.5 sm:p-5">
+          <p className="text-[11px] sm:text-xs text-slate-400 mb-1.5 sm:mb-2 flex items-center gap-1.5">
+            <BookOpen className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span className="truncate">Lessons Done</span>
           </p>
-          <p className="font-display text-2xl font-bold text-white tabular-nums">
-            {completedCount} <span className="text-sm font-normal text-slate-400">/ {totalCurriculum}</span>
+          <p className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums">
+            {completedCount} <span className="text-xs sm:text-sm font-normal text-slate-400">/ {totalCurriculum}</span>
           </p>
-          <p className="text-xs text-slate-500 mt-2">Core CEFR catalog</p>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1.5 sm:mt-2 truncate">Core CEFR catalog</p>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
-          <p className="text-xs text-slate-400 mb-2 flex items-center gap-1.5">
-            <Award className="w-3.5 h-3.5 text-violet-400" />
-            Total XP Earned
+        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-3.5 sm:p-5">
+          <p className="text-[11px] sm:text-xs text-slate-400 mb-1.5 sm:mb-2 flex items-center gap-1.5">
+            <Award className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+            <span className="truncate">Total XP Earned</span>
           </p>
-          <p className="font-display text-2xl font-bold text-white tabular-nums">
+          <p className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums">
             {profile?.xp ?? 0}
           </p>
-          <p className="text-xs text-slate-500 mt-2">
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1.5 sm:mt-2 truncate">
             {profile?.speakingSessionsCount ?? 0} speaking sessions
           </p>
         </div>
       </section>
 
+      {/* Mobile Progressive Disclosure Tabs (Desktop shows all sections simultaneously) */}
+      <div className="lg:hidden grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800">
+        {(
+          [
+            ['focus', "Today's Focus"],
+            ['skills', 'Skills & Courses'],
+            ['activity', 'Recent'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setMobileTab(id)}
+            className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              mobileTab === id
+                ? 'bg-violet-600 text-white'
+                : 'text-slate-400 active:text-white'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {/* Main Content Split */}
-      <section className="grid lg:grid-cols-12 gap-6">
+      <section className="grid lg:grid-cols-12 gap-4 sm:gap-6">
         {/* Skill Breakdown Chart */}
-        <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+        <div
+          className={`lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 ${
+            mobileTab === 'skills' ? 'block' : 'hidden lg:block'
+          }`}
+        >
           <div className="flex items-center justify-between mb-6">
             <div>
               <h3 className="font-display text-lg font-bold text-white">Skill Breakdown</h3>
@@ -391,42 +454,73 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
           )}
         </div>
 
-        {/* Daily Challenges */}
-        <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-          <h3 className="font-display text-lg font-bold text-white mb-1">Daily Challenges</h3>
-          <p className="text-xs text-slate-400 mb-5">Small focused goals to keep fluency moving</p>
+        {/* Guided Daily Routine */}
+        <div
+          className={`lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 ${
+            mobileTab === 'focus' ? 'block' : 'hidden lg:block'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3 mb-3">
+            <div>
+              <h3 className="font-display text-lg font-bold text-white">Guided Daily Routine</h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {routine.hasRecordedScores
+                  ? `Focus skill: ${routine.weakestSkillLabel} (${routine.weakestSkillScore}%)`
+                  : 'Baseline routine · adapts after your first scores'}
+              </p>
+            </div>
+            <span className="font-mono text-xs font-semibold text-sky-300 tabular-nums shrink-0">
+              {routine.completedMinutesToday}/{routine.goalMinutes} min
+            </span>
+          </div>
 
-          <div className="space-y-3">
-            {dailyChallenges.map((c) => (
+          <div className="h-2 rounded-full bg-slate-800 overflow-hidden mb-4">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-violet-500 to-sky-400 transition-all duration-500"
+              style={{ width: `${routine.goalProgressPct}%` }}
+            />
+          </div>
+
+          <div className="divide-y divide-slate-800/80">
+            {routine.steps.map((step) => (
               <div
-                key={c.title}
-                className="flex items-center justify-between gap-3 py-3 border-b border-slate-800/80 last:border-b-0"
+                key={step.id}
+                className="flex items-center justify-between gap-3 py-3 first:pt-1"
               >
                 <div className="flex items-start gap-3 min-w-0">
                   <CheckCircle2
-                    className={`w-4 h-4 shrink-0 mt-0.5 ${c.done ? 'text-emerald-400' : 'text-slate-600'}`}
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      step.done ? 'text-emerald-400' : 'text-slate-600'
+                    }`}
                   />
                   <div className="min-w-0">
-                    <p className={`text-sm font-medium truncate ${c.done ? 'text-slate-400 line-through' : 'text-white'}`}>
-                      {c.title}
+                    <p
+                      className={`text-sm font-medium truncate ${
+                        step.done ? 'text-slate-400 line-through' : 'text-white'
+                      }`}
+                    >
+                      {step.order}. {step.title}
                     </p>
-                    <p className="text-xs text-slate-500 font-mono tabular-nums">+{c.xp} XP</p>
+                    <p className="text-xs text-slate-400 truncate mt-0.5">
+                      {step.phaseLabel} · {step.estimatedMinutes} min · +{step.xpReward} XP
+                    </p>
                   </div>
                 </div>
-                {!c.done && (
+                {!step.done && (
                   <button
-                    onClick={c.action}
-                    className="px-3 py-1.5 rounded-md bg-white/5 hover:bg-violet-600 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0"
+                    type="button"
+                    onClick={() => handleLaunchStep(step)}
+                    className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-violet-600 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
                   >
-                    {c.cta}
+                    {step.ctaLabel}
                   </button>
                 )}
               </div>
             ))}
           </div>
 
-          <div className="mt-6 pt-5 border-t border-slate-800">
-            <p className="text-xs font-medium text-slate-400 mb-3">Achievements</p>
+          <div className="mt-5 pt-4 border-t border-slate-800">
+            <p className="text-xs font-medium text-slate-400 mb-3">Milestones</p>
             <div className="grid grid-cols-2 gap-2.5 text-xs">
               {achievements.map((a) => (
                 <div
@@ -445,9 +539,52 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
         </div>
       </section>
 
+      {/* Saved PDF Scorecards Strip */}
+      {recentScorecards.length > 0 && (
+        <section
+          className={`rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 ${
+            mobileTab === 'activity' ? 'block' : 'hidden lg:block'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-4 mb-4">
+            <div>
+              <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <FileText className="w-4 h-4 text-sky-300" />
+                Recent Session Scorecards
+              </h3>
+              <p className="text-xs text-slate-400">Instant PDF export from your latest evaluated sessions</p>
+            </div>
+          </div>
+          <div className="divide-y divide-slate-800/80">
+            {recentScorecards.map((sc) => (
+              <div key={sc.id} className="py-3 flex items-center justify-between gap-4 text-sm">
+                <div className="min-w-0">
+                  <p className="text-white font-medium truncate">{sc.title}</p>
+                  <p className="text-xs text-slate-400 tabular-nums">
+                    {sc.overallScoreLabel} · CEFR {sc.cefrLevel} · {sc.isPublic ? 'Public link active' : 'Private'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => downloadScorecardPdf(sc)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 hover:border-sky-500/60 text-xs font-medium text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5 text-sky-300" />
+                  PDF
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Enrolled Courses Strip */}
       {enrollments.length > 0 && (
-        <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+        <section
+          className={`rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 ${
+            mobileTab === 'skills' ? 'block' : 'hidden lg:block'
+          }`}
+        >
           <div className="flex items-center justify-between gap-4 mb-4">
             <div>
               <h3 className="font-display text-lg font-bold text-white">Enrolled Courses</h3>
@@ -491,7 +628,11 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
       )}
 
       {/* Recent Activities */}
-      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+      <section
+        className={`rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 ${
+          mobileTab === 'activity' ? 'block' : 'hidden lg:block'
+        }`}
+      >
         <div className="flex items-center justify-between gap-4 mb-4">
           <h3 className="font-display text-lg font-bold text-white">Recent Activity</h3>
           {hasMoreActivities && (

@@ -543,27 +543,27 @@ export function IeltsNavigator() {
   ];
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 pb-12">
+    <div className="mx-auto max-w-7xl space-y-4 sm:space-y-6 pb-8 sm:pb-12">
       {/* Top Academic Header */}
-      <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-6">
-        <div className="flex flex-wrap items-start justify-between gap-5">
+      <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3.5 sm:gap-5">
           <div className="max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-sky-300">
-              <GraduationCap className="h-4 w-4" />
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-mono text-sky-300">
+              <GraduationCap className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span>Fluentra IELTS Preparation Center</span>
-              <span>·</span>
-              <span>Practice Estimate (Not Official IELTS)</span>
+              <span className="hidden sm:inline">·</span>
+              <span className="hidden sm:inline">Practice Estimate (Not Official IELTS)</span>
             </div>
-            <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+            <h1 className="mt-1 sm:mt-1.5 text-xl font-semibold tracking-tight text-white sm:text-3xl">
               IELTS Navigator
             </h1>
-            <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
+            <p className="mt-1 sm:mt-1.5 text-xs sm:text-sm leading-relaxed text-slate-300">
               {snapshot.readinessSummary}
             </p>
           </div>
 
           {/* Track Switcher + Target Band Selector */}
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <div className="inline-flex rounded-xl border border-slate-700/80 bg-[#080d20] p-1">
               {(['academic', 'general'] as const).map((trk) => (
                 <button
@@ -573,7 +573,7 @@ export function IeltsNavigator() {
                     setActiveTrack(trk);
                     void savePreferences(trk, targetBand);
                   }}
-                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
+                  className={`rounded-lg px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold whitespace-nowrap transition ${
                     activeTrack === trk
                       ? 'bg-violet-600 text-white'
                       : 'text-slate-300 hover:text-white'
@@ -607,13 +607,13 @@ export function IeltsNavigator() {
         </div>
 
         {/* Section Tabs */}
-        <div className="mt-5 flex items-center gap-2 border-t border-slate-800/80 pt-4 overflow-x-auto no-scrollbar flex-nowrap max-w-full">
+        <div className="mt-3.5 sm:mt-5 flex items-center gap-1.5 sm:gap-2 border-t border-slate-800/80 pt-3 sm:pt-4 overflow-x-auto no-scrollbar flex-nowrap max-w-full">
           {TABS.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`rounded-xl border px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition ${
+              className={`rounded-xl border px-3 sm:px-4 py-1.5 sm:py-2 min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 transition ${
                 activeTab === tab.id
                   ? 'border-violet-500/70 bg-violet-600/20 text-white'
                   : 'border-slate-800 bg-[#080d20] text-slate-400 hover:border-slate-700 hover:text-slate-200'
@@ -633,83 +633,83 @@ export function IeltsNavigator() {
       )}
 
       {loading ? (
-        <div className="flex items-center justify-center rounded-2xl border border-slate-800 bg-[#0b1026]/95 py-16 text-sm text-slate-300">
+        <div className="flex items-center justify-center rounded-2xl border border-slate-800 bg-[#0b1026]/95 py-12 sm:py-16 text-xs sm:text-sm text-slate-300">
           <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-violet-400" />
           Loading your IELTS Navigator workspace...
         </div>
       ) : activeTab === 'overview' ? (
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-6">
           {/* Top Metrics Strip */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5">
-              <p className="text-xs font-medium text-slate-400">Practice Band Estimate</p>
-              <div className="mt-2 flex items-baseline justify-between">
-                <span className="font-mono text-3xl font-bold text-white tabular-nums">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-3.5 sm:p-5">
+              <p className="text-[11px] sm:text-xs font-medium text-slate-400 truncate">Practice Band</p>
+              <div className="mt-1.5 sm:mt-2 flex items-baseline justify-between gap-1">
+                <span className="font-mono text-xl sm:text-3xl font-bold text-white tabular-nums">
                   {formatBand(snapshot.overallPracticeBand)}
                 </span>
-                <span className="text-xs text-sky-300">{snapshot.estimatedCefrFromIelts}</span>
+                <span className="text-[11px] sm:text-xs text-sky-300">{snapshot.estimatedCefrFromIelts}</span>
               </div>
-              <p className="mt-2 text-xs text-slate-400">
-                {snapshot.testedSkillsCount}/4 skills calibrated · Not official IELTS
+              <p className="mt-1.5 sm:mt-2 text-[11px] sm:text-xs text-slate-400">
+                {snapshot.testedSkillsCount}/4 skills calibrated
               </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5">
-              <p className="text-xs font-medium text-slate-400">Target Gap</p>
-              <div className="mt-2 flex items-baseline justify-between">
-                <span className="font-mono text-3xl font-bold text-white tabular-nums">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-3.5 sm:p-5">
+              <p className="text-[11px] sm:text-xs font-medium text-slate-400 truncate">Target Gap</p>
+              <div className="mt-1.5 sm:mt-2 flex items-baseline justify-between gap-1">
+                <span className="font-mono text-xl sm:text-3xl font-bold text-white tabular-nums">
                   {snapshot.targetGap === null
                     ? '—'
                     : snapshot.targetGap <= 0
                       ? 'On Goal'
                       : `+${snapshot.targetGap.toFixed(1)}`}
                 </span>
-                <span className="font-mono text-xs text-emerald-300 tabular-nums">
+                <span className="font-mono text-[11px] sm:text-xs text-emerald-300 tabular-nums">
                   Goal {targetBand.toFixed(1)}
                 </span>
               </div>
-              <p className="mt-2 text-xs text-slate-400">
-                Recommended tier: <span className="capitalize text-slate-200">{snapshot.recommendedDifficulty}</span>
+              <p className="mt-1.5 sm:mt-2 text-[11px] sm:text-xs text-slate-400">
+                Tier: <span className="capitalize text-slate-200">{snapshot.recommendedDifficulty}</span>
               </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5">
-              <p className="text-xs font-medium text-slate-400">CEFR Bridge</p>
-              <div className="mt-2 flex items-baseline justify-between">
-                <span className="font-mono text-2xl font-bold text-white">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-3.5 sm:p-5">
+              <p className="text-[11px] sm:text-xs font-medium text-slate-400 truncate">CEFR Bridge</p>
+              <div className="mt-1.5 sm:mt-2 flex items-baseline justify-between gap-1">
+                <span className="font-mono text-lg sm:text-2xl font-bold text-white">
                   CEFR {snapshot.cefrCurrent}
                 </span>
-                <span className="text-xs text-violet-300">{snapshot.cefrTypicalBandRange}</span>
+                <span className="text-[11px] sm:text-xs text-violet-300">{snapshot.cefrTypicalBandRange}</span>
               </div>
-              <p className="mt-2 text-xs text-slate-400">
-                Synced with your active Fluentra level
+              <p className="mt-1.5 sm:mt-2 text-[11px] sm:text-xs text-slate-400">
+                Synced with Fluentra level
               </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5">
-              <p className="text-xs font-medium text-slate-400">Priority Improvement</p>
-              <div className="mt-2 flex items-baseline justify-between">
-                <span className="text-xl font-semibold capitalize text-white">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-3.5 sm:p-5">
+              <p className="text-[11px] sm:text-xs font-medium text-slate-400 truncate">Priority Focus</p>
+              <div className="mt-1.5 sm:mt-2 flex items-baseline justify-between gap-1">
+                <span className="text-base sm:text-xl font-semibold capitalize text-white truncate">
                   {snapshot.weakestSkill ?? 'Baseline'}
                 </span>
                 {snapshot.weakestCriterion && (
-                  <span className="font-mono text-xs text-amber-300 tabular-nums">
+                  <span className="font-mono text-[11px] sm:text-xs text-amber-300 tabular-nums shrink-0">
                     Band {formatBand(snapshot.weakestCriterion.band)}
                   </span>
                 )}
               </div>
-              <p className="mt-2 text-xs text-slate-400">
+              <p className="mt-1.5 sm:mt-2 text-[11px] sm:text-xs text-slate-400 truncate">
                 {snapshot.weakestCriterion
                   ? snapshot.weakestCriterion.label
-                  : 'Complete any skill path to reveal criterion focus'}
+                  : 'Complete any skill path'}
               </p>
             </div>
           </div>
 
           {/* 4 Main Skill Paths */}
           <div>
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
+            <div className="mb-2.5 sm:mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs sm:text-sm font-semibold uppercase tracking-wider text-slate-300">
                 Four Core IELTS Preparation Paths
               </h2>
               <button
@@ -722,7 +722,7 @@ export function IeltsNavigator() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {SKILL_CARDS.map((card) => {
                 const band = snapshot.skillBands[card.key];
                 const isWeakest = snapshot.weakestSkill === card.key;
@@ -731,17 +731,17 @@ export function IeltsNavigator() {
                     key={card.key}
                     type="button"
                     onClick={() => launchSkillModule(card.key)}
-                    className="group rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5 text-left transition hover:border-violet-500/50"
+                    className="group rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-5 text-left transition hover:border-violet-500/50"
                   >
                     <div className="flex items-center justify-between">
-                      <card.icon className={`h-5 w-5 ${card.accent}`} />
+                      <card.icon className={`h-4 w-4 sm:h-5 sm:w-5 ${card.accent}`} />
                       <span className="font-mono text-xs text-slate-400 tabular-nums">
                         {band > 0 ? `Band ${formatBand(band)}` : 'Untested'}
                       </span>
                     </div>
-                    <h3 className="mt-3 text-base font-semibold text-white">{card.title}</h3>
+                    <h3 className="mt-2.5 sm:mt-3 text-sm sm:text-base font-semibold text-white">{card.title}</h3>
                     <p className="mt-1 text-xs text-slate-400">{card.subtitle}</p>
-                    <div className="mt-4 flex items-center justify-between border-t border-slate-800/80 pt-3 text-xs">
+                    <div className="mt-3 sm:mt-4 flex items-center justify-between border-t border-slate-800/80 pt-2.5 sm:pt-3 text-xs">
                       <span className={isWeakest ? 'text-amber-300' : 'text-slate-400'}>
                         {isWeakest ? 'Focus Priority' : 'Open Studio'}
                       </span>
@@ -754,11 +754,11 @@ export function IeltsNavigator() {
           </div>
 
           {/* Adaptive Practice Next + Vocabulary/Grammar Guidance */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5 lg:col-span-7">
-              <div className="flex items-center justify-between">
+          <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-5 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-300">
-                  <Compass className="h-4 w-4" />
+                  <Compass className="h-4 w-4 shrink-0" />
                   Recommended Next Steps
                 </div>
                 <button
@@ -770,11 +770,11 @@ export function IeltsNavigator() {
                   Open Weakness Drills
                 </button>
               </div>
-              <div className="mt-4 space-y-3">
+              <div className="mt-3 sm:mt-4 space-y-2.5 sm:space-y-3">
                 {snapshot.recommendations.map((rec) => (
                   <div
                     key={rec.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d20] p-4"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d20] p-3.5 sm:p-4"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
@@ -790,7 +790,7 @@ export function IeltsNavigator() {
                     <button
                       type="button"
                       onClick={() => launchSkillModule(rec.skill, rec.taskId)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-violet-500"
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 min-h-[38px] text-xs font-semibold text-white transition hover:bg-violet-500 shrink-0"
                     >
                       Practice Now
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -800,12 +800,12 @@ export function IeltsNavigator() {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5 space-y-4 lg:col-span-5">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-5 space-y-3 sm:space-y-4 lg:col-span-5">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">
-                <Sparkles className="h-4 w-4" />
-                CEFR-Calibrated Vocabulary & Grammar Focus
+                <Sparkles className="h-4 w-4 shrink-0" />
+                CEFR-Calibrated Vocabulary &amp; Grammar Focus
               </div>
-              <div className="rounded-xl border border-slate-800 bg-[#080d20] p-4">
+              <div className="rounded-xl border border-slate-800 bg-[#080d20] p-3.5 sm:p-4">
                 <p className="text-xs font-semibold text-white">Vocabulary Targets</p>
                 <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-300">
                   {snapshot.vocabularyFocus.map((v, i) => (
@@ -816,7 +816,7 @@ export function IeltsNavigator() {
                   ))}
                 </ul>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-[#080d20] p-4">
+              <div className="rounded-xl border border-slate-800 bg-[#080d20] p-3.5 sm:p-4">
                 <p className="text-xs font-semibold text-white">Grammar Accuracy Targets</p>
                 <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-300">
                   {snapshot.grammarFocus.map((g, i) => (
@@ -831,15 +831,15 @@ export function IeltsNavigator() {
           </div>
 
           {/* Progression Chart + Attempt Ledger */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5 lg:col-span-5">
+          <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-5 lg:col-span-5">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-violet-300">
                 <TrendingUp className="h-4 w-4" />
                 Practice Band Progression
               </div>
               {progressionChartData.length === 0 ? (
-                <div className="mt-4 flex h-56 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-[#080d20] p-6 text-center">
-                  <Award className="h-7 w-7 text-slate-500" />
+                <div className="mt-3 sm:mt-4 flex h-44 sm:h-56 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-[#080d20] p-4 sm:p-6 text-center">
+                  <Award className="h-6 w-6 sm:h-7 sm:w-7 text-slate-500" />
                   <p className="mt-2 text-sm font-medium text-slate-200">
                     No IELTS attempts recorded yet
                   </p>
@@ -848,7 +848,7 @@ export function IeltsNavigator() {
                   </p>
                 </div>
               ) : (
-                <div className="mt-4 h-56 w-full">
+                <div className="mt-3 sm:mt-4 h-44 sm:h-56 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={progressionChartData}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
@@ -876,27 +876,27 @@ export function IeltsNavigator() {
               )}
             </div>
 
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5 lg:col-span-7">
-              <div className="flex items-center justify-between">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-5 lg:col-span-7">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                  <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
                   Recent IELTS Practice Ledger
                 </div>
-                <span className="font-mono text-xs text-slate-400 tabular-nums">
+                <span className="font-mono text-xs text-slate-400 tabular-nums shrink-0">
                   {attempts.length} recorded
                 </span>
               </div>
 
               {attempts.length === 0 ? (
-                <div className="mt-4 rounded-xl border border-slate-800 bg-[#080d20] p-6 text-center text-xs text-slate-400">
+                <div className="mt-3 sm:mt-4 rounded-xl border border-slate-800 bg-[#080d20] p-4 sm:p-6 text-center text-xs text-slate-400">
                   Your evaluated sessions and mock exam breakdowns will appear here once completed.
                 </div>
               ) : (
-                <div className="mt-4 max-h-56 space-y-2.5 overflow-y-auto pr-1">
+                <div className="mt-3 sm:mt-4 max-h-56 space-y-2 sm:space-y-2.5 overflow-y-auto pr-1">
                   {attempts.slice(0, 8).map((att) => (
                     <div
                       key={att.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d20] px-4 py-3"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d20] px-3.5 sm:px-4 py-2.5 sm:py-3"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">

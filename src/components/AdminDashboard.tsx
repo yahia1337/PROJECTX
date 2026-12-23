@@ -29,6 +29,7 @@ import {
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import { SecurityCenter } from './SecurityCenter';
+import { AdminTrialConsole } from './AdminTrialConsole';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   clearAllFirestoreCache,
@@ -55,7 +56,7 @@ import {
   UserRole,
 } from '../types/fluentra';
 
-type AdminTab = 'users' | 'ai' | 'security' | 'content' | 'backup' | 'settings';
+type AdminTab = 'users' | 'trials' | 'ai' | 'security' | 'content' | 'backup' | 'settings';
 
 export function AdminDashboard() {
   const { user, platformConfig, refreshPlatformConfig } = useAuth();
@@ -266,13 +267,24 @@ export function AdminDashboard() {
   };
 
   const handlePlanChange = async (target: UserProfile, plan: SubscriptionPlan) => {
+    const nextSubStatus: UserProfile['subscriptionStatus'] =
+      plan === 'pro' || plan === 'cohort'
+        ? 'active'
+        : target.trialStatus === 'expired'
+          ? 'expired'
+          : 'trial';
     try {
       await updateDoc(doc(db, 'users', target.uid), {
         subscriptionPlan: plan,
+        subscriptionStatus: nextSubStatus,
         updatedAt: serverTimestamp(),
       });
       setUsers((prev) =>
-        prev.map((u) => (u.uid === target.uid ? { ...u, subscriptionPlan: plan } : u))
+        prev.map((u) =>
+          u.uid === target.uid
+            ? { ...u, subscriptionPlan: plan, subscriptionStatus: nextSubStatus }
+            : u
+        )
       );
       invalidateCachePrefix('admin:users:');
       flash(`Updated subscription for ${target.displayName} to ${plan}.`);
@@ -388,30 +400,31 @@ export function AdminDashboard() {
   return (
     <div className="space-y-6">
       {/* Platform Metrics (Aggregated via getCountFromServer) */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
-          <p className="text-xs text-slate-400 mb-1">Registered Users</p>
-          <p className="font-display text-2xl font-bold text-white tabular-nums">{counts.users}</p>
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-3.5 sm:p-5">
+          <p className="text-[11px] sm:text-xs text-slate-400 mb-1">Registered Users</p>
+          <p className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums">{counts.users}</p>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
-          <p className="text-xs text-slate-400 mb-1">Guided Courses</p>
-          <p className="font-display text-2xl font-bold text-white tabular-nums">{counts.courses}</p>
+        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-3.5 sm:p-5">
+          <p className="text-[11px] sm:text-xs text-slate-400 mb-1">Guided Courses</p>
+          <p className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums">{counts.courses}</p>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
-          <p className="text-xs text-slate-400 mb-1">Published Lessons</p>
-          <p className="font-display text-2xl font-bold text-white tabular-nums">{counts.lessons}</p>
+        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-3.5 sm:p-5">
+          <p className="text-[11px] sm:text-xs text-slate-400 mb-1">Published Lessons</p>
+          <p className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums">{counts.lessons}</p>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-5">
-          <p className="text-xs text-slate-400 mb-1">AI Requests Logged</p>
-          <p className="font-display text-2xl font-bold text-sky-300 tabular-nums">{counts.aiLogs}</p>
+        <div className="rounded-xl border border-slate-800 bg-[#0b1026] p-3.5 sm:p-5">
+          <p className="text-[11px] sm:text-xs text-slate-400 mb-1">AI Requests Logged</p>
+          <p className="font-display text-xl sm:text-2xl font-bold text-sky-300 tabular-nums">{counts.aiLogs}</p>
         </div>
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800 overflow-x-auto no-scrollbar max-w-full flex-nowrap">
           {(
             [
               ['users', 'Users & Roles'],
+              ['trials', 'Trials & Billing'],
               ['ai', 'AI Monitoring'],
               ['security', 'Security Center'],
               ['content', 'Catalog'],
@@ -422,7 +435,7 @@ export function AdminDashboard() {
             <button
               key={id}
               onClick={() => setTab(id)}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`px-3 sm:px-4 py-1.5 sm:py-2 min-h-[38px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 tab === id ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -437,7 +450,7 @@ export function AdminDashboard() {
             void loadAll();
             flash('Cleared client query cache and refreshed live Firestore counts.');
           }}
-          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-800 hover:border-slate-600 text-xs text-slate-300 hover:text-white transition-colors"
+          className="inline-flex items-center gap-2 px-3 py-2 min-h-[38px] rounded-lg border border-slate-800 hover:border-slate-600 text-xs text-slate-300 hover:text-white transition-colors"
         >
           <RefreshCw className="w-3.5 h-3.5 text-sky-300" />
           Cache ({cacheStats.entries}/{cacheStats.maxEntries})
@@ -458,21 +471,74 @@ export function AdminDashboard() {
       )}
 
       {tab === 'users' && (
-        <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-          <div className="flex items-center justify-between gap-4 mb-4">
-            <h3 className="font-display text-lg font-bold text-white">
+        <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <h3 className="font-display text-base sm:text-lg font-bold text-white">
               User &amp; Subscription Management ({users.length} / {counts.users})
             </h3>
             {hasMoreUsers && (
               <button
                 onClick={() => void handleLoadMoreUsers()}
-                className="px-3.5 py-1.5 rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-300 hover:text-white transition-colors"
+                className="px-3.5 py-1.5 min-h-[36px] rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-300 hover:text-white transition-colors"
               >
                 Load More Users
               </button>
             )}
           </div>
-          <div className="overflow-x-auto">
+
+          {/* Mobile Stacked User Cards */}
+          <div className="md:hidden space-y-2.5">
+            {users.map((u) => (
+              <div
+                key={u.uid}
+                className="rounded-xl border border-slate-800 bg-[#080d20] p-3.5 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white truncate">{u.displayName}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{u.email}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="text-[11px] font-mono font-semibold text-violet-300">
+                      CEFR {u.cefrLevel}
+                    </span>
+                    <p className="text-[11px] font-mono text-sky-300 tabular-nums">{u.xp} XP</p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/80">
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-1">Role</label>
+                    <select
+                      value={u.role}
+                      onChange={(e) => void handleRoleChange(u, e.target.value as UserRole)}
+                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-md bg-[#0b1026] border border-slate-700 text-xs text-white"
+                    >
+                      <option value="student">student</option>
+                      <option value="teacher">teacher</option>
+                      <option value="admin">admin</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-1">Plan</label>
+                    <select
+                      value={u.subscriptionPlan}
+                      onChange={(e) =>
+                        void handlePlanChange(u, e.target.value as SubscriptionPlan)
+                      }
+                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-md bg-[#0b1026] border border-slate-700 text-xs text-white"
+                    >
+                      <option value="free">free</option>
+                      <option value="pro">pro</option>
+                      <option value="cohort">cohort</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-800 text-xs text-slate-400">
@@ -480,6 +546,7 @@ export function AdminDashboard() {
                   <th className="py-2.5 pr-4 font-medium">CEFR</th>
                   <th className="py-2.5 pr-4 font-medium">Role</th>
                   <th className="py-2.5 pr-4 font-medium">Plan</th>
+                  <th className="py-2.5 pr-4 font-medium">Trial / Status</th>
                   <th className="py-2.5 font-medium">XP</th>
                 </tr>
               </thead>
@@ -515,6 +582,17 @@ export function AdminDashboard() {
                         <option value="cohort">cohort</option>
                       </select>
                     </td>
+                    <td className="py-3 pr-4 text-xs capitalize">
+                      {u.subscriptionPlan === 'pro' || u.subscriptionPlan === 'cohort' || u.subscriptionStatus === 'active' ? (
+                        <span className="text-emerald-300 font-medium">Active Paid</span>
+                      ) : u.trialStatus === 'expired' || u.subscriptionStatus === 'expired' ? (
+                        <span className="text-rose-300 font-medium">Trial Expired</span>
+                      ) : u.trialStatus === 'active' ? (
+                        <span className="text-sky-300 font-medium">Trial Active</span>
+                      ) : (
+                        <span className="text-slate-400">Not Started</span>
+                      )}
+                    </td>
                     <td className="py-3 text-sky-300 tabular-nums">{u.xp}</td>
                   </tr>
                 ))}
@@ -524,11 +602,23 @@ export function AdminDashboard() {
         </section>
       )}
 
+      {tab === 'trials' && (
+        <AdminTrialConsole
+          users={users}
+          onRefreshUsers={async () => {
+            invalidateCachePrefix('admin:users:');
+            await loadAll();
+          }}
+          onFlash={flash}
+          onError={(msg) => setErrorMsg(msg)}
+        />
+      )}
+
       {tab === 'ai' && (
-        <section className="space-y-6">
-          <div className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+        <section className="space-y-5 sm:space-y-6">
+          <div className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-base sm:text-lg font-bold text-white">
                 AI Calls by Feature ({logs.length} / {counts.aiLogs})
               </h3>
               <div className="flex items-center gap-3">
@@ -538,7 +628,7 @@ export function AdminDashboard() {
                 {hasMoreLogs && (
                   <button
                     onClick={() => void handleLoadMoreLogs()}
-                    className="px-3 py-1 rounded-lg border border-slate-700 text-xs text-slate-300 hover:text-white"
+                    className="px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300 hover:text-white"
                   >
                     Load More Logs
                   </button>
@@ -548,7 +638,7 @@ export function AdminDashboard() {
             {usageByFeature.length === 0 ? (
               <p className="text-sm text-slate-400 py-8 text-center">No AI usage records logged yet.</p>
             ) : (
-              <div className="h-60">
+              <div className="h-52 sm:h-60">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={usageByFeature}>
                     <XAxis dataKey="feature" stroke="#64748b" fontSize={12} />
@@ -573,8 +663,8 @@ export function AdminDashboard() {
       {tab === 'security' && <SecurityCenter />}
 
       {tab === 'content' && (
-        <div className="space-y-6">
-          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+        <div className="space-y-5 sm:space-y-6">
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
             <h3 className="font-display text-lg font-bold text-white mb-4">
               Courses ({courses.length})
             </h3>
@@ -609,9 +699,9 @@ export function AdminDashboard() {
             )}
           </section>
 
-          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
             <div className="flex items-center justify-between gap-4 mb-4">
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-base sm:text-lg font-bold text-white">
                 Lesson Catalog ({lessons.length})
               </h3>
               {hasMoreLessons && (
@@ -629,8 +719,8 @@ export function AdminDashboard() {
               <div className="divide-y divide-slate-800">
                 {lessons.map((l) => (
                   <div key={l.id} className="py-3 flex items-center justify-between gap-4">
-                    <div>
-                      <p className="text-sm font-semibold text-white">{l.title}</p>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white truncate">{l.title}</p>
                       <p className="text-xs text-slate-400">
                         {l.cefrLevel} · {l.category} · {l.status}
                       </p>
@@ -643,7 +733,7 @@ export function AdminDashboard() {
                         invalidateCachePrefix('admin:lessons:');
                         flash('Lesson removed.');
                       }}
-                      className="p-2 rounded-lg text-slate-400 hover:text-rose-300"
+                      className="p-2 rounded-lg text-slate-400 hover:text-rose-300 shrink-0"
                       aria-label="Delete lesson"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -657,26 +747,26 @@ export function AdminDashboard() {
       )}
 
       {tab === 'backup' && (
-        <div className="grid lg:grid-cols-12 gap-6">
+        <div className="grid lg:grid-cols-12 gap-5 sm:gap-6">
           {/* Export Verified Snapshot */}
-          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-5">
+          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4 sm:space-y-5">
             <div className="flex items-start gap-3">
               <HardDrive className="w-5 h-5 text-sky-300 mt-0.5 shrink-0" />
               <div>
-                <h3 className="font-display text-lg font-bold text-white">Export Database Snapshot</h3>
+                <h3 className="font-display text-base sm:text-lg font-bold text-white">Export Database Snapshot</h3>
                 <p className="text-xs text-slate-400 mt-1">
                   Generates a lossless JSON backup with Firestore Timestamps and a SHA-256 integrity hash for disaster recovery.
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {BACKUP_COLLECTIONS.map((colName) => {
                 const checked = exportCols.includes(colName);
                 return (
                   <label
                     key={colName}
-                    className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#080d20] border border-slate-800 text-xs text-slate-200 cursor-pointer"
+                    className="flex items-center gap-2.5 px-3 py-2 min-h-[40px] rounded-lg bg-[#080d20] border border-slate-800 text-xs text-slate-200 cursor-pointer"
                   >
                     <input
                       type="checkbox"
@@ -697,7 +787,7 @@ export function AdminDashboard() {
             <button
               onClick={() => void handleExportBackup()}
               disabled={exporting || exportCols.length === 0}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
             >
               <Download className="w-4 h-4" />
               {exporting ? 'Creating Verified Snapshot...' : `Export JSON Snapshot (${exportCols.length} collections)`}
@@ -705,18 +795,18 @@ export function AdminDashboard() {
           </section>
 
           {/* Verified Recovery & Safe Merge Restore */}
-          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-5">
+          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4 sm:space-y-5">
             <div className="flex items-start gap-3">
               <Upload className="w-5 h-5 text-violet-300 mt-0.5 shrink-0" />
               <div>
-                <h3 className="font-display text-lg font-bold text-white">Verify &amp; Restore Snapshot</h3>
+                <h3 className="font-display text-base sm:text-lg font-bold text-white">Verify &amp; Restore Snapshot</h3>
                 <p className="text-xs text-slate-400 mt-1">
                   Validates the SHA-256 checksum before previewing records, then restores selected collections via chunked Firestore batches.
                 </p>
               </div>
             </div>
 
-            <label className="block rounded-xl border border-dashed border-slate-700 hover:border-violet-500/60 bg-[#080d20] p-5 text-center cursor-pointer transition-colors">
+            <label className="block rounded-xl border border-dashed border-slate-700 hover:border-violet-500/60 bg-[#080d20] p-4 sm:p-5 text-center cursor-pointer transition-colors">
               <span className="text-xs font-semibold text-slate-200 block">
                 Select Fluentra Backup Snapshot (.json)
               </span>
@@ -732,7 +822,7 @@ export function AdminDashboard() {
             </label>
 
             {backupPreview && (
-              <div className="rounded-xl border border-slate-800 bg-[#080d20] p-4 space-y-4">
+              <div className="rounded-xl border border-slate-800 bg-[#080d20] p-3.5 sm:p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-slate-400">
                     Exported {new Date(backupPreview.bundle.exportedAt).toLocaleString()}
@@ -748,7 +838,7 @@ export function AdminDashboard() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
                   {backupPreview.availableCollections.map((col) => {
                     const checked = restoreCols.includes(col.name);
                     return (
@@ -813,9 +903,9 @@ export function AdminDashboard() {
       {tab === 'settings' && (
         <form
           onSubmit={handleSaveSettings}
-          className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 max-w-2xl space-y-5"
+          className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 max-w-2xl space-y-4 sm:space-y-5"
         >
-          <h3 className="font-display text-lg font-bold text-white">Platform Configuration</h3>
+          <h3 className="font-display text-base sm:text-lg font-bold text-white">Platform Configuration</h3>
 
           <div className="grid sm:grid-cols-2 gap-4">
             <div>

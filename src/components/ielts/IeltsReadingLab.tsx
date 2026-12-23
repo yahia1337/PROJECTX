@@ -94,6 +94,7 @@ export function IeltsReadingLab({
   >({});
   const [explainingId, setExplainingId] = useState<string | null>(null);
   const [explainError, setExplainError] = useState<string | null>(null);
+  const [mobilePane, setMobilePane] = useState<'passage' | 'questions'>('passage');
 
   useEffect(() => {
     setAnswers({});
@@ -293,13 +294,13 @@ export function IeltsReadingLab({
 
         {!embeddedInMock && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap max-w-full">
               {passages.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => setSelectedId(p.id)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                  className={`rounded-xl border px-3 py-2 min-h-[40px] shrink-0 text-xs font-medium whitespace-nowrap transition ${
                     p.id === passage.id
                       ? 'border-violet-500/70 bg-violet-500/15 text-white'
                       : 'border-slate-800 bg-[#080d20] text-slate-400 hover:text-slate-200'
@@ -316,10 +317,40 @@ export function IeltsReadingLab({
         )}
       </div>
 
+      {/* Mobile Sticky Passage / Questions Toggle */}
+      <div className="lg:hidden sticky top-[62px] z-20 grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800 bg-[#0b1026]/95 p-1.5 shadow-lg">
+        <button
+          type="button"
+          onClick={() => setMobilePane('passage')}
+          className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition ${
+            mobilePane === 'passage'
+              ? 'bg-sky-600/25 text-white border border-sky-500/40'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          Passage
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('questions')}
+          className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition ${
+            mobilePane === 'questions'
+              ? 'bg-violet-600 text-white'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          Questions ({answeredCount}/{passage.questions.length})
+        </button>
+      </div>
+
       {/* Split Reading Desk */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left: Passage */}
-        <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-6 lg:col-span-6 lg:max-h-[760px] lg:overflow-y-auto">
+        <div
+          className={`rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-6 lg:col-span-6 lg:max-h-[760px] lg:overflow-y-auto ${
+            mobilePane === 'passage' ? 'block' : 'hidden lg:block'
+          }`}
+        >
           <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-300">
               <BookOpen className="h-4 w-4" />
@@ -350,7 +381,7 @@ export function IeltsReadingLab({
                       type="button"
                       onClick={() => toggleParagraphHighlight(para.label)}
                       title="Toggle highlight bookmark"
-                      className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-bold transition ${
+                      className={`mt-0.5 flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-bold transition ${
                         marked
                           ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                           : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
@@ -358,7 +389,7 @@ export function IeltsReadingLab({
                     >
                       {para.label}
                     </button>
-                    <p className="text-[15px] leading-relaxed text-slate-200">{para.text}</p>
+                    <p className="text-[15px] leading-[1.7] text-slate-200">{para.text}</p>
                   </div>
                 </div>
               );
@@ -367,7 +398,11 @@ export function IeltsReadingLab({
         </div>
 
         {/* Right: Question Sheet */}
-        <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-6 lg:col-span-6 lg:max-h-[760px] lg:overflow-y-auto">
+        <div
+          className={`rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-6 lg:col-span-6 lg:max-h-[760px] lg:overflow-y-auto ${
+            mobilePane === 'questions' ? 'block' : 'hidden lg:block'
+          }`}
+        >
           <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
             <h3 className="text-sm font-semibold uppercase tracking-wider text-violet-300">
               Question Sheet
@@ -446,7 +481,7 @@ export function IeltsReadingLab({
                           type="button"
                           disabled={submitted}
                           onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
-                          className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
+                          className={`rounded-xl border px-3 py-2.5 min-h-[44px] text-left text-xs transition ${
                             userVal === opt
                               ? 'border-violet-500 bg-violet-600/20 text-white'
                               : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-600'
@@ -464,7 +499,7 @@ export function IeltsReadingLab({
                         value={userVal}
                         onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
                         placeholder="Type exact word(s) from the passage..."
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+                        className="w-full min-h-[44px] rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
                       />
                       {q.maxWords && (
                         <p
@@ -528,7 +563,7 @@ export function IeltsReadingLab({
                   type="button"
                   onClick={handleSubmit}
                   disabled={submitting}
-                  className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-60"
+                  className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-60"
                 >
                   {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                   Submit Reading Answers

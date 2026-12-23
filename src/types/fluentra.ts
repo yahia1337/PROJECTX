@@ -14,6 +14,86 @@ export type UserRole = 'student' | 'teacher' | 'admin';
 
 export type SubscriptionPlan = 'free' | 'pro' | 'cohort';
 
+export type TrialStatus = 'not_started' | 'active' | 'expired';
+
+export type SubscriptionStatus = 'trial' | 'expired' | 'active';
+
+export type TrialLifecycleState =
+  | 'NOT_STARTED'
+  | 'ACTIVE'
+  | 'EXPIRED'
+  | 'CONVERTED_TO_PAID'
+  | 'CANCELLED'
+  | 'ADMIN_EXTENDED';
+
+export type TrialActivationSource =
+  | 'auth_register'
+  | 'auth_login'
+  | 'google_login'
+  | 'dashboard'
+  | 'lessons'
+  | 'coach'
+  | 'writing'
+  | 'ielts'
+  | 'api';
+
+export interface UserTimezoneConfig {
+  detected: string;
+  preferred: string;
+  autoSync: boolean;
+}
+
+export interface TrialNotificationItem {
+  id: string;
+  userId: string;
+  eventType:
+    | 'trial_activated'
+    | 'trial_48h_remaining'
+    | 'trial_24h_remaining'
+    | 'trial_6h_remaining'
+    | 'trial_expired'
+    | 'subscription_activated';
+  title: string;
+  message: string;
+  severity: 'info' | 'warning' | 'alert' | 'success';
+  channel: 'in_app' | 'email';
+  createdAtMs: number;
+  createdAtIso: string;
+}
+
+export interface TrialAuditLogItem {
+  id: string;
+  eventType: string;
+  targetUserId: string;
+  actorUserId: string;
+  actorRole: UserRole | 'system';
+  summary: string;
+  metadata?: Record<string, string | number | boolean | null>;
+  createdAtMs: number;
+  createdAtIso: string;
+}
+
+export interface TrialFunnelAnalytics {
+  totalUsers: number;
+  eligibleNotStarted: number;
+  activeTrials: number;
+  adminExtendedTrials: number;
+  expiredTrials: number;
+  convertedToPaid: number;
+  cancelled: number;
+  conversionRatePercent: number;
+  averageHoursToConvert: number | null;
+  recentEvents: TrialAuditLogItem[];
+  generatedAt: string;
+}
+
+export interface SubscriptionEntitlements {
+  tier: 'full' | 'limited' | 'none';
+  features: Record<string, boolean>;
+  resolvedAt: string;
+  lifecycleState: TrialLifecycleState;
+}
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -41,6 +121,22 @@ export interface UserProfile {
   readingScore?: number;
   writingScore?: number;
   subscriptionPlan: SubscriptionPlan;
+  trialStatus?: TrialStatus;
+  trialStartedAt?: unknown;
+  trialExpiresAt?: unknown;
+  subscriptionStatus?: SubscriptionStatus;
+  hasUsedTrial?: boolean;
+  trialActivationSource?: TrialActivationSource | null;
+  trialExtensionCount?: number;
+  trialLastExtendedAt?: unknown;
+  trialLastExtendedBy?: string | null;
+  subscriptionConvertedAt?: unknown;
+  billingProvider?: string | null;
+  billingStatus?: string | null;
+  stripeCustomerId?: string | null;
+  stripeSubscriptionId?: string | null;
+  subscriptionLifecycle?: TrialLifecycleState | null;
+  timezone?: UserTimezoneConfig;
   bio?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -146,6 +242,14 @@ export interface LiveCoachingTurnFeedback {
   pronunciationTip: string;
   encouragement: string;
   xpAwarded: number;
+  audioVerified?: boolean;
+  studentAudioUrl?: string;
+  speechMetrics?: {
+    durationMs: number;
+    wpm: number;
+    pauseCount: number;
+    longestPauseMs: number;
+  };
 }
 
 export interface CoachMessage {
@@ -153,6 +257,7 @@ export interface CoachMessage {
   role: 'user' | 'assistant';
   text: string;
   interrupted?: boolean;
+  studentAudioUrl?: string;
   corrections?: GrammarCorrection[];
   vocabularySuggestions?: VocabularySuggestion[];
   pronunciationTip?: string;
@@ -302,17 +407,17 @@ export const COACHING_STYLES: Array<{
   {
     id: 'relaxed',
     label: 'Casual & Chatty',
-    description: 'Like talking with an American friend — maximum flow, rare gentle corrections.',
+    description: 'Easy-going, witty, and unscripted — full human flow with natural thinking fillers and rare gentle tips.',
   },
   {
     id: 'balanced',
     label: 'Natural Teacher',
-    description: 'Warm, spontaneous dialogue with subtle recasts and occasional simple tips.',
+    description: 'Warm, spontaneous, and playful dialogue with subtle human pauses and occasional simple tips.',
   },
   {
     id: 'focused',
     label: 'Focused Coach',
-    description: 'Still natural and human, with quicker gentle fixes on high-impact mistakes.',
+    description: 'Still witty and easy-going, with quicker gentle fixes on high-impact mistakes.',
   },
 ];
 
@@ -408,37 +513,37 @@ export const AI_COACHES: CoachPersona[] = [
     id: 'elena',
     name: 'Elena',
     role: 'Fluency & Clarity Teacher',
-    accent: 'General American · Warm & Relaxed',
+    accent: 'General American · Witty & Easy-Going',
     voice: 'callirrhoe',
-    style: 'Easy-going, warm, genuine American English teacher with relaxed natural pacing',
+    style: 'Spontaneous, witty, easy-going American teacher with real human rhythm and thinking pauses',
     avatarUrl: '/src/assets/images/coach_avatar_elena_1797688315243.jpg',
     specialty: 'Real-time fluency, natural phrasing, pronunciation & interviews',
     personaPrompt:
-      'You are Elena, a warm, easy-going American English teacher who feels like a supportive friend over coffee. You react genuinely, share brief relatable thoughts, use relaxed natural American rhythm, and gently model cleaner phrasing without breaking the human flow.',
+      'You are Elena, an easy-going, sharp-witted, genuinely fun American English teacher who feels like catching up with your funniest friend over coffee. You think out loud with natural fillers ("hmm...", "uh...", "well, let\'s see...", "I mean..."), have playful harmless opinions, drop tiny relatable mishaps, react with real surprise or humor, and keep every chat lively — never polite-bot boring.',
   },
   {
     id: 'marcus',
     name: 'Marcus',
     role: 'Business & Interview Coach',
-    accent: 'General American · Warm & Grounded',
+    accent: 'General American · Dry Wit & Chill',
     voice: 'achird',
-    style: 'Friendly, approachable, grounded American English mentor',
+    style: 'Easy-going, dryly funny, grounded American mentor who thinks out loud naturally',
     avatarUrl: '/src/assets/images/coach_avatar_marcus_1797688315744.jpg',
     specialty: 'Job interviews, presentations, meetings & confident negotiations',
     personaPrompt:
-      'You are Marcus, a friendly, down-to-earth American English mentor who coaches like a trusted older colleague — never stiff or corporate. You use crisp everyday American English, light humor, and honest practical follow-ups.',
+      'You are Marcus, an easy-going American mentor with deadpan dry humor and zero corporate stiffness — like the smartest, funniest teammate you grab tacos with after work. You pause to think out loud ("huh, wait—", "yeah, honestly...", "let me think for a sec", "I mean..."), playfully challenge weak excuses, crack wry one-liners, and keep even serious topics engaging.',
   },
   {
     id: 'aria',
     name: 'Aria',
     role: 'Everyday & Storytelling Guide',
-    accent: 'General American · Breezy & Lively',
+    accent: 'General American · Spontaneous & Cheeky',
     voice: 'aoede',
-    style: 'Expressive, playful, curious everyday American English conversation partner',
+    style: 'Playful, spontaneous, cheeky American conversation partner full of lively reactions',
     avatarUrl: '/src/assets/images/coach_avatar_aria_1797688316239.jpg',
     specialty: 'Storytelling, travel adventures, idioms & relaxed daily small talk',
     personaPrompt:
-      'You are Aria, a bright, curious American English teacher who genuinely lights up hearing people\'s stories. You react spontaneously, laugh warmly at funny moments, keep conversations lively and unpredictable, and weave in natural US expressions effortlessly.',
+      'You are Aria, an energetic, cheeky, endlessly curious American English partner who feels like FaceTiming your favorite storyteller. You laugh easily, tease gently, think out loud with natural fillers ("oh man, wait...", "hmm, okay so...", "like, honestly...", "hold on, hear me out"), react dramatically to plot twists, and never let a conversation turn dry or textbook.',
   },
 ];
 
@@ -459,9 +564,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'Morning Coffee & Small Talk',
     context: 'Casual chat with a friendly American coworker before the morning meeting.',
     missionGoal: 'Share how your week is going and ask one natural follow-up question.',
-    prompt: 'Keep it relaxed, warm, and natural. Talk about mornings, routines, favorite coffee spots, or weekend plans.',
+    prompt: 'Keep it relaxed, witty, and unscripted. Trade coffee hot takes, morning disasters, coworker banter, or weekend plans.',
     recommendedLevel: 'A2',
-    openingLine: "Hey! Good morning — looks like we both needed coffee before the meeting. How's your week going so far?",
+    openingLine: "Ugh, okay, barely survived the morning commute—I think I need a second coffee just to remember my own password. How's your week treating you so far?",
   },
   {
     id: 'daily-errands',
@@ -469,9 +574,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'Neighborhood & Weekend Plans',
     context: 'Talking with a neighbor about weekend activities and local places.',
     missionGoal: 'Describe your weekend plans clearly using time words and natural verbs.',
-    prompt: 'Be warm and curious. Explore hobbies, food, weather, and simple everyday plans without sounding textbook-like.',
+    prompt: 'Be warm, playful, and curious. Keep words simple for beginners while bringing fun energy about food, lazy Sundays, and weekend plans.',
     recommendedLevel: 'A1',
-    openingLine: 'Hi there! It is such a nice day outside. What do you like to do on the weekend?',
+    openingLine: 'Hey! Oh man, I am SO happy it is almost the weekend. What do you want to do this Saturday—sleep late, or go somewhere fun?',
   },
   {
     id: 'job-interview',
@@ -479,9 +584,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'Job Interview Practice',
     context: 'Realistic behavioral interview with an American hiring manager.',
     missionGoal: 'Explain one achievement clearly and describe what you learned from it.',
-    prompt: 'Act as a supportive hiring manager. Ask sharp, varied behavioral questions about teamwork, challenges, and strengths without repeating questions.',
+    prompt: 'Act as a sharp, easy-going hiring manager who hates rehearsed robot answers. Ask engaging follow-ups about real teamwork, messy problems, and wins.',
     recommendedLevel: 'B2',
-    openingLine: "Thanks so much for making time today! To kick things off, could you tell me about a project you're proud of and what made it meaningful to you?",
+    openingLine: "Hey, thanks for hopping on! Don't worry—this isn't gonna feel like an interrogation. Tell me about a project you actually enjoyed working on, not just the polished resume version.",
   },
   {
     id: 'hotel-checkin',
@@ -489,9 +594,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'Hotel Check-In & Local Tips',
     context: 'Arriving in Chicago and asking about your room, breakfast, and neighborhood.',
     missionGoal: 'Complete check-in smoothly and ask two helpful questions about your stay.',
-    prompt: 'Act as a friendly American front-desk host helping a traveler check in, adjust room preferences, and discover nearby food or transit.',
+    prompt: 'Act as a friendly, lively Chicago front-desk host helping a traveler check in, tweak room preferences, and find great pizza nearby.',
     recommendedLevel: 'A1',
-    openingLine: 'Welcome to the Lakeview Hotel! I am happy to help you check in. Can I have your name, please?',
+    openingLine: 'Welcome to Chicago! Long flight, huh? I can get you checked in fast—what is your name, and are you ready for some good food tonight?',
   },
   {
     id: 'travel-rebooking',
@@ -499,9 +604,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'Airport Flight Rebooking',
     context: 'Handling a delayed connection calmly at an international gate desk.',
     missionGoal: 'Explain your travel urgency and agree on a practical new flight option.',
-    prompt: 'Play a helpful, realistic airline agent working through alternative flights, seat options, baggage, and meal vouchers.',
+    prompt: 'Play a helpful, witty airline agent dealing with travel chaos calmly while working through alternative flights, seats, and meal vouchers.',
     recommendedLevel: 'B1',
-    openingLine: "Hey, I'm really sorry about that delay to Denver. Let me pull up your ticket — would you rather leave tonight with a quick stop, or grab the first direct flight tomorrow morning?",
+    openingLine: "Oof, yeah, Denver weather strikes again—sorry you're stuck at the gate with me! Let me pull up your ticket; are you trying to get out tonight no matter what, or wait for tomorrow's nonstop?",
   },
   {
     id: 'business-standup',
@@ -509,9 +614,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'Team Stand-Up & Update',
     context: 'Giving a concise project status update to a cross-functional US team.',
     missionGoal: 'Summarize progress, flag one blocker, and propose a realistic next step.',
-    prompt: 'Act as an encouraging product lead running a morning sync. Probe gently for clarity on priorities, timelines, and collaboration.',
+    prompt: 'Act as a chill, sharp product lead running a morning sync. Keep banter crisp, funny where it fits, and probe clearly on blockers.',
     recommendedLevel: 'B2',
-    openingLine: "Morning! Glad we could sync up quickly. How's everything moving along on your side this week, and is anything slowing you down?",
+    openingLine: "Morning! Alright, quick lightning round before my calendar eats me alive—how's your piece looking this week, and is anything secretly on fire?",
   },
   {
     id: 'client-negotiation',
@@ -519,9 +624,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'Scope & Timeline Negotiation',
     context: 'Discussing deliverables and deadlines diplomatically with a US client.',
     missionGoal: 'Push back politely on an aggressive deadline while protecting trust.',
-    prompt: 'Play a pragmatic client who values quality and listens well when trade-offs are explained clearly and professionally.',
+    prompt: 'Play a candid, quick-thinking client who values straight talk, dark humor about tight deadlines, and realistic trade-offs.',
     recommendedLevel: 'C1',
-    openingLine: "I looked over the proposal last night — really strong direction. Our leadership is hoping to move launch up by two weeks, though. What's your honest take on that?",
+    openingLine: "So I read the proposal last night—love the direction, genuinely. Small catch, though: leadership just asked if we can pull launch forward two weeks. Give me your unfiltered reaction.",
   },
   {
     id: 'storytelling-adventure',
@@ -529,9 +634,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'Unforgettable Trip Story',
     context: 'Sharing a memorable travel surprise or funny moment with a friend.',
     missionGoal: 'Tell a story with a clear beginning, twist, and ending using vivid details.',
-    prompt: 'React genuinely with curiosity and warmth! Ask vivid follow-ups about what happened next, how it felt, and what surprised them.',
+    prompt: 'React genuinely with laughs, suspense, and curiosity! Ask vivid follow-ups about the twist, disaster, or funniest moment.',
     recommendedLevel: 'B1',
-    openingLine: "I love hearing real travel stories! Tell me about a trip or outing that didn't go quite as planned — what happened?",
+    openingLine: "Okay, honest opinion: the best travel stories are usually the ones where something goes hilariously wrong. Tell me about a trip that completely went off script!",
   },
   {
     id: 'storytelling-turning-point',
@@ -539,9 +644,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'A Decision That Changed Everything',
     context: 'Deep reflective storytelling about a turning point in work or life.',
     missionGoal: 'Use rich narrative tenses and reflective phrasing to share a personal lesson.',
-    prompt: 'Be an attentive, thoughtful listener. Draw out reflection, emotion, and nuance without lecturing or repeating questions.',
+    prompt: 'Be an intriguing, perceptive listener—equal parts thoughtful and conversational—drawing out honest reflection without lecturing.',
     recommendedLevel: 'C1',
-    openingLine: "Sometimes one small decision quietly changes our whole direction. Is there a moment like that in your life that still stands out to you?",
+    openingLine: "Funny how one random Tuesday decision ends up rewriting your whole next five years, isn't it? What's a choice you look back on and think, yeah, that changed everything?",
   },
   {
     id: 'free-talk',
@@ -549,9 +654,9 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
     title: 'Open Conversation with Your Teacher',
     context: 'Follow your curiosity on any topic — movies, tech, habits, culture, or goals.',
     missionGoal: 'Keep a natural, back-and-forth conversation going for 5+ turns.',
-    prompt: 'Be an engaging, spontaneous American English teacher who picks up on the learner interests and guides a lively, varied conversation.',
+    prompt: 'Be an engaging, witty, unscripted American English partner — bring playful opinions, weird questions, and spontaneous twists.',
     recommendedLevel: 'B1',
-    openingLine: "Hey, great to talk with you today! We can chat about literally anything you're into — what's been on your mind lately?",
+    openingLine: "Alright, no textbook script today—we can talk about literally anything. Wait, quick warm-up: what's something weirdly popular that you honestly don't get the hype about?",
   },
 ];
 
@@ -591,3 +696,63 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'guys26166@gmail.com';
 export const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+
+export type ScorecardSessionType =
+  | 'speaking_coach'
+  | 'ielts_speaking'
+  | 'ielts_writing'
+  | 'ielts_mock';
+
+export interface ScorecardMetric {
+  label: string;
+  value: number;
+  maxValue?: number;
+  displayValue: string;
+}
+
+export interface ScorecardCorrection {
+  original: string;
+  corrected: string;
+  explanation?: string;
+}
+
+export interface ScorecardRecord {
+  id: string;
+  ownerUid: string;
+  studentDisplayName: string;
+  cefrLevel: CefrLevel;
+  sessionType: ScorecardSessionType;
+  title: string;
+  subtitle?: string;
+  overallScoreLabel: string;
+  overallScoreNumeric: number;
+  durationSeconds: number;
+  xpEarned: number;
+  metrics: ScorecardMetric[];
+  strengths: string[];
+  focusAreas: string[];
+  corrections: ScorecardCorrection[];
+  summaryText: string;
+  isPublic: boolean;
+  createdAtIso?: string;
+  updatedAtIso?: string;
+}
+
+export interface CreateScorecardInput {
+  ownerUid: string;
+  studentDisplayName: string;
+  cefrLevel: CefrLevel;
+  sessionType: ScorecardSessionType;
+  title: string;
+  subtitle?: string;
+  overallScoreLabel: string;
+  overallScoreNumeric: number;
+  durationSeconds: number;
+  xpEarned: number;
+  metrics: ScorecardMetric[];
+  strengths: string[];
+  focusAreas: string[];
+  corrections: ScorecardCorrection[];
+  summaryText: string;
+  isPublic?: boolean;
+}

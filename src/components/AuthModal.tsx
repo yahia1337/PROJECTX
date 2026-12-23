@@ -269,26 +269,26 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-md max-h-[92dvh] overflow-y-auto my-auto rounded-2xl bg-[#0c1229] border border-slate-700/60 p-5 sm:p-7 relative shadow-2xl"
+            className="w-full max-w-md max-h-[92dvh] overflow-y-auto my-auto rounded-2xl bg-[#0c1229] border border-slate-700/60 p-4 sm:p-7 relative shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               onClick={onClose}
               aria-label="Close authentication modal"
-              className="absolute top-5 right-5 w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-colors"
+              className="absolute top-4 right-4 w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
 
-            <div className="mb-6">
+            <div className="mb-4 sm:mb-6 pr-8">
               <p className="text-xs font-medium text-violet-300 tracking-wide mb-1">Fluentra Account</p>
-              <h2 className="font-display text-2xl font-bold text-white">
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
                 {mode === 'login' && 'Welcome back'}
                 {mode === 'register' && 'Create your learning space'}
                 {mode === 'reset' && 'Reset your password'}
                 {mode === 'mfa' && 'Two-factor verification'}
               </h2>
-              <p className="text-sm text-slate-400 mt-1">
+              <p className="text-xs sm:text-sm text-slate-400 mt-1">
                 {mode === 'login' && 'Sign in to continue your CEFR journey and speaking sessions.'}
                 {mode === 'register' && 'Start practicing with AI coaches and tracked progress.'}
                 {mode === 'reset' && 'Enter your email and we will send a recovery link.'}
@@ -302,7 +302,7 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
                   type="button"
                   onClick={handleGoogle}
                   disabled={busy}
-                  className="w-full flex items-center justify-center gap-3 px-4 py-2.5 rounded-lg bg-white text-slate-900 hover:bg-slate-100 text-sm font-semibold transition-colors disabled:opacity-60 mb-5"
+                  className="w-full min-h-[42px] sm:min-h-[44px] flex items-center justify-center gap-3 px-4 py-2.5 rounded-lg bg-white text-slate-900 hover:bg-slate-100 text-sm font-semibold transition-colors disabled:opacity-60 mb-4 sm:mb-5"
                 >
                   <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -459,7 +459,7 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
               <button
                 type="submit"
                 disabled={busy || (lockoutRemainingSec > 0 && (mode === 'login' || mode === 'mfa'))}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-60"
+                className="w-full min-h-[42px] sm:min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-60"
               >
                 {mode === 'reset' && <Mail className="w-4 h-4" />}
                 {mode === 'mfa' && <ShieldCheck className="w-4 h-4" />}

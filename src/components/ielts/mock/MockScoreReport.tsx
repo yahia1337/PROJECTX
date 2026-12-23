@@ -27,6 +27,7 @@ import {
 } from 'recharts';
 import { formatBand } from '../../../types/ielts';
 import { IeltsWeaknessDrillStudio } from '../IeltsWeaknessDrillStudio';
+import { SessionScorecardPanel } from '../../SessionScorecardPanel';
 import {
   MockFullScoreReport,
   buildMockScoreNarrative,
@@ -128,10 +129,10 @@ export function MockScoreReport({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Top Official-Style Score Certificate Banner */}
-      <div className="rounded-2xl border border-emerald-500/35 bg-[#0b1026]/95 p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-5 border-b border-slate-800/80 pb-5">
+      <div className="rounded-2xl border border-emerald-500/35 bg-[#0b1026]/95 p-4 sm:p-6 space-y-4 sm:space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4 sm:gap-5 border-b border-slate-800/80 pb-4 sm:pb-5">
           <div className="max-w-2xl">
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-emerald-300">
               <Award className="h-4 w-4" />
@@ -141,10 +142,10 @@ export function MockScoreReport({
               <span>·</span>
               <span>Practice Band Estimate (Not Official IELTS)</span>
             </div>
-            <h2 className="mt-1.5 text-2xl font-semibold tracking-tight text-white">
+            <h2 className="mt-1.5 text-xl sm:text-2xl font-semibold tracking-tight text-white">
               Comprehensive Mock Examination Breakdown
             </h2>
-            <p className="mt-1 text-sm text-slate-300">
+            <p className="mt-1 text-xs sm:text-sm text-slate-300">
               Candidate: <span className="font-medium text-white">{candidateName}</span> · Total Time:{' '}
               <span className="font-mono text-slate-200 tabular-nums">
                 {formatMinutesSec(report.totalDurationSeconds)}
@@ -153,10 +154,10 @@ export function MockScoreReport({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="rounded-xl border border-slate-800 bg-[#080d20] px-4 py-3 text-right">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+            <div className="rounded-xl border border-slate-800 bg-[#080d20] px-3.5 sm:px-4 py-2.5 sm:py-3 text-right">
               <p className="text-[11px] uppercase tracking-wider text-slate-400">CEFR · Target Gap</p>
-              <p className="mt-0.5 text-sm font-semibold text-sky-300">{report.cefrEquivalent}</p>
+              <p className="mt-0.5 text-xs sm:text-sm font-semibold text-sky-300">{report.cefrEquivalent}</p>
               <p className="font-mono text-xs text-slate-300 tabular-nums">
                 {targetGap <= 0
                   ? `Goal ${report.targetBand.toFixed(1)} Met`
@@ -164,9 +165,9 @@ export function MockScoreReport({
               </p>
             </div>
 
-            <div className="rounded-2xl border border-emerald-500/45 bg-emerald-500/10 px-6 py-3 text-center">
+            <div className="rounded-2xl border border-emerald-500/45 bg-emerald-500/10 px-4 sm:px-6 py-2.5 sm:py-3 text-center">
               <p className="text-[11px] uppercase tracking-wider text-emerald-300">Overall Band</p>
-              <p className="font-mono text-4xl font-bold text-white tabular-nums">
+              <p className="font-mono text-3xl sm:text-4xl font-bold text-white tabular-nums">
                 {formatBand(report.overallPracticeBand)}
               </p>
             </div>
@@ -868,6 +869,34 @@ export function MockScoreReport({
         </span>
         <span className="font-mono text-slate-400">Simulated Practice Band · Not Official IELTS</span>
       </div>
+
+      <SessionScorecardPanel
+        draft={{
+          sessionType: 'ielts_mock',
+          title: `IELTS ${report.format === 'full' ? 'Full-Length' : 'Focused'} Mock (${
+            report.track === 'academic' ? 'Academic' : 'General Training'
+          })`,
+          subtitle: `${report.cefrEquivalent} · Goal ${report.targetBand.toFixed(1)}`,
+          overallScoreLabel: `Band ${formatBand(report.overallPracticeBand)}`,
+          overallScoreNumeric: Math.round((report.overallPracticeBand / 9) * 100),
+          durationSeconds: report.totalDurationSeconds,
+          xpEarned: Math.round(report.overallPracticeBand * 35),
+          metrics: [
+            { label: 'Listening', value: Math.round((report.listening.practiceBand / 9) * 100), maxValue: 100, displayValue: formatBand(report.listening.practiceBand) },
+            { label: 'Reading', value: Math.round((report.reading.practiceBand / 9) * 100), maxValue: 100, displayValue: formatBand(report.reading.practiceBand) },
+            { label: 'Writing', value: Math.round((report.writing.practiceBand / 9) * 100), maxValue: 100, displayValue: formatBand(report.writing.practiceBand) },
+            { label: 'Speaking', value: Math.round((report.speaking.practiceBand / 9) * 100), maxValue: 100, displayValue: formatBand(report.speaking.practiceBand) },
+          ],
+          strengths: narrative.strengths,
+          focusAreas: narrative.improvements,
+          corrections: report.speaking.evaluation.grammarCorrections.map((c) => ({
+            original: c.original,
+            corrected: c.corrected,
+            explanation: c.explanation,
+          })),
+          summaryText: `${report.format === 'full' ? 'Full-Length' : 'Focused'} ${report.track === 'academic' ? 'Academic' : 'General Training'} Mock Score: Listening ${formatBand(report.listening.practiceBand)}, Reading ${formatBand(report.reading.practiceBand)}, Writing ${formatBand(report.writing.practiceBand)}, Speaking ${formatBand(report.speaking.practiceBand)}.`,
+        }}
+      />
     </div>
   );
 }

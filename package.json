@@ -11,7 +11,9 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:security": "tsx tests/security.adversarial.ts",
-    "security:gate": "npm run lint && npx eslint firestore.rules && npm run test:security"
+    "test:trial": "tsx tests/trial.system.ts",
+    "test:features": "tsx tests/features.system.ts",
+    "security:gate": "npm run lint && npx eslint firestore.rules && npm run test:security && npm run test:trial && npm run test:features"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -24,6 +26,8 @@
     "express": "^4.21.2",
     "firebase": "^13.5.1",
     "framer-motion": "^15.0.3",
+    "livekit-client": "^2.26.3",
+    "livekit-server-sdk": "^2.21.0",
     "lucide-react": "^0.546.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",

@@ -6,6 +6,21 @@
  * - Exposes live input/output RMS levels for reactive visualizer orbs
  */
 
+export interface SpeechTimingTelemetry {
+  durationMs: number;
+  activeSpeechMs: number;
+  pauseCount: number;
+  longestPauseMs: number;
+  speechRatio: number;
+  avgRms: number;
+}
+
+export interface TurnAudioCapture {
+  audioWavBase64?: string;
+  audioMimeType?: 'audio/wav';
+  metrics: SpeechTimingTelemetry;
+}
+
 export interface LiveAudioCallbacks {
   onMicPcmBase64: (base64Pcm16k: string) => void;
   onInputLevel?: (level: number) => void;
@@ -15,21 +30,59 @@ export interface LiveAudioCallbacks {
 
 const INPUT_SAMPLE_RATE = 16000;
 const OUTPUT_SAMPLE_RATE = 24000;
+const SPEECH_RMS_THRESHOLD = 0.018;
+const MAX_TURN_SAMPLES = INPUT_SAMPLE_RATE * 42; // Max 42 seconds (~1.34MB WAV) per turn
 
-function float32ToPcm16Base64(float32: Float32Array): string {
-  const buffer = new ArrayBuffer(float32.length * 2);
-  const view = new DataView(buffer);
+function float32ToPcm16Array(float32: Float32Array): Int16Array {
+  const pcm = new Int16Array(float32.length);
   for (let i = 0; i < float32.length; i++) {
     const s = Math.max(-1, Math.min(1, float32[i]));
-    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    pcm[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
   }
-  const bytes = new Uint8Array(buffer);
+  return pcm;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
   }
   return btoa(binary);
+}
+
+function float32ToPcm16Base64(float32: Float32Array): string {
+  const pcm = float32ToPcm16Array(float32);
+  return bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+}
+
+export function encodePcm16ToWavBase64(samples: Int16Array, sampleRate = INPUT_SAMPLE_RATE): string {
+  const dataLength = samples.length * 2;
+  const buffer = new ArrayBuffer(44 + dataLength);
+  const view = new DataView(buffer);
+
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataLength, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM fmt chunk size
+  view.setUint16(20, 1, true); // PCM linear
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // Byte rate
+  view.setUint16(32, 2, true); // Block align
+  view.setUint16(34, 16, true); // Bits per sample
+  writeAscii(36, 'data');
+  view.setUint32(40, dataLength, true);
+
+  new Int16Array(buffer, 44).set(samples);
+  return bytesToBase64(new Uint8Array(buffer));
 }
 
 function downsampleBuffer(
@@ -99,6 +152,18 @@ export class LiveAudioEngine {
   private running = false;
   private outputMeterRaf: number | null = null;
   private meterSamples = new Float32Array(256);
+
+  // Per-turn speech recorder & acoustic timing state
+  private turnChunks: Array<{ pcm: Int16Array; rms: number; ts: number }> = [];
+  private turnTotalSamples = 0;
+  private turnFirstVoiceMs = 0;
+  private turnLastVoiceMs = 0;
+  private turnActiveSpeechMs = 0;
+  private turnPauseCount = 0;
+  private turnLongestPauseMs = 0;
+  private turnCurrentGapMs = 0;
+  private turnRmsSum = 0;
+  private turnRmsFrames = 0;
 
   constructor(callbacks: LiveAudioCallbacks) {
     this.callbacks = callbacks;
@@ -179,7 +244,9 @@ export class LiveAudioEngine {
         this.inputCtx?.sampleRate ?? INPUT_SAMPLE_RATE,
         INPUT_SAMPLE_RATE
       );
-      const base64 = float32ToPcm16Base64(resampled);
+      const pcm = float32ToPcm16Array(resampled);
+      const base64 = bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+      this.recordTurnFrame(pcm, level);
       this.callbacks.onMicPcmBase64(base64);
     };
 
@@ -253,6 +320,92 @@ export class LiveAudioEngine {
 
   public hasActivePlayback(): boolean {
     return this.activeSources.size > 0;
+  }
+
+  private recordTurnFrame(pcm: Int16Array, rms: number): void {
+    // Ignore quiet frames while AI playback is active so residual speaker sound doesn't pollute user audio
+    const aiSpeaking = this.activeSources.size > 0;
+    const isVoice = rms >= (aiSpeaking ? 0.042 : SPEECH_RMS_THRESHOLD);
+    const frameMs = Math.round((pcm.length / INPUT_SAMPLE_RATE) * 1000);
+    const now = Date.now();
+
+    if (isVoice) {
+      if (this.turnFirstVoiceMs === 0) {
+        this.turnFirstVoiceMs = now;
+      } else if (this.turnCurrentGapMs >= 350) {
+        this.turnPauseCount += 1;
+        if (this.turnCurrentGapMs > this.turnLongestPauseMs) {
+          this.turnLongestPauseMs = this.turnCurrentGapMs;
+        }
+      }
+      this.turnCurrentGapMs = 0;
+      this.turnLastVoiceMs = now;
+      this.turnActiveSpeechMs += frameMs;
+      this.turnRmsSum += rms;
+      this.turnRmsFrames += 1;
+    } else if (this.turnFirstVoiceMs > 0) {
+      this.turnCurrentGapMs += frameMs;
+    }
+
+    // Keep speech frames plus small 350ms trailing/bridge buffer once user starts talking
+    if (this.turnFirstVoiceMs > 0 && (isVoice || this.turnCurrentGapMs <= 450)) {
+      this.turnChunks.push({ pcm, rms, ts: now });
+      this.turnTotalSamples += pcm.length;
+      while (this.turnTotalSamples > MAX_TURN_SAMPLES && this.turnChunks.length > 1) {
+        const dropped = this.turnChunks.shift();
+        if (dropped) this.turnTotalSamples -= dropped.pcm.length;
+      }
+    }
+  }
+
+  public resetTurnAudioCapture(): void {
+    this.turnChunks = [];
+    this.turnTotalSamples = 0;
+    this.turnFirstVoiceMs = 0;
+    this.turnLastVoiceMs = 0;
+    this.turnActiveSpeechMs = 0;
+    this.turnPauseCount = 0;
+    this.turnLongestPauseMs = 0;
+    this.turnCurrentGapMs = 0;
+    this.turnRmsSum = 0;
+    this.turnRmsFrames = 0;
+  }
+
+  public flushTurnAudioCapture(): TurnAudioCapture {
+    const durationMs =
+      this.turnFirstVoiceMs > 0 && this.turnLastVoiceMs >= this.turnFirstVoiceMs
+        ? Math.max(this.turnActiveSpeechMs, this.turnLastVoiceMs - this.turnFirstVoiceMs)
+        : this.turnActiveSpeechMs;
+    const metrics: SpeechTimingTelemetry = {
+      durationMs: Math.round(durationMs),
+      activeSpeechMs: Math.round(this.turnActiveSpeechMs),
+      pauseCount: this.turnPauseCount,
+      longestPauseMs: Math.round(this.turnLongestPauseMs),
+      speechRatio:
+        durationMs > 0
+          ? Math.min(1, Math.round((this.turnActiveSpeechMs / durationMs) * 100) / 100)
+          : 0,
+      avgRms:
+        this.turnRmsFrames > 0
+          ? Math.round((this.turnRmsSum / this.turnRmsFrames) * 1000) / 1000
+          : 0,
+    };
+
+    let audioWavBase64: string | undefined;
+    if (this.turnTotalSamples >= INPUT_SAMPLE_RATE * 0.25 && this.turnActiveSpeechMs >= 200) {
+      const merged = new Int16Array(this.turnTotalSamples);
+      let offset = 0;
+      for (const ch of this.turnChunks) {
+        merged.set(ch.pcm, offset);
+        offset += ch.pcm.length;
+      }
+      audioWavBase64 = encodePcm16ToWavBase64(merged, INPUT_SAMPLE_RATE);
+    }
+
+    this.resetTurnAudioCapture();
+    return audioWavBase64
+      ? { audioWavBase64, audioMimeType: 'audio/wav', metrics }
+      : { metrics };
   }
 
   public stop(): void {

@@ -1,0 +1,283 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { AccessToken } from 'livekit-server-sdk';
+import { validateAttachmentBuffer } from '../server/connect/connectRoutes.ts';
+import {
+  mintLiveKitParticipantToken,
+  verifyAndParseLiveKitWebhook,
+} from '../server/connect/livekitService.ts';
+import {
+  canonicalPairIds,
+  directConversationId,
+  formatDefaultUsername,
+  friendshipDocId,
+  isValidUsernameFormat,
+} from '../src/lib/connectHelpers.ts';
+
+process.env.NODE_ENV = 'test';
+process.env.FLUENTRA_ISOLATED_TEST = '1';
+process.env.FLUENTRA_NO_AUTOSTART = '1';
+
+const { createFluentraHttpServer, resetSecurityStateForTests } = await import('../server.ts');
+
+function makeSyntheticJwt(uid: string, email: string, projectId: string): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({
+      iss: `https://securetoken.google.com/${projectId}`,
+      aud: projectId,
+      sub: uid,
+      uid,
+      email,
+      email_verified: true,
+      iat: nowSec - 60,
+      exp: nowSec + 3600,
+    })
+  ).toString('base64url');
+  return `${header}.${payload}.synthetic_sig_connect_suite`;
+}
+
+let passed = 0;
+function check(name: string, fn: () => void | Promise<void>) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => {
+      passed += 1;
+      console.log(`  ✓ ${name}`);
+    });
+}
+
+async function runTests() {
+  console.log('Running Fluentra Connect System & Security Tests...\n');
+
+  // 1. Canonical IDs & Username validation
+  await check('Canonical pair IDs and DM conversation IDs are deterministic', () => {
+    assert.deepEqual(canonicalPairIds('userB', 'userA'), ['userA', 'userB']);
+    assert.equal(friendshipDocId('zUser', 'aUser'), 'aUser_zUser');
+    assert.equal(directConversationId('u2', 'u1'), 'dm_u1_u2');
+    assert.equal(directConversationId('u1', 'u2'), 'dm_u1_u2');
+  });
+
+  await check('Username validation rejects invalid characters and allows clean handles', () => {
+    assert.equal(isValidUsernameFormat('elena_usa99'), true);
+    assert.equal(isValidUsernameFormat('ab'), false);
+    assert.equal(isValidUsernameFormat('bad handle!'), false);
+    assert.equal(isValidUsernameFormat('<script>'), false);
+    const def = formatDefaultUsername('Sarah Connor!', 'AbC123456789');
+    assert.equal(isValidUsernameFormat(def), true);
+  });
+
+  // 2. Attachment magic-byte & MIME security checks
+  await check('Attachment validator accepts genuine JPEG, PNG, PDF, and plain text', () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pdf = Buffer.from('%PDF-1.7\n1 0 obj\n', 'ascii');
+    const txt = Buffer.from('Hello speaking partner notes!', 'utf8');
+
+    assert.equal(validateAttachmentBuffer('image/jpeg', jpeg).valid, true);
+    assert.equal(validateAttachmentBuffer('image/png', png).valid, true);
+    assert.equal(validateAttachmentBuffer('application/pdf', pdf).valid, true);
+    assert.equal(validateAttachmentBuffer('text/plain', txt).valid, true);
+  });
+
+  await check('Attachment validator rejects SVG, mismatched headers, and oversized buffers', () => {
+    const svg = Buffer.from('<svg onload="alert(1)"></svg>', 'utf8');
+    const fakeJpg = Buffer.from('<html>not a jpg</html>', 'utf8');
+    const huge = Buffer.alloc(490 * 1024, 0x41);
+
+    assert.equal(validateAttachmentBuffer('image/svg+xml', svg).valid, false);
+    assert.equal(validateAttachmentBuffer('image/jpeg', fakeJpg).valid, false);
+    assert.equal(validateAttachmentBuffer('text/plain', huge).valid, false);
+    assert.equal(validateAttachmentBuffer('text/plain', Buffer.alloc(0)).valid, false);
+  });
+
+  // 3. LiveKit Token Minting & Webhook signature verification
+  await check('LiveKit mints host/participant JWT with strict VideoGrant and rejects bad room names', async () => {
+    const testCfg = {
+      url: 'wss://test-connect.livekit.cloud',
+      apiKey: 'devkey_test_12345',
+      apiSecret: 'secret_key_for_unit_tests_32chars_min',
+      maxParticipants: 8,
+    };
+
+    const hostToken = await mintLiveKitParticipantToken({
+      roomName: 'fluentra_call_room001',
+      identity: 'uid_host',
+      displayName: 'Host Learner',
+      isHost: true,
+      configOverride: testCfg,
+    });
+    assert.ok(hostToken.token.split('.').length === 3);
+    assert.equal(hostToken.wsUrl, testCfg.url);
+
+    await assert.rejects(
+      () =>
+        mintLiveKitParticipantToken({
+          roomName: '../evil_room',
+          identity: 'uid_host',
+          displayName: 'Host',
+          isHost: false,
+          configOverride: testCfg,
+        }),
+      /INVALID_ROOM_NAME/
+    );
+  });
+
+  await check('LiveKit webhook verifier validates signed payload and rejects forged signatures', async () => {
+    const testCfg = {
+      url: 'wss://test-connect.livekit.cloud',
+      apiKey: 'devkey_test_12345',
+      apiSecret: 'secret_key_for_unit_tests_32chars_min',
+      maxParticipants: 8,
+    };
+    const rawBody = JSON.stringify({ event: 'room_finished', room: { name: 'fluentra_call_room001' } });
+    const badResult = await verifyAndParseLiveKitWebhook(rawBody, 'Bearer invalid.jwt.sig', testCfg);
+    assert.equal(badResult, null);
+
+    // Create valid LiveKit webhook auth token with sha256 claim matching rawBody
+    const { createHash } = await import('node:crypto');
+    const sha256 = createHash('sha256').update(rawBody).digest('base64');
+    const at = new AccessToken(testCfg.apiKey, testCfg.apiSecret, { identity: 'lk_webhook' });
+    at.sha256 = sha256;
+    const validAuth = await at.toJwt();
+    const parsed = await verifyAndParseLiveKitWebhook(rawBody, validAuth, testCfg);
+    assert.equal(parsed?.event, 'room_finished');
+    assert.equal(parsed?.room?.name, 'fluentra_call_room001');
+  });
+
+  // 4. HTTP Security & Consent Gate integration checks
+  resetSecurityStateForTests();
+  const projectConfig = JSON.parse(
+    readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8')
+  ) as { projectId?: string };
+  const projectId = projectConfig.projectId || 'fluentra-457a1';
+  const ACTIVE_STUDENT_TOKEN = makeSyntheticJwt('stu_active', 'active@fluentra.app', projectId);
+  const EXPIRED_STUDENT_TOKEN = makeSyntheticJwt('stu_expired', 'expired@fluentra.app', projectId);
+
+  const { httpServer } = createFluentraHttpServer({
+    verifyToken: async (token) => {
+      if (token === ACTIVE_STUDENT_TOKEN) {
+        return { uid: 'stu_active', email: 'active@fluentra.app', emailVerified: true };
+      }
+      if (token === EXPIRED_STUDENT_TOKEN) {
+        return { uid: 'stu_expired', email: 'expired@fluentra.app', emailVerified: true };
+      }
+      return null;
+    },
+    getTrialState: async (u) => {
+      if (u.uid === 'stu_expired') {
+        return {
+          subscriptionPlan: 'free',
+          trialStatus: 'expired',
+          subscriptionStatus: 'expired',
+          hasUsedTrial: true,
+          isExpired: true,
+        };
+      }
+      return {
+        subscriptionPlan: 'free',
+        trialStatus: 'active',
+        subscriptionStatus: 'trial',
+        hasUsedTrial: true,
+        trialStartedAtMs: Date.now() - 1000,
+        trialExpiresAtMs: Date.now() + 71 * 3600 * 1000,
+        isExpired: false,
+      };
+    },
+  });
+
+  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  const addr = httpServer.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    await check('Connect config rejects unauthenticated users and never leaks LiveKit secrets', async () => {
+      const unauth = await fetch(`${baseUrl}/api/connect/config`);
+      assert.equal(unauth.status, 401);
+
+      const authed = await fetch(`${baseUrl}/api/connect/config`, {
+        headers: { Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}` },
+      });
+      assert.equal(authed.status, 200);
+      const data = (await authed.json()) as Record<string, unknown>;
+      assert.equal('apiSecret' in data, false);
+      assert.equal('apiKey' in data, false);
+      assert.equal(typeof data.maxGroupParticipants, 'number');
+    });
+
+    await check('Call creation blocks expired free-trial users (403 TRIAL_EXPIRED) and works for active trial users', async () => {
+      const expiredResp = await fetch(`${baseUrl}/api/connect/calls/create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${EXPIRED_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({
+          callType: 'video',
+          mode: 'direct',
+          invitedParticipantIds: ['friend_1'],
+        }),
+      });
+      assert.equal(expiredResp.status, 403);
+      const expJson = (await expiredResp.json()) as { code?: string };
+      assert.equal(expJson.code, 'TRIAL_EXPIRED');
+
+      const okResp = await fetch(`${baseUrl}/api/connect/calls/create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({
+          callType: 'video',
+          mode: 'direct',
+          invitedParticipantIds: ['friend_1'],
+          hostName: 'Active Learner',
+        }),
+      });
+      assert.equal(okResp.status, 200);
+      const okJson = (await okResp.json()) as { ok?: boolean; sessionId?: string; inviteCode?: string };
+      assert.equal(okJson.ok, true);
+      assert.ok(okJson.sessionId?.startsWith('cs_'));
+      assert.ok(okJson.inviteCode?.startsWith('fc_'));
+    });
+
+    await check('AI Coach call summary fails closed (403) without explicit multi-participant recordingConsent', async () => {
+      const resp = await fetch(`${baseUrl}/api/connect/calls/ai-summary`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({
+          sessionId: 'cs_test_1',
+          recordingConsent: false,
+          consentedParticipantIds: ['stu_active'],
+          transcript: 'Speaker: Hello how are you today?',
+        }),
+      });
+      assert.equal(resp.status, 403);
+    });
+
+    await check('LiveKit webhook endpoint fails closed when not configured or unsigned', async () => {
+      const resp = await fetch(`${baseUrl}/api/connect/livekit-webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/webhook+json' },
+        body: JSON.stringify({ event: 'room_finished' }),
+      });
+      assert.ok(resp.status === 503 || resp.status === 401);
+    });
+  } finally {
+    httpServer.close();
+  }
+
+  console.log(`\nAll ${passed} Fluentra Connect tests passed!`);
+}
+
+runTests().catch((err) => {
+  console.error('Connect test failure:', err);
+  process.exit(1);
+});

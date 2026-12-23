@@ -194,18 +194,18 @@ export function WritingLab() {
   };
 
   return (
-    <div className="space-y-8">
-      <div className="grid lg:grid-cols-12 gap-6">
+    <div className="space-y-5 sm:space-y-8">
+      <div className="grid lg:grid-cols-12 gap-5 sm:gap-6">
         {/* Composer */}
-        <section className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-5">
+        <section className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4 sm:space-y-5">
           <div>
-            <h2 className="font-display text-xl font-bold text-white">Writing Studio</h2>
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white">Writing Studio</h2>
             <p className="text-xs text-slate-400 mt-1">
               Choose a prompt or write your own response, get instant AI feedback, and submit for teacher grading.
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap max-w-full">
             {WRITING_PROMPTS.map((p) => (
               <button
                 key={p.title}
@@ -214,7 +214,7 @@ export function WritingLab() {
                   setCustomTitle('');
                   setCefrLevel(p.level);
                 }}
-                className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                className={`text-xs px-3.5 py-2 min-h-[38px] sm:min-h-[40px] shrink-0 rounded-xl border transition-colors whitespace-nowrap ${
                   selectedPrompt.title === p.title && !customTitle
                     ? 'border-violet-500 bg-violet-600/20 text-white'
                     : 'border-slate-800 text-slate-400 hover:text-white'
@@ -225,7 +225,7 @@ export function WritingLab() {
             ))}
           </div>
 
-          <div className="rounded-xl bg-[#080d20] border border-slate-800 p-4">
+          <div className="rounded-xl bg-[#080d20] border border-slate-800 p-3.5 sm:p-4">
             <p className="text-xs text-sky-300 font-medium mb-1">Active Prompt ({cefrLevel})</p>
             <p className="text-sm text-slate-300 leading-relaxed">{selectedPrompt.prompt}</p>
           </div>
@@ -236,14 +236,14 @@ export function WritingLab() {
             onChange={(e) => setCustomTitle(e.target.value)}
             placeholder="Optional custom title..."
             maxLength={140}
-            className="w-full px-3.5 py-2.5 rounded-lg bg-[#080d20] border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+            className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#080d20] border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
           />
 
           <div>
             <textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              rows={9}
+              rows={8}
               maxLength={5000}
               placeholder="Write your response clearly and naturally..."
               className="w-full px-4 py-3 rounded-xl bg-[#080d20] border border-slate-800 text-sm text-slate-100 placeholder-slate-500 leading-relaxed focus:outline-none focus:border-violet-500 resize-y"
@@ -266,11 +266,11 @@ export function WritingLab() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-3">
             <button
               onClick={() => void handleGetAiReview()}
               disabled={reviewing}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
             >
               <Sparkles className="w-4 h-4" />
               {reviewing ? 'Evaluating...' : 'Review with AI'}
@@ -278,7 +278,7 @@ export function WritingLab() {
             <button
               onClick={() => void handleSaveSubmission()}
               disabled={submitting}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold transition-colors disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold transition-colors disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
               {submitting ? 'Submitting...' : 'Submit to Teacher'}
@@ -287,10 +287,10 @@ export function WritingLab() {
         </section>
 
         {/* AI Review Panel */}
-        <section className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-          <h3 className="font-display text-lg font-bold text-white mb-4">AI Writing Feedback</h3>
+        <section className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
+          <h3 className="font-display text-base sm:text-lg font-bold text-white mb-3.5 sm:mb-4">AI Writing Feedback</h3>
           {!review ? (
-            <div className="h-80 rounded-xl border border-dashed border-slate-800 flex flex-col items-center justify-center text-center p-6">
+            <div className="h-56 sm:h-80 rounded-xl border border-dashed border-slate-800 flex flex-col items-center justify-center text-center p-4 sm:p-6">
               <PenTool className="w-7 h-7 text-slate-600 mb-3" />
               <p className="text-sm font-medium text-slate-300">Ready when you are</p>
               <p className="text-xs text-slate-500 mt-1">
@@ -348,14 +348,14 @@ export function WritingLab() {
       </div>
 
       {/* Submission History */}
-      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
         <div className="flex items-center justify-between gap-4 mb-4">
           <h3 className="font-display text-lg font-bold text-white">Your Writing History</h3>
           {hasMoreSubs && (
             <button
               onClick={() => void handleLoadMoreSubs()}
               disabled={loadingMoreSubs}
-              className="px-3 py-1.5 rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-300 hover:text-white transition-colors disabled:opacity-50"
+              className="px-3.5 py-2 min-h-[38px] rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-300 hover:text-white transition-colors disabled:opacity-50"
             >
               {loadingMoreSubs ? 'Loading...' : 'Load More'}
             </button>
@@ -364,40 +364,71 @@ export function WritingLab() {
         {submissions.length === 0 ? (
           <p className="text-sm text-slate-400">No saved writing submissions yet.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-800 text-xs text-slate-400">
-                  <th className="py-2.5 pr-4 font-medium">Prompt</th>
-                  <th className="py-2.5 pr-4 font-medium">Level</th>
-                  <th className="py-2.5 pr-4 font-medium">Words</th>
-                  <th className="py-2.5 pr-4 font-medium">AI Score</th>
-                  <th className="py-2.5 pr-4 font-medium">Status</th>
-                  <th className="py-2.5 font-medium">Teacher Feedback</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {submissions.map((s) => (
-                  <tr key={s.id} className="hover:bg-white/[0.02]">
-                    <td className="py-3 pr-4 text-white font-medium">{s.promptTitle}</td>
-                    <td className="py-3 pr-4 text-slate-400">{s.cefrLevel}</td>
-                    <td className="py-3 pr-4 text-slate-400 tabular-nums">{s.wordCount}</td>
-                    <td className="py-3 pr-4 text-sky-300 tabular-nums">
+          <>
+            {/* Mobile Card Stack */}
+            <div className="md:hidden space-y-3">
+              {submissions.map((s) => (
+                <div key={s.id} className="rounded-xl border border-slate-800 bg-[#080d20] p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-sm font-semibold text-white leading-snug">{s.promptTitle}</p>
+                    <span className="font-mono text-xs font-bold text-sky-300 shrink-0 tabular-nums">
                       {typeof s.aiScore === 'number' ? `${Math.round(s.aiScore)}%` : '—'}
-                    </td>
-                    <td className="py-3 pr-4 text-xs capitalize text-slate-300">
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                    <span>Level {s.cefrLevel}</span>
+                    <span>·</span>
+                    <span className="tabular-nums">{s.wordCount} words</span>
+                    <span>·</span>
+                    <span className="capitalize text-slate-300">
                       {s.status === 'graded' && typeof s.teacherGrade === 'number'
                         ? `Graded (${Math.round(s.teacherGrade)}%)`
                         : s.status}
-                    </td>
-                    <td className="py-3 text-xs text-slate-400 max-w-xs">
-                      {s.teacherFeedback || 'Awaiting teacher review'}
-                    </td>
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400 pt-1 border-t border-slate-800/80">
+                    {s.teacherFeedback || 'Awaiting teacher review'}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table (Unchanged) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-800 text-xs text-slate-400">
+                    <th className="py-2.5 pr-4 font-medium">Prompt</th>
+                    <th className="py-2.5 pr-4 font-medium">Level</th>
+                    <th className="py-2.5 pr-4 font-medium">Words</th>
+                    <th className="py-2.5 pr-4 font-medium">AI Score</th>
+                    <th className="py-2.5 pr-4 font-medium">Status</th>
+                    <th className="py-2.5 font-medium">Teacher Feedback</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {submissions.map((s) => (
+                    <tr key={s.id} className="hover:bg-white/[0.02]">
+                      <td className="py-3 pr-4 text-white font-medium">{s.promptTitle}</td>
+                      <td className="py-3 pr-4 text-slate-400">{s.cefrLevel}</td>
+                      <td className="py-3 pr-4 text-slate-400 tabular-nums">{s.wordCount}</td>
+                      <td className="py-3 pr-4 text-sky-300 tabular-nums">
+                        {typeof s.aiScore === 'number' ? `${Math.round(s.aiScore)}%` : '—'}
+                      </td>
+                      <td className="py-3 pr-4 text-xs capitalize text-slate-300">
+                        {s.status === 'graded' && typeof s.teacherGrade === 'number'
+                          ? `Graded (${Math.round(s.teacherGrade)}%)`
+                          : s.status}
+                      </td>
+                      <td className="py-3 text-xs text-slate-400 max-w-xs">
+                        {s.teacherFeedback || 'Awaiting teacher review'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

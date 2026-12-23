@@ -106,6 +106,19 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
     cache: 'no-store',
   });
 
+  // Handle server-authoritative trial expiration immediately in the UI
+  if (sameOrigin && response.status === 403 && typeof window !== 'undefined') {
+    const expClone = response.clone();
+    try {
+      const errData = (await expClone.json()) as { code?: string };
+      if (errData?.code === 'TRIAL_EXPIRED') {
+        window.dispatchEvent(new CustomEvent('fluentra:trial-expired'));
+      }
+    } catch {
+      // ignore non-JSON 403
+    }
+  }
+
   // Transparently refresh and retry once if the server rotated its CSRF signing key (e.g., restart)
   if (sameOrigin && MUTATING_METHODS.has(method) && response.status === 403) {
     const cloned = response.clone();

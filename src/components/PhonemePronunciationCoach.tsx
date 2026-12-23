@@ -1,13 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
-  ArrowRight,
   CheckCircle2,
   Headphones,
   Loader2,
   Mic,
   MicOff,
-  RotateCcw,
   Sparkles,
   Volume2,
   X,
@@ -29,6 +27,8 @@ export interface PhonemeWordAnalysis {
 export interface PronunciationAnalysisResult {
   overallScore: number;
   primaryAccentTrait: string;
+  analyzedFromAudio?: boolean;
+  heardTranscript?: string;
   phonemes: PhonemeWordAnalysis[];
   targetedExercise: {
     title: string;
@@ -129,6 +129,29 @@ export function PhonemePronunciationCoach({
   const [playingWord, setPlayingWord] = useState<string | null>(null);
   const [activePhonemeCard, setActivePhonemeCard] = useState<number>(0);
   const [recording, setRecording] = useState<boolean>(false);
+  const [recordedClip, setRecordedClip] = useState<{
+    base64: string;
+    mimeType: string;
+    targetPhrase: string;
+  } | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimeoutRef.current !== null) {
+        window.clearTimeout(recordTimeoutRef.current);
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
 
   async function handleSpeakText(text: string, id: string) {
     if (playingWord) return;
@@ -170,9 +193,19 @@ export function PhonemePronunciationCoach({
     }
   }
 
-  async function handleAnalyze(textToAnalyze: string) {
+  async function handleAnalyze(
+    textToAnalyze: string,
+    audioPayload?: { base64: string; mimeType: string } | null
+  ) {
     const clean = textToAnalyze.trim();
-    if (!clean || analyzing) return;
+    const activeAudio =
+      audioPayload !== undefined
+        ? audioPayload
+        : recordedClip && recordedClip.targetPhrase === clean
+          ? { base64: recordedClip.base64, mimeType: recordedClip.mimeType }
+          : null;
+
+    if ((!clean && !activeAudio) || analyzing) return;
     setAnalyzing(true);
     setErrorMsg(null);
     try {
@@ -180,6 +213,13 @@ export function PhonemePronunciationCoach({
         method: 'POST',
         body: JSON.stringify({
           text: clean,
+          targetText: clean,
+          ...(activeAudio
+            ? {
+                audioBase64: activeAudio.base64,
+                audioMimeType: activeAudio.mimeType,
+              }
+            : {}),
           cefrLevel: profile?.cefrLevel || 'B2',
         }),
       });
@@ -193,9 +233,12 @@ export function PhonemePronunciationCoach({
       if (user?.uid) {
         void logAiUsage(
           'ielts_speaking',
-          data.usage?.model || 'gemini-3.5-flash-lite',
-          data.usage?.estimatedTokens || 220
+          data.usage?.model || 'gemini-helium',
+          data.usage?.estimatedTokens || 320
         );
+      }
+      if (data.heardTranscript && !clean) {
+        setInputText(data.heardTranscript);
       }
       setResult(data);
     } catch (err) {
@@ -209,22 +252,42 @@ export function PhonemePronunciationCoach({
 
   async function handleRecordMicrophone() {
     if (recording) {
+      if (recordTimeoutRef.current !== null) {
+        window.clearTimeout(recordTimeoutRef.current);
+        recordTimeoutRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+        mediaRecorderRef.current.stop();
+      }
       setRecording(false);
       return;
     }
+
     setErrorMsg(null);
+    const targetPhraseSnapshot = inputText.trim();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
       const chunks: Blob[] = [];
+
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunks.push(e.data);
       };
+
       recorder.onstop = async () => {
+        if (recordTimeoutRef.current !== null) {
+          window.clearTimeout(recordTimeoutRef.current);
+          recordTimeoutRef.current = null;
+        }
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-        if (blob.size < 600) return;
-        setAnalyzing(true);
+        mediaRecorderRef.current = null;
+        const mimeType = (recorder.mimeType || 'audio/webm').split(';')[0] || 'audio/webm';
+        const blob = new Blob(chunks, { type: mimeType });
+        if (blob.size < 600) {
+          setErrorMsg('No clear speech captured. Speak closer to the microphone and try again.');
+          return;
+        }
         try {
           const base64 = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
@@ -236,30 +299,25 @@ export function PhonemePronunciationCoach({
             reader.onerror = () => reject(new Error('Audio encoding failed.'));
             reader.readAsDataURL(blob);
           });
-          const res = await authFetch('/api/coach/transcribe', {
-            method: 'POST',
-            body: JSON.stringify({ audioBase64: base64, mimeType: blob.type || 'audio/webm' }),
+          setRecordedClip({
+            base64,
+            mimeType,
+            targetPhrase: targetPhraseSnapshot,
           });
-          const data = (await res.json()) as { transcript?: string; error?: string };
-          if (res.ok && data.transcript?.trim()) {
-            setInputText(data.transcript.trim());
-            void handleAnalyze(data.transcript.trim());
-          } else {
-            throw new Error(data.error || 'Speech could not be detected clearly.');
-          }
+          await handleAnalyze(targetPhraseSnapshot, { base64, mimeType });
         } catch (err) {
-          setErrorMsg(err instanceof Error ? err.message : 'Audio transcription failed.');
-          setAnalyzing(false);
+          setErrorMsg(err instanceof Error ? err.message : 'Acoustic analysis failed.');
         }
       };
+
       recorder.start();
       setRecording(true);
-      setTimeout(() => {
+      recordTimeoutRef.current = window.setTimeout(() => {
         if (recorder.state === 'recording') {
           recorder.stop();
           setRecording(false);
         }
-      }, 7000);
+      }, 9000);
     } catch {
       setErrorMsg('Microphone access is required to analyze spoken pronunciation.');
       setRecording(false);
@@ -319,8 +377,9 @@ export function PhonemePronunciationCoach({
                 key={d.label}
                 type="button"
                 onClick={() => {
+                  setRecordedClip(null);
                   setInputText(d.text);
-                  void handleAnalyze(d.text);
+                  void handleAnalyze(d.text, null);
                 }}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
                   inputText === d.text
@@ -336,14 +395,25 @@ export function PhonemePronunciationCoach({
 
         {/* Input Bar */}
         <div className="rounded-xl border border-slate-800 bg-[#080d20] p-4 space-y-3">
-          <label className="block text-xs font-medium text-slate-300">
-            Phrase or Word to Analyze
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="block text-xs font-medium text-slate-300">
+              Phrase or Word to Analyze
+            </label>
+            {recordedClip && recordedClip.targetPhrase === inputText.trim() && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                <CheckCircle2 className="h-3 w-3" />
+                Voice waveform captured · ready for acoustic scoring
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
+              onChange={(e) => {
+                setInputText(e.target.value);
+                setRecordedClip(null);
+              }}
               placeholder="Type any word or phrase (e.g. 'Three thousand thinkers')..."
               className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#060918] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
             />
@@ -357,7 +427,7 @@ export function PhonemePronunciationCoach({
               }`}
             >
               {recording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4 text-sky-300" />}
-              {recording ? 'Listening (7s)...' : 'Record Voice'}
+              {recording ? 'Stop & Analyze' : 'Record Voice'}
             </button>
             <button
               type="button"
@@ -371,13 +441,16 @@ export function PhonemePronunciationCoach({
             <button
               type="button"
               onClick={() => void handleAnalyze(inputText)}
-              disabled={analyzing || !inputText.trim()}
+              disabled={analyzing || (!inputText.trim() && !recordedClip)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-violet-500 whitespace-nowrap disabled:opacity-50"
             >
               {analyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
               {analyzing ? 'Analyzing IPA...' : 'Analyze Phonemes'}
             </button>
           </div>
+          <p className="text-[11px] text-slate-400">
+            Click <span className="text-sky-300 font-medium">Record Voice</span> and speak the phrase aloud to measure real phoneme articulation, consonant endings, and word stress from your audio waveform.
+          </p>
         </div>
 
         {errorMsg && (
@@ -393,10 +466,26 @@ export function PhonemePronunciationCoach({
             {/* Top metrics */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
               <div>
-                <p className="text-xs font-mono text-emerald-300">Phonemic Analysis Complete</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-mono text-emerald-300">Phonemic Analysis Complete</p>
+                  <span
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                      result.analyzedFromAudio
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                    }`}
+                  >
+                    {result.analyzedFromAudio ? 'Audio Waveform Verified' : 'Script Phonetics Preview'}
+                  </span>
+                </div>
                 <p className="mt-1 text-sm text-slate-300">
                   Detected trait: <span className="font-semibold text-white">{result.primaryAccentTrait}</span>
                 </p>
+                {result.analyzedFromAudio && result.heardTranscript && (
+                  <p className="mt-1 text-xs text-slate-400">
+                    Heard speech: <span className="italic text-slate-200">"{result.heardTranscript}"</span>
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-3">

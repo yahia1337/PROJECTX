@@ -21,6 +21,11 @@ import { AppLanguage, SUPPORTED_LANGUAGES, useTranslation } from '../lib/i18n';
 import { AppTheme, useTheme } from '../lib/theme';
 import { sound } from '../lib/sound';
 import { useAuth } from './AuthContext';
+import {
+  COMMON_TIMEZONES,
+  detectDeviceTimezone,
+  formatTimezoneShortOffset,
+} from '../lib/trial';
 
 interface SettingsModalProps {
   open: boolean;
@@ -31,11 +36,19 @@ interface SettingsModalProps {
 export function SettingsModal({ open, onClose, embedded = false }: SettingsModalProps) {
   const { lang, setLanguage, t, dir } = useTranslation();
   const { theme, setTheme, isDark } = useTheme();
-  const { user, profile, isVerified } = useAuth();
+  const { user, profile, isVerified, trialInfo, updateTimezonePreference } = useAuth();
 
   const [soundEnabled, setSoundEnabled] = useState(() => sound.isEnabled());
   const [dailyMinutes, setDailyMinutes] = useState(profile?.dailyGoalMinutes ?? 15);
   const [savedToast, setSavedToast] = useState(false);
+  const [tzSaving, setTzSaving] = useState(false);
+
+  const detectedTz = detectDeviceTimezone();
+  const autoSyncTz = profile?.timezone?.autoSync ?? true;
+  const preferredTz = profile?.timezone?.preferred || detectedTz;
+  const timezoneOptions = COMMON_TIMEZONES.some((z) => z.id === detectedTz)
+    ? COMMON_TIMEZONES
+    : [{ id: detectedTz, label: `Detected (${detectedTz})` }, ...COMMON_TIMEZONES];
 
   if (!open && !embedded) return null;
 
@@ -65,15 +78,15 @@ export function SettingsModal({ open, onClose, embedded = false }: SettingsModal
   };
 
   const modalBody = (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
+      <div className="flex items-start justify-between gap-3 sm:gap-4 border-b border-slate-800 pb-3.5 sm:pb-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-violet-300">
             <Globe className="h-4 w-4 text-violet-400" />
             <span>{t('settings.title')}</span>
           </div>
-          <h2 className="mt-1 font-display text-xl font-bold text-white">
+          <h2 className="mt-1 font-display text-lg sm:text-xl font-bold text-white">
             {t('common.settings')}
           </h2>
           <p className="mt-0.5 text-xs text-slate-400">
@@ -85,7 +98,7 @@ export function SettingsModal({ open, onClose, embedded = false }: SettingsModal
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-700 p-1.5 text-slate-400 hover:border-slate-500 hover:text-white transition"
+            className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-700 text-slate-400 hover:border-slate-500 hover:text-white transition shrink-0"
             aria-label={t('common.close')}
           >
             <X className="h-4 w-4" />
@@ -108,7 +121,7 @@ export function SettingsModal({ open, onClose, embedded = false }: SettingsModal
           {t('settings.langDesc')}
         </p>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 pt-1">
           {SUPPORTED_LANGUAGES.map((item) => {
             const active = lang === item.code;
             return (
@@ -116,7 +129,7 @@ export function SettingsModal({ open, onClose, embedded = false }: SettingsModal
                 key={item.code}
                 type="button"
                 onClick={() => handleLanguageChange(item.code)}
-                className={`flex flex-col items-start justify-between p-3 rounded-xl border text-left transition-all ${
+                className={`flex flex-col items-start justify-between p-2.5 sm:p-3 rounded-xl border text-left transition-all ${
                   active
                     ? 'border-violet-500 bg-violet-600/15 ring-1 ring-violet-500/50 shadow-sm'
                     : 'border-slate-800 bg-[#080d20] hover:border-slate-700 text-slate-300'
@@ -161,12 +174,12 @@ export function SettingsModal({ open, onClose, embedded = false }: SettingsModal
           {t('settings.themeDesc')}
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-2.5 pt-1">
           {/* Dark Theme Button */}
           <button
             type="button"
             onClick={() => handleThemeChange('dark')}
-            className={`flex items-center justify-between p-3.5 rounded-xl border text-left transition-all ${
+            className={`flex items-center justify-between p-3 sm:p-3.5 rounded-xl border text-left transition-all ${
               theme === 'dark'
                 ? 'border-violet-500 bg-violet-600/15 ring-1 ring-violet-500/50'
                 : 'border-slate-800 bg-[#080d20] hover:border-slate-700 text-slate-300'
@@ -188,7 +201,7 @@ export function SettingsModal({ open, onClose, embedded = false }: SettingsModal
           <button
             type="button"
             onClick={() => handleThemeChange('light')}
-            className={`flex items-center justify-between p-3.5 rounded-xl border text-left transition-all ${
+            className={`flex items-center justify-between p-3 sm:p-3.5 rounded-xl border text-left transition-all ${
               theme === 'light'
                 ? 'border-violet-500 bg-violet-600/15 ring-1 ring-violet-500/50'
                 : 'border-slate-800 bg-[#080d20] hover:border-slate-700 text-slate-300'
@@ -210,7 +223,7 @@ export function SettingsModal({ open, onClose, embedded = false }: SettingsModal
           <button
             type="button"
             onClick={() => handleThemeChange('system')}
-            className={`flex items-center justify-between p-3.5 rounded-xl border text-left transition-all ${
+            className={`flex items-center justify-between p-3 sm:p-3.5 rounded-xl border text-left transition-all ${
               theme === 'system'
                 ? 'border-violet-500 bg-violet-600/15 ring-1 ring-violet-500/50'
                 : 'border-slate-800 bg-[#080d20] hover:border-slate-700 text-slate-300'
@@ -305,7 +318,98 @@ export function SettingsModal({ open, onClose, embedded = false }: SettingsModal
         </div>
       </section>
 
-      {/* Section 5: Account info if logged in */}
+      {/* Section 5: Timezone & Trial Clock Display */}
+      {user && (
+        <section className="space-y-3 pt-4 border-t border-slate-800/80">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-sm font-semibold text-white flex items-center gap-2">
+              <Globe className="h-4 w-4 text-violet-300" />
+              <span>Timezone &amp; Trial Clock</span>
+            </label>
+            <span className="text-[11px] font-mono text-sky-300">
+              {trialInfo.activeTimezone} ({formatTimezoneShortOffset(trialInfo.expiresAtMs, trialInfo.activeTimezone)})
+            </span>
+          </div>
+          <p className="text-xs text-slate-400">
+            Dates and your local trial expiration time automatically follow your device timezone. Changing timezone only changes display — your UTC trial duration never shifts.
+          </p>
+
+          <div className="rounded-xl border border-slate-800 bg-[#080d20] p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-white">Auto-detect timezone</p>
+                <p className="text-[11px] text-slate-400">Detected: {detectedTz}</p>
+              </div>
+              <button
+                type="button"
+                disabled={tzSaving}
+                onClick={async () => {
+                  sound.playTab();
+                  setTzSaving(true);
+                  try {
+                    const nextAuto = !autoSyncTz;
+                    await updateTimezonePreference(nextAuto ? detectedTz : preferredTz, nextAuto);
+                    triggerSaved();
+                  } finally {
+                    setTzSaving(false);
+                  }
+                }}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-50 ${
+                  autoSyncTz ? 'bg-violet-600' : 'bg-slate-700'
+                }`}
+                role="switch"
+                aria-checked={autoSyncTz}
+                aria-label="Auto-detect timezone"
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    autoSyncTz ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {!autoSyncTz && (
+              <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                <label className="block text-[11px] font-medium text-slate-300" htmlFor="fluentra-tz-select">
+                  Preferred Display Timezone
+                </label>
+                <select
+                  id="fluentra-tz-select"
+                  disabled={tzSaving}
+                  value={preferredTz}
+                  onChange={async (e) => {
+                    const nextTz = e.target.value;
+                    setTzSaving(true);
+                    try {
+                      await updateTimezonePreference(nextTz, false);
+                      triggerSaved();
+                    } finally {
+                      setTzSaving(false);
+                    }
+                  }}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-[#0b1026] border border-slate-700 text-xs text-white"
+                >
+                  {timezoneOptions.map((tz) => (
+                    <option key={tz.id} value={tz.id}>
+                      {tz.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {trialInfo.expiresAtLabel && (
+              <p className="text-[11px] text-slate-300 pt-1">
+                {trialInfo.isExpired ? 'Trial ended:' : 'Local trial expiration:'}{' '}
+                <span className="font-semibold text-white">{trialInfo.expiresAtLabel}</span>
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Section 6: Account info if logged in */}
       {user && (
         <section className="space-y-3 pt-4 border-t border-slate-800/80">
           <label className="text-sm font-semibold text-white flex items-center gap-2">
@@ -362,7 +466,7 @@ export function SettingsModal({ open, onClose, embedded = false }: SettingsModal
 
   if (embedded) {
     return (
-      <div className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 max-w-2xl mx-auto" dir={dir}>
+      <div className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 max-w-2xl mx-auto" dir={dir}>
         {modalBody}
       </div>
     );

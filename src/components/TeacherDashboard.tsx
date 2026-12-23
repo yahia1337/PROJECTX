@@ -548,7 +548,7 @@ export function TeacherDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
         <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800 overflow-x-auto no-scrollbar max-w-full flex-nowrap">
           {(
             [
@@ -563,7 +563,7 @@ export function TeacherDashboard() {
             <button
               key={id}
               onClick={() => setTab(id)}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`px-3 sm:px-4 py-1.5 sm:py-2 min-h-[38px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 tab === id ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -574,7 +574,7 @@ export function TeacherDashboard() {
 
         <button
           onClick={() => void handleSeedCurriculum()}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+          className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[38px] rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
         >
           <Database className="w-3.5 h-3.5 text-sky-300" />
           Sync Starter Curriculum
@@ -594,10 +594,10 @@ export function TeacherDashboard() {
       )}
 
       {tab === 'students' && (
-        <div className="space-y-6">
-          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-            <h3 className="font-display text-lg font-bold text-white mb-4">Class CEFR Distribution</h3>
-            <div className="h-56">
+        <div className="space-y-5 sm:space-y-6">
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
+            <h3 className="font-display text-base sm:text-lg font-bold text-white mb-4">Class CEFR Distribution</h3>
+            <div className="h-48 sm:h-56">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={levelDistribution}>
                   <XAxis dataKey="level" stroke="#64748b" fontSize={12} />
@@ -616,9 +616,9 @@ export function TeacherDashboard() {
             </div>
           </section>
 
-          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-            <div className="flex items-center justify-between gap-4 mb-4">
-              <h3 className="font-display text-lg font-bold text-white">
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="font-display text-base sm:text-lg font-bold text-white">
                 Learner Roster ({students.length} / {totalStudentsCount})
               </h3>
               {hasMoreStudents && (
@@ -633,65 +633,116 @@ export function TeacherDashboard() {
             {loading ? (
               <p className="text-sm text-slate-400">Loading learners...</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-xs text-slate-400">
-                      <th className="py-2.5 pr-4 font-medium">Name</th>
-                      <th className="py-2.5 pr-4 font-medium">Role</th>
-                      <th className="py-2.5 pr-4 font-medium">CEFR</th>
-                      <th className="py-2.5 pr-4 font-medium">XP</th>
-                      <th className="py-2.5 pr-4 font-medium">Lessons</th>
-                      <th className="py-2.5 pr-4 font-medium">Avg Quiz</th>
-                      <th className="py-2.5 font-medium">Cohort Link</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {students.map((s) => {
-                      const linkedToMe = s.assignedTeacherId === user?.uid;
-                      return (
-                        <tr key={s.uid}>
-                          <td className="py-3 pr-4">
-                            <p className="text-white font-medium">{s.displayName}</p>
-                            <p className="text-xs text-slate-500">{s.email}</p>
-                          </td>
-                          <td className="py-3 pr-4 text-xs capitalize text-slate-300">{s.role}</td>
-                          <td className="py-3 pr-4 text-violet-300 font-medium">{s.cefrLevel}</td>
-                          <td className="py-3 pr-4 text-slate-300 tabular-nums">{s.xp}</td>
-                          <td className="py-3 pr-4 text-slate-300 tabular-nums">{s.completedLessonsCount ?? 0}</td>
-                          <td className="py-3 pr-4 text-sky-300 tabular-nums">{Math.round(s.avgQuizScore ?? 0)}%</td>
-                          <td className="py-3">
-                            {s.role === 'student' && !linkedToMe ? (
-                              <button
-                                onClick={() => void handleAssignToMyCohort(s)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-700 hover:border-violet-500/60 text-xs text-slate-300 hover:text-white"
-                              >
-                                <UserPlus className="w-3 h-3" />
-                                Link Cohort
-                              </button>
-                            ) : linkedToMe ? (
-                              <span className="text-xs text-emerald-300 font-medium">In Your Cohort</span>
-                            ) : (
-                              <span className="text-xs text-slate-500">—</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                {/* Mobile Responsive Learner Cards */}
+                <div className="md:hidden space-y-3">
+                  {students.map((s) => {
+                    const linkedToMe = s.assignedTeacherId === user?.uid;
+                    return (
+                      <div
+                        key={s.uid}
+                        className="rounded-xl border border-slate-800 bg-[#080d20] p-4 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white truncate">{s.displayName}</p>
+                            <p className="text-xs text-slate-500 truncate">{s.email}</p>
+                          </div>
+                          <span className="text-xs font-mono font-semibold text-violet-300 shrink-0">
+                            {s.cefrLevel}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80 text-xs tabular-nums">
+                          <div>
+                            <p className="text-[10px] text-slate-500">XP</p>
+                            <p className="font-semibold text-slate-200">{s.xp}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-slate-500">Lessons</p>
+                            <p className="font-semibold text-slate-200">{s.completedLessonsCount ?? 0}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-slate-500">Avg Quiz</p>
+                            <p className="font-semibold text-sky-300">{Math.round(s.avgQuizScore ?? 0)}%</p>
+                          </div>
+                        </div>
+                        {s.role === 'student' && !linkedToMe ? (
+                          <button
+                            onClick={() => void handleAssignToMyCohort(s)}
+                            className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-medium text-slate-200"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Link Cohort
+                          </button>
+                        ) : linkedToMe ? (
+                          <p className="text-xs text-emerald-300 font-medium pt-1">In Your Cohort</p>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-xs text-slate-400">
+                        <th className="py-2.5 pr-4 font-medium">Name</th>
+                        <th className="py-2.5 pr-4 font-medium">Role</th>
+                        <th className="py-2.5 pr-4 font-medium">CEFR</th>
+                        <th className="py-2.5 pr-4 font-medium">XP</th>
+                        <th className="py-2.5 pr-4 font-medium">Lessons</th>
+                        <th className="py-2.5 pr-4 font-medium">Avg Quiz</th>
+                        <th className="py-2.5 font-medium">Cohort Link</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {students.map((s) => {
+                        const linkedToMe = s.assignedTeacherId === user?.uid;
+                        return (
+                          <tr key={s.uid}>
+                            <td className="py-3 pr-4">
+                              <p className="text-white font-medium">{s.displayName}</p>
+                              <p className="text-xs text-slate-500">{s.email}</p>
+                            </td>
+                            <td className="py-3 pr-4 text-xs capitalize text-slate-300">{s.role}</td>
+                            <td className="py-3 pr-4 text-violet-300 font-medium">{s.cefrLevel}</td>
+                            <td className="py-3 pr-4 text-slate-300 tabular-nums">{s.xp}</td>
+                            <td className="py-3 pr-4 text-slate-300 tabular-nums">{s.completedLessonsCount ?? 0}</td>
+                            <td className="py-3 pr-4 text-sky-300 tabular-nums">{Math.round(s.avgQuizScore ?? 0)}%</td>
+                            <td className="py-3">
+                              {s.role === 'student' && !linkedToMe ? (
+                                <button
+                                  onClick={() => void handleAssignToMyCohort(s)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-700 hover:border-violet-500/60 text-xs text-slate-300 hover:text-white"
+                                >
+                                  <UserPlus className="w-3 h-3" />
+                                  Link Cohort
+                                </button>
+                              ) : linkedToMe ? (
+                                <span className="text-xs text-emerald-300 font-medium">In Your Cohort</span>
+                              ) : (
+                                <span className="text-xs text-slate-500">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         </div>
       )}
 
       {tab === 'courses' && (
-        <div className="grid lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 space-y-6">
+        <div className="grid lg:grid-cols-12 gap-5 sm:gap-6">
+          <div className="lg:col-span-5 space-y-5 sm:space-y-6">
             <form
               onSubmit={handleCreateCourse}
-              className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-4"
+              className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4"
             >
               <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
                 <GraduationCap className="w-5 h-5 text-sky-300" />
@@ -714,7 +765,7 @@ export function TeacherDashboard() {
                 placeholder="Course overview and goals..."
                 className="w-full px-3.5 py-2.5 rounded-lg bg-[#080d20] border border-slate-800 text-sm text-white"
               />
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <select
                   value={cLevel}
                   onChange={(e) => setCLevel(e.target.value as CefrLevel)}
@@ -758,7 +809,7 @@ export function TeacherDashboard() {
             {courses.length > 0 && students.length > 0 && (
               <form
                 onSubmit={handleEnrollStudentManually}
-                className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-4"
+                className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4"
               >
                 <h3 className="font-display text-base font-bold text-white">Enroll Student in Course</h3>
                 <select
@@ -799,9 +850,9 @@ export function TeacherDashboard() {
             )}
           </div>
 
-          <div className="lg:col-span-7 space-y-6">
-            <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-3">
-              <h3 className="font-display text-lg font-bold text-white">Your Courses ({courses.length})</h3>
+          <div className="lg:col-span-7 space-y-5 sm:space-y-6">
+            <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-3">
+              <h3 className="font-display text-base sm:text-lg font-bold text-white">Your Courses ({courses.length})</h3>
               {courses.length === 0 ? (
                 <p className="text-sm text-slate-400">No courses created yet. Create one on the left.</p>
               ) : (
@@ -812,7 +863,7 @@ export function TeacherDashboard() {
                   return (
                     <div
                       key={c.id}
-                      className="rounded-xl bg-[#080d20] border border-slate-800 p-4 flex items-center justify-between gap-4"
+                      className="rounded-xl bg-[#080d20] border border-slate-800 p-3.5 sm:p-4 flex items-center justify-between gap-4"
                     >
                       <div className="min-w-0">
                         <p className="text-xs text-sky-300 mb-1">
@@ -823,7 +874,7 @@ export function TeacherDashboard() {
                       </div>
                       <button
                         onClick={() => void handleDeleteCourse(c.id)}
-                        className="p-2 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors"
+                        className="p-2 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors shrink-0"
                         aria-label={`Delete ${c.title}`}
                       >
                         <Trash2 className="w-4 h-4" />
@@ -834,7 +885,7 @@ export function TeacherDashboard() {
               )}
             </section>
 
-            <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-3">
+            <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-3">
               <h3 className="font-display text-lg font-bold text-white">
                 Course Enrollments ({enrollments.length})
               </h3>
@@ -863,12 +914,12 @@ export function TeacherDashboard() {
       )}
 
       {tab === 'lessons' && (
-        <div className="grid lg:grid-cols-12 gap-6">
+        <div className="grid lg:grid-cols-12 gap-5 sm:gap-6">
           <form
             onSubmit={handleCreateLesson}
-            className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-4"
+            className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4"
           >
-            <h3 className="font-display text-lg font-bold text-white">Create New Lesson</h3>
+            <h3 className="font-display text-base sm:text-lg font-bold text-white">Create New Lesson</h3>
             <input
               type="text"
               value={lTitle}
@@ -974,9 +1025,9 @@ export function TeacherDashboard() {
             </div>
           </form>
 
-          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+          <section className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
             <div className="flex items-center justify-between gap-3 mb-4">
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-base sm:text-lg font-bold text-white">
                 Your Published Lessons ({lessons.length})
               </h3>
               {hasMoreLessons && (
@@ -1021,12 +1072,12 @@ export function TeacherDashboard() {
       )}
 
       {tab === 'assignments' && (
-        <div className="grid lg:grid-cols-12 gap-6">
+        <div className="grid lg:grid-cols-12 gap-5 sm:gap-6">
           <form
             onSubmit={handleCreateAssignment}
-            className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-4"
+            className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4"
           >
-            <h3 className="font-display text-lg font-bold text-white">Create Assignment</h3>
+            <h3 className="font-display text-base sm:text-lg font-bold text-white">Create Assignment</h3>
             <input
               type="text"
               value={aTitle}
@@ -1058,7 +1109,7 @@ export function TeacherDashboard() {
               placeholder="Instructions for students..."
               className="w-full px-3.5 py-2.5 rounded-lg bg-[#080d20] border border-slate-800 text-sm text-white"
             />
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <select
                 value={aLevel}
                 onChange={(e) => setALevel(e.target.value as CefrLevel)}
@@ -1096,8 +1147,8 @@ export function TeacherDashboard() {
             </button>
           </form>
 
-          <section className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-3">
-            <h3 className="font-display text-lg font-bold text-white mb-2">
+          <section className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-3">
+            <h3 className="font-display text-base sm:text-lg font-bold text-white mb-2">
               Your Assignments ({assignments.length})
             </h3>
             {assignments.length === 0 ? (
@@ -1130,7 +1181,7 @@ export function TeacherDashboard() {
                   feedback: sub.feedback || '',
                 };
                 return (
-                  <div key={sub.id} className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-4">
+                  <div key={sub.id} className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-3.5 sm:space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="text-xs text-slate-400">
@@ -1144,7 +1195,7 @@ export function TeacherDashboard() {
                           : 'Awaiting review'}
                       </span>
                     </div>
-                    <p className="rounded-xl bg-[#080d20] border border-slate-800 p-4 text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">
+                    <p className="rounded-xl bg-[#080d20] border border-slate-800 p-3.5 sm:p-4 text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">
                       {sub.content}
                     </p>
                     <div className="grid sm:grid-cols-12 gap-3 items-center">
@@ -1175,7 +1226,7 @@ export function TeacherDashboard() {
                       />
                       <button
                         onClick={() => void handleGradeAssignmentSubmission(sub)}
-                        className="sm:col-span-2 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors"
+                        className="sm:col-span-2 min-h-[40px] py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors"
                       >
                         Save Grade
                       </button>
@@ -1191,7 +1242,7 @@ export function TeacherDashboard() {
               Writing Lab Submissions ({submissions.length})
             </h3>
             {submissions.length === 0 ? (
-              <div className="rounded-2xl border border-slate-800 bg-[#0b1026] p-8 text-center text-sm text-slate-400">
+              <div className="rounded-2xl border border-slate-800 bg-[#0b1026] p-5 sm:p-8 text-center text-sm text-slate-400">
                 No student writing submissions awaiting review.
               </div>
             ) : (
@@ -1201,7 +1252,7 @@ export function TeacherDashboard() {
                   feedback: sub.teacherFeedback || '',
                 };
                 return (
-                  <div key={sub.id} className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-4">
+                  <div key={sub.id} className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-3.5 sm:space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="text-xs text-slate-400">

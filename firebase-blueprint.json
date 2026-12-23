@@ -54,6 +54,30 @@
         "readingScore": { "type": "number" },
         "writingScore": { "type": "number" },
         "subscriptionPlan": { "type": "string", "enum": ["free", "pro", "cohort"] },
+        "trialStatus": { "type": "string", "enum": ["not_started", "active", "expired"] },
+        "trialStartedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when the student first started using the platform." },
+        "trialExpiresAt": { "type": "string", "format": "date-time", "description": "Server timestamp exactly 72 hours after trialStartedAt." },
+        "subscriptionStatus": { "type": "string", "enum": ["trial", "expired", "active"] },
+        "hasUsedTrial": { "type": "boolean", "description": "Immutable once true; prevents resetting the one-time free trial." },
+        "trialActivationSource": { "type": "string", "enum": ["auth_register", "auth_login", "google_login", "dashboard", "lessons", "coach", "writing", "ielts", "api"] },
+        "trialExtensionCount": { "type": "integer", "description": "Admin-managed count of trial extensions." },
+        "trialLastExtendedAt": { "type": "string", "format": "date-time" },
+        "trialLastExtendedBy": { "type": "string", "maxLength": 128 },
+        "subscriptionConvertedAt": { "type": "string", "format": "date-time" },
+        "billingProvider": { "type": "string", "maxLength": 40 },
+        "billingStatus": { "type": "string", "maxLength": 40 },
+        "stripeCustomerId": { "type": "string", "maxLength": 120 },
+        "stripeSubscriptionId": { "type": "string", "maxLength": 120 },
+        "subscriptionLifecycle": { "type": "string", "enum": ["NOT_STARTED", "ACTIVE", "EXPIRED", "CONVERTED_TO_PAID", "CANCELLED", "ADMIN_EXTENDED"] },
+        "timezone": {
+          "type": "object",
+          "description": "IANA timezone auto-detection and display preferences (never modifies UTC trial timestamps).",
+          "properties": {
+            "detected": { "type": "string", "maxLength": 64 },
+            "preferred": { "type": "string", "maxLength": 64 },
+            "autoSync": { "type": "boolean" }
+          }
+        },
         "bio": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -489,9 +513,368 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TrialAuditLog": {
+      "title": "TrialAuditLog",
+      "description": "Append-only audit record capturing trial activations, replays, expirations, admin extensions, and subscription lifecycle events.",
+      "type": "object",
+      "properties": {
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "trial_eligibility_checked",
+            "trial_activated",
+            "trial_activation_replayed",
+            "trial_expired",
+            "trial_extended",
+            "trial_reset_blocked",
+            "trial_access_denied",
+            "subscription_converted",
+            "subscription_suspended",
+            "subscription_cancelled",
+            "checkout_requested",
+            "webhook_received",
+            "webhook_rejected"
+          ]
+        },
+        "targetUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUserId": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "enum": ["admin", "teacher", "student", "system"] },
+        "summary": { "type": "string", "maxLength": 300 },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventType", "targetUserId", "actorUserId", "actorRole", "summary", "createdAt"]
+    },
+    "TrialNotification": {
+      "title": "TrialNotification",
+      "description": "Idempotent per-user trial lifecycle notification keyed by {uid}_{eventType}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "trial_activated",
+            "trial_48h_remaining",
+            "trial_24h_remaining",
+            "trial_6h_remaining",
+            "trial_expired",
+            "subscription_activated"
+          ]
+        },
+        "title": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 400 },
+        "severity": { "type": "string", "enum": ["info", "warning", "alert", "success"] },
+        "channel": { "type": "string", "enum": ["in_app", "email"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "eventType", "title", "message", "severity", "channel", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public, strictly non-PII student discovery & speaking partner profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_]{3,24}$" },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "displayNameLower": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "interests": { "type": "array", "items": { "type": "string" } },
+        "speakingTopics": { "type": "array", "items": { "type": "string" } },
+        "bio": { "type": "string", "maxLength": 300 },
+        "discoverable": { "type": "boolean" },
+        "showOnlineStatus": { "type": "boolean" },
+        "onlineStatus": { "type": "string", "enum": ["online", "in_call", "offline"] },
+        "availableForSpeaking": { "type": "boolean" },
+        "allowCallsFrom": { "type": "string", "enum": ["everyone", "friends", "nobody"] },
+        "allowSpeakingInvites": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "usernameLower", "displayName", "displayNameLower", "cefrLevel", "discoverable", "showOnlineStatus", "onlineStatus", "availableForSpeaking", "allowCallsFrom", "allowSpeakingInvites", "createdAt", "updatedAt"]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Unique lowercase username reservation record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_]{3,24}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Deterministic {fromUid}_{toUid} friend request record.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "toUid": { "type": "string", "maxLength": 128 },
+        "participantIds": { "type": "array", "items": { "type": "string" } },
+        "fromName": { "type": "string", "maxLength": 80 },
+        "fromUsername": { "type": "string", "maxLength": 24 },
+        "fromAvatarUrl": { "type": "string", "maxLength": 500 },
+        "fromCefr": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "toName": { "type": "string", "maxLength": 80 },
+        "toUsername": { "type": "string", "maxLength": 24 },
+        "toAvatarUrl": { "type": "string", "maxLength": 500 },
+        "toCefr": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "message": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "canceled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "participantIds", "fromName", "fromUsername", "fromCefr", "toName", "toUsername", "toCefr", "status", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Mutual friendship keyed by {minUid}_{maxUid}.",
+      "type": "object",
+      "properties": {
+        "userA": { "type": "string", "maxLength": 128 },
+        "userB": { "type": "string", "maxLength": 128 },
+        "userIds": { "type": "array", "items": { "type": "string" } },
+        "profiles": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userA", "userB", "userIds", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "1-to-1 private conversation keyed by dm_{minUid}_{maxUid}.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["direct"] },
+        "participantIds": { "type": "array", "items": { "type": "string" } },
+        "participantsMap": { "type": "object" },
+        "lastMessageText": { "type": "string", "maxLength": 300 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "lastMessageBy": { "type": "string", "maxLength": 128 },
+        "unreadCounts": { "type": "object" },
+        "lastReadAt": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "participantIds", "createdAt", "updatedAt"]
+    },
+    "ConnectMessage": {
+      "title": "ConnectMessage",
+      "description": "Private direct message inside a conversation.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "participantIds": { "type": "array", "items": { "type": "string" } },
+        "text": { "type": "string", "maxLength": 2000 },
+        "messageType": { "type": "string", "enum": ["text", "image", "file", "call_event", "speaking_invite"] },
+        "attachmentId": { "type": "string", "maxLength": 128 },
+        "attachmentName": { "type": "string", "maxLength": 140 },
+        "attachmentMime": { "type": "string", "maxLength": 80 },
+        "attachmentSize": { "type": "integer" },
+        "callSessionId": { "type": "string", "maxLength": 128 },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "readBy": { "type": "array", "items": { "type": "string" } },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "participantIds", "text", "messageType", "readBy", "createdAt"]
+    },
+    "ConnectAttachment": {
+      "title": "ConnectAttachment",
+      "description": "Participant-scoped validated file/image payload for private chat.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "uploaderId": { "type": "string", "maxLength": 128 },
+        "participantIds": { "type": "array", "items": { "type": "string" } },
+        "fileName": { "type": "string", "maxLength": 140 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain"] },
+        "sizeBytes": { "type": "integer" },
+        "dataBase64": { "type": "string", "maxLength": 700000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "uploaderId", "participantIds", "fileName", "mimeType", "sizeBytes", "dataBase64", "createdAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Real-time audio/video or speaking partner LiveKit call session.",
+      "type": "object",
+      "properties": {
+        "roomName": { "type": "string", "maxLength": 80 },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "mode": { "type": "string", "enum": ["direct", "group", "speaking_partner"] },
+        "hostId": { "type": "string", "maxLength": 128 },
+        "hostName": { "type": "string", "maxLength": 80 },
+        "hostAvatarUrl": { "type": "string", "maxLength": 500 },
+        "topic": { "type": "string", "maxLength": 120 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "invitedParticipantIds": { "type": "array", "items": { "type": "string" } },
+        "activeParticipantIds": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": "string", "enum": ["ringing", "active", "ended", "declined", "missed"] },
+        "maxParticipants": { "type": "integer" },
+        "inviteCode": { "type": "string", "maxLength": 32 },
+        "inviteExpiresAt": { "type": "string", "format": "date-time" },
+        "aiConsentByUid": { "type": "object" },
+        "aiSummaryText": { "type": "string", "maxLength": 2500 },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomName", "callType", "mode", "hostId", "hostName", "invitedParticipantIds", "activeParticipantIds", "status", "maxParticipants", "createdAt", "updatedAt"]
+    },
+    "ConnectNotification": {
+      "title": "ConnectNotification",
+      "description": "Social, messaging, speaking invite, and incoming call notification.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "senderAvatarUrl": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "enum": ["friend_request", "friend_accepted", "message", "incoming_call", "speaking_invite"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 240 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "senderId", "senderName", "type", "title", "body", "read", "createdAt"]
+    },
+    "UserBlock": {
+      "title": "UserBlock",
+      "description": "User safety block record keyed by {blockerId}_{blockedId}.",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string", "maxLength": 128 },
+        "blockedId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerId", "blockedId", "createdAt"]
+    },
+    "AbuseReport": {
+      "title": "AbuseReport",
+      "description": "Safety/abuse report reviewed by admins.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "maxLength": 128 },
+        "reportedUid": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["harassment", "spam", "inappropriate_content", "impersonation", "other"] },
+        "details": { "type": "string", "maxLength": 500 },
+        "contextId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reportedUid", "category", "details", "status", "createdAt"]
+    },
+    "Scorecard": {
+      "title": "Scorecard",
+      "description": "Shareable non-PII session performance scorecard generated after Speaking Coach or IELTS evaluations.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentDisplayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "sessionType": { "type": "string", "enum": ["speaking_coach", "ielts_speaking", "ielts_writing", "ielts_mock"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "subtitle": { "type": "string", "maxLength": 160 },
+        "overallScoreLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "overallScoreNumeric": { "type": "number" },
+        "durationSeconds": { "type": "integer" },
+        "xpEarned": { "type": "integer" },
+        "metrics": { "type": "array" },
+        "strengths": { "type": "array", "items": { "type": "string" } },
+        "focusAreas": { "type": "array", "items": { "type": "string" } },
+        "corrections": { "type": "array" },
+        "summaryText": { "type": "string", "maxLength": 1500 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "studentDisplayName",
+        "cefrLevel",
+        "sessionType",
+        "title",
+        "overallScoreLabel",
+        "overallScoreNumeric",
+        "durationSeconds",
+        "xpEarned",
+        "metrics",
+        "strengths",
+        "focusAreas",
+        "corrections",
+        "summaryText",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CallCenterShift": {
+      "title": "CallCenterShift",
+      "description": "Per-student daily 15-call work shift tracking and timezone reset status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shiftDate": { "type": "string", "maxLength": 20 },
+        "timeZone": { "type": "string", "maxLength": 64 },
+        "completedCalls": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "maxCalls": { "type": "integer", "minimum": 15, "maximum": 15 },
+        "remainingCalls": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "averageScore": { "type": "number", "minimum": 0, "maximum": 100 },
+        "totalDurationSeconds": { "type": "integer" },
+        "recentCustomerTypes": { "type": "array", "items": { "type": "string" } },
+        "recentProblemCategories": { "type": "array", "items": { "type": "string" } },
+        "callIds": { "type": "array", "items": { "type": "string" } },
+        "isShiftComplete": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "shiftDate", "completedCalls", "maxCalls", "updatedAt"]
+    },
+    "CallCenterCall": {
+      "title": "CallCenterCall",
+      "description": "Individual simulated customer service incoming call records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^ccc_[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shiftDate": { "type": "string", "maxLength": 20 },
+        "callNumber": { "type": "integer", "minimum": 1, "maximum": 15 },
+        "status": { "type": "string", "enum": ["ringing", "connected", "completed", "abandoned", "declined", "failed"] },
+        "customer": { "type": "object" },
+        "startedAtMs": { "type": "integer" },
+        "connectedAtMs": { "type": "integer" },
+        "endedAtMs": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "transcript": { "type": "array", "items": { "type": "object" } },
+        "evaluation": { "type": "object" },
+        "scorecardId": { "type": "string", "maxLength": 128 },
+        "xpEarned": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "shiftDate", "callNumber", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/callCenterShifts/{shiftId}": {
+      "schema": { "$ref": "CallCenterShift" },
+      "description": "Daily 15-call customer service shift tracking."
+    },
+    "/callCenterCalls/{callId}": {
+      "schema": { "$ref": "CallCenterCall" },
+      "description": "Simulated customer telephone calls."
+    },
     "/admins/{uid}": {
       "schema": { "$ref": "AdminRecord" },
       "description": "Admin role allowlist."
@@ -563,6 +946,62 @@
     "/ieltsAttempts/{attemptId}": {
       "schema": { "$ref": "IeltsAttempt" },
       "description": "Immutable student IELTS practice and mock exam attempts."
+    },
+    "/trialAuditLogs/{logId}": {
+      "schema": { "$ref": "TrialAuditLog" },
+      "description": "Append-only audit trail for trial activations, expirations, extensions, and subscription changes."
+    },
+    "/trialNotifications/{notifId}": {
+      "schema": { "$ref": "TrialNotification" },
+      "description": "Idempotent per-user trial lifecycle notifications keyed by {uid}_{eventType}."
+    },
+    "/publicProfiles/{uid}": {
+      "schema": { "$ref": "PublicProfile" },
+      "description": "Non-PII public discovery profiles."
+    },
+    "/usernameClaims/{usernameLower}": {
+      "schema": { "$ref": "UsernameClaim" },
+      "description": "Atomic unique username registry."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "FriendRequest" },
+      "description": "Pending and historical friend requests."
+    },
+    "/friendships/{friendshipId}": {
+      "schema": { "$ref": "Friendship" },
+      "description": "Confirmed student friendships."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "Conversation" },
+      "description": "Private 1-to-1 conversations."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "ConnectMessage" },
+      "description": "Private conversation messages."
+    },
+    "/connectAttachments/{attachmentId}": {
+      "schema": { "$ref": "ConnectAttachment" },
+      "description": "Participant-scoped chat attachments."
+    },
+    "/callSessions/{sessionId}": {
+      "schema": { "$ref": "CallSession" },
+      "description": "LiveKit audio/video & speaking partner call sessions."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "ConnectNotification" },
+      "description": "Real-time Connect social and call notifications."
+    },
+    "/userBlocks/{blockId}": {
+      "schema": { "$ref": "UserBlock" },
+      "description": "User-to-user safety blocks."
+    },
+    "/abuseReports/{reportId}": {
+      "schema": { "$ref": "AbuseReport" },
+      "description": "Moderation abuse reports."
+    },
+    "/scorecards/{scorecardId}": {
+      "schema": { "$ref": "Scorecard" },
+      "description": "Non-PII session performance scorecards with private-by-default sharing."
     }
   }
 }

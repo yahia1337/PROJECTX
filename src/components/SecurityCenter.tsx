@@ -242,12 +242,12 @@ export function SecurityCenter() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Header Status */}
-      <section className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#0b1530] via-[#0b1026] to-[#081326] p-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-4">
-          <div className="w-12 h-12 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-6 h-6 text-emerald-400" />
+      <section className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#0b1530] via-[#0b1026] to-[#081326] p-4 sm:p-6 flex flex-wrap items-center justify-between gap-3.5 sm:gap-4">
+        <div className="flex items-start gap-3 sm:gap-4">
+          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-400" />
           </div>
           <div>
             <div className="flex items-center gap-2.5">
@@ -294,8 +294,8 @@ export function SecurityCenter() {
               other: 0,
             };
             return (
-              <section className="relative overflow-hidden rounded-2xl border border-violet-500/25 bg-gradient-to-b from-[#0b1029] via-[#090d22] to-[#0a0f26] p-6 sm:p-8">
-                <div className="relative min-h-[380px] sm:min-h-[410px] flex items-center justify-center">
+              <section className="relative overflow-hidden rounded-2xl border border-violet-500/25 bg-gradient-to-b from-[#0b1029] via-[#090d22] to-[#0a0f26] p-4 sm:p-8">
+                <div className="relative min-h-[210px] sm:min-h-[410px] flex items-center justify-center">
                   {/* Concentric Radar Rings & Dashed Threat Vectors */}
                   <svg
                     viewBox="0 0 800 400"
@@ -443,15 +443,15 @@ export function SecurityCenter() {
               ['AI Guard Blocks', data.metrics.aiSecurityBlocks ?? 0, 'text-fuchsia-300'],
               ['Uptime', formatUptime(data.uptimeSeconds), 'text-violet-300'],
             ].map(([label, val, color]) => (
-              <div key={String(label)} className="rounded-xl border border-slate-800 bg-[#0b1026] p-4">
+              <div key={String(label)} className="rounded-xl border border-slate-800 bg-[#0b1026] p-3.5 sm:p-4">
                 <p className="text-[11px] text-slate-400 mb-1">{label}</p>
-                <p className={`font-display text-xl font-bold tabular-nums ${color}`}>{val}</p>
+                <p className={`font-display text-lg sm:text-xl font-bold tabular-nums ${color}`}>{val}</p>
               </div>
             ))}
           </section>
 
           {/* Zero-Trust Monitoring Breakdown & Automated Alerts */}
-          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 space-y-5">
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 space-y-4 sm:space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="font-display text-base font-bold text-white flex items-center gap-2">
@@ -544,7 +544,7 @@ export function SecurityCenter() {
           </section>
 
           {/* Frontend Security Controls (XSS, CSRF Tokens, API Security, Strong Auth) */}
-          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
             <h4 className="font-display text-base font-bold text-white mb-4 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
               Frontend Security Controls
@@ -570,7 +570,7 @@ export function SecurityCenter() {
               ].map((item) => (
                 <div
                   key={item.title}
-                  className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-4"
+                  className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-3.5 sm:p-4"
                 >
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <span className="text-xs font-semibold text-white">{item.title}</span>
@@ -583,7 +583,7 @@ export function SecurityCenter() {
           </section>
 
           {/* API Request Flow & Security Checkpoints (Client -> JWT -> Validation -> Controller -> Database) */}
-          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
               <div>
                 <h4 className="font-display text-base font-bold text-white flex items-center gap-2">
@@ -702,7 +702,7 @@ export function SecurityCenter() {
           </section>
 
           {/* Active Deception & Cyber-Labyrinth (Mindgame Shield) */}
-          <section className="rounded-2xl border border-fuchsia-500/30 bg-gradient-to-br from-[#140d2d] via-[#0b1026] to-[#0b132b] p-6">
+          <section className="rounded-2xl border border-fuchsia-500/30 bg-gradient-to-br from-[#140d2d] via-[#0b1026] to-[#0b132b] p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <h4 className="font-display text-base font-bold text-white flex items-center gap-2">
@@ -717,32 +717,32 @@ export function SecurityCenter() {
                 Mirage &amp; Tarpit Active
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
               {[
                 ['Trapped Probes', data.deception?.trappedProbes ?? 0, 'text-fuchsia-300'],
                 ['Decoy Mazes Served', data.deception?.decoyMazesServed ?? 0, 'text-violet-300'],
                 ['Tarpitted Scans', data.deception?.tarpittedRequests ?? 0, 'text-amber-300'],
                 ['Tracked Intruder Tags', data.deception?.activeLabyrinthPeers ?? 0, 'text-rose-300'],
               ].map(([label, val, color]) => (
-                <div key={String(label)} className="rounded-xl border border-slate-800/90 bg-[#080d20]/90 p-3.5">
+                <div key={String(label)} className="rounded-xl border border-slate-800/90 bg-[#080d20]/90 p-3 sm:p-3.5">
                   <p className="text-[11px] text-slate-400 mb-1">{label}</p>
-                  <p className={`font-display text-xl font-bold tabular-nums ${color}`}>{val}</p>
+                  <p className={`font-display text-lg sm:text-xl font-bold tabular-nums ${color}`}>{val}</p>
                 </div>
               ))}
             </div>
           </section>
 
           {/* 8 Security Stages Grid */}
-          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+          <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
             <h4 className="font-display text-base font-bold text-white mb-4 flex items-center gap-2">
               <Lock className="w-4 h-4 text-violet-300" />
               8-Stage Security Architecture
             </h4>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
               {data.stages.map((stage) => (
                 <div
                   key={stage.id}
-                  className={`rounded-xl border p-4 transition-colors ${
+                  className={`rounded-xl border p-3.5 sm:p-4 transition-colors ${
                     stage.active
                       ? 'border-emerald-500/25 bg-emerald-500/[0.04]'
                       : 'border-amber-500/30 bg-amber-500/[0.04]'
@@ -764,7 +764,7 @@ export function SecurityCenter() {
       )}
 
       {/* Stage 2: Admin 2FA / TOTP Authenticator Enrollment */}
-      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
+      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-lg bg-violet-500/15 border border-violet-500/30 flex items-center justify-center shrink-0">
@@ -850,8 +850,8 @@ export function SecurityCenter() {
       </section>
 
       {/* Stage 6: Live Security Events Feed */}
-      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-        <div className="flex items-center justify-between mb-4">
+      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h4 className="font-display text-base font-bold text-white flex items-center gap-2">
             <Activity className="w-4 h-4 text-sky-300" />
             Recent Security Events
@@ -860,44 +860,72 @@ export function SecurityCenter() {
         </div>
 
         {!data || data.events.length === 0 ? (
-          <div className="py-8 text-center text-sm text-slate-400">
+          <div className="py-6 sm:py-8 text-center text-sm text-slate-400">
             No blocked or unusual requests detected since server start.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="py-2 pr-4 font-medium">Time</th>
-                  <th className="py-2 pr-4 font-medium">Severity</th>
-                  <th className="py-2 pr-4 font-medium">Category</th>
-                  <th className="py-2 pr-4 font-medium">Route</th>
-                  <th className="py-2 pr-4 font-medium">Client Tag</th>
-                  <th className="py-2 font-medium">Summary</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {data.events.map((ev) => (
-                  <tr key={ev.id}>
-                    <td className="py-2.5 pr-4 text-slate-400 font-mono whitespace-nowrap">
-                      {new Date(ev.timestamp).toLocaleTimeString()}
-                    </td>
-                    <td className="py-2.5 pr-4">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded border font-semibold uppercase text-[10px] ${severityStyle(ev.severity)}`}
-                      >
-                        {ev.severity}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-4 text-slate-200 font-mono">{ev.category}</td>
-                    <td className="py-2.5 pr-4 text-slate-300 font-mono">{ev.route}</td>
-                    <td className="py-2.5 pr-4 text-slate-500 font-mono">#{ev.clientTag}</td>
-                    <td className="py-2.5 text-slate-300">{ev.summary}</td>
+          <>
+            {/* Mobile Compact Event Cards */}
+            <div className="md:hidden space-y-2.5">
+              {data.events.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="rounded-xl border border-slate-800 bg-[#080d20] p-3.5 space-y-1.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded border font-semibold uppercase text-[10px] ${severityStyle(ev.severity)}`}
+                    >
+                      {ev.severity}
+                    </span>
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      {new Date(ev.timestamp).toLocaleTimeString()} · #{ev.clientTag}
+                    </span>
+                  </div>
+                  <p className="text-slate-200 font-mono text-[11px] break-all">
+                    {ev.category} · {ev.route}
+                  </p>
+                  <p className="text-slate-400 text-xs">{ev.summary}</p>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400">
+                    <th className="py-2 pr-4 font-medium">Time</th>
+                    <th className="py-2 pr-4 font-medium">Severity</th>
+                    <th className="py-2 pr-4 font-medium">Category</th>
+                    <th className="py-2 pr-4 font-medium">Route</th>
+                    <th className="py-2 pr-4 font-medium">Client Tag</th>
+                    <th className="py-2 font-medium">Summary</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {data.events.map((ev) => (
+                    <tr key={ev.id}>
+                      <td className="py-2.5 pr-4 text-slate-400 font-mono whitespace-nowrap">
+                        {new Date(ev.timestamp).toLocaleTimeString()}
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded border font-semibold uppercase text-[10px] ${severityStyle(ev.severity)}`}
+                        >
+                          {ev.severity}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-4 text-slate-200 font-mono">{ev.category}</td>
+                      <td className="py-2.5 pr-4 text-slate-300 font-mono">{ev.route}</td>
+                      <td className="py-2.5 pr-4 text-slate-500 font-mono">#{ev.clientTag}</td>
+                      <td className="py-2.5 text-slate-300">{ev.summary}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

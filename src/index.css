@@ -62,10 +62,9 @@ button, a, [role="button"] {
   padding-right: env(safe-area-inset-right, 0px);
 }
 
-/* Prevent iOS Safari auto-zoom when focusing inputs on phones */
+/* Prevent iOS Safari auto-zoom when typing in text inputs without bloating compact selects */
 @media (max-width: 639px) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-  select,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="file"]),
   textarea {
     font-size: 16px !important;
   }
@@ -140,7 +139,7 @@ html.light .fluentra-nav-overlay {
 
 /* Slide-in mobile navigation drawer (100vh fallback + 100dvh, safe-area aware) */
 .fluentra-nav-panel {
-  width: min(86vw, 360px);
+  width: min(84vw, 320px);
   max-width: 100vw;
   height: 100vh;
   height: 100dvh;

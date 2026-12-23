@@ -32,6 +32,7 @@ import {
   IeltsWritingTask,
   formatBand,
 } from '../../types/ielts';
+import { SessionScorecardPanel } from '../SessionScorecardPanel';
 
 export interface IeltsWritingSubmissionPayload {
   taskId: string;
@@ -226,13 +227,13 @@ export function IeltsWritingLab({
         </div>
 
         {!embeddedInMock && (
-          <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-800/80 pt-4">
+          <div className="mt-4 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap border-t border-slate-800/80 pt-4 max-w-full">
             {tasks.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setSelectedId(t.id)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                className={`rounded-xl border px-3 py-2 min-h-[40px] shrink-0 text-xs font-medium whitespace-nowrap transition ${
                   t.id === activeTask.id
                     ? 'border-violet-500/70 bg-violet-500/15 text-white'
                     : 'border-slate-800 bg-[#080d20] text-slate-400 hover:text-slate-200'
@@ -365,7 +366,7 @@ export function IeltsWritingLab({
         </div>
 
         {/* Right: Essay Editor */}
-        <div className="flex flex-col rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-5 lg:col-span-7">
+        <div className="flex flex-col rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-5 lg:col-span-7">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
               Candidate Response Sheet
@@ -382,13 +383,13 @@ export function IeltsWritingLab({
           <textarea
             value={essay}
             onChange={(e) => setEssay(e.target.value)}
-            rows={17}
+            rows={14}
             spellCheck={!simulationMode}
             placeholder={`Write your IELTS Writing Task ${activeTask.taskNumber} response here...`}
-            className="min-h-[380px] w-full flex-1 rounded-xl border border-slate-800 bg-[#080d20] p-4 text-[15px] leading-relaxed text-slate-100 placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+            className="min-h-[260px] sm:min-h-[380px] w-full flex-1 rounded-xl border border-slate-800 bg-[#080d20] p-4 text-[15px] leading-relaxed text-slate-100 placeholder-slate-500 focus:border-violet-500 focus:outline-none"
           />
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
+          <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
             <p className="text-xs text-slate-400">
               {simulationMode
                 ? 'Exam Simulation active: spellcheck hints & planning scaffolds hidden.'
@@ -398,7 +399,7 @@ export function IeltsWritingLab({
               type="button"
               onClick={handleSubmitWriting}
               disabled={evaluating || wordCount < 25}
-              className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
+              className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
             >
               {evaluating ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -413,14 +414,14 @@ export function IeltsWritingLab({
 
       {/* Detailed 4-Criterion Writing Feedback */}
       {evaluation && (
-        <div className="rounded-2xl border border-emerald-500/35 bg-[#0b1026]/95 p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
+        <div className="rounded-2xl border border-emerald-500/35 bg-[#0b1026]/95 p-4 sm:p-6 space-y-4 sm:space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-slate-800/80 pb-3.5 sm:pb-4">
             <div>
               <div className="flex items-center gap-2 text-xs font-mono text-emerald-300">
                 <CheckCircle2 className="h-4 w-4" />
                 <span>Practice Band Estimate (Not an Official IELTS Result)</span>
               </div>
-              <h3 className="mt-1 text-xl font-semibold text-white">
+              <h3 className="mt-1 text-lg sm:text-xl font-semibold text-white">
                 Writing Task {activeTask.taskNumber} Diagnostic Report
               </h3>
             </div>
@@ -545,6 +546,55 @@ export function IeltsWritingLab({
             <p className="text-xs text-emerald-300">
               Saved to your IELTS Navigator progress ledger and Fluentra profile.
             </p>
+          )}
+
+          {!embeddedInMock && (
+            <SessionScorecardPanel
+              compact
+              draft={{
+                sessionType: 'ielts_writing',
+                title: `IELTS Writing Task ${activeTask.taskNumber} · ${activeTask.title}`,
+                subtitle: `${track === 'academic' ? 'Academic' : 'General Training'} · ${evaluation.wordCount} words · ${evaluation.cefrEquivalent}`,
+                overallScoreLabel: `Band ${formatBand(evaluation.practiceBand)}`,
+                overallScoreNumeric: Math.round((evaluation.practiceBand / 9) * 100),
+                durationSeconds: Math.max(30, activeTask.recommendedMinutes * 60 - secondsLeft),
+                xpEarned: Math.round(evaluation.practiceBand * 20),
+                metrics: [
+                  {
+                    label: activeTask.taskNumber === 1 ? 'Task Achievement' : 'Task Response',
+                    value: Math.round((evaluation.criteria.taskResponse / 9) * 100),
+                    maxValue: 100,
+                    displayValue: formatBand(evaluation.criteria.taskResponse),
+                  },
+                  {
+                    label: 'Coherence & Cohesion',
+                    value: Math.round((evaluation.criteria.coherenceCohesion / 9) * 100),
+                    maxValue: 100,
+                    displayValue: formatBand(evaluation.criteria.coherenceCohesion),
+                  },
+                  {
+                    label: 'Lexical Resource',
+                    value: Math.round((evaluation.criteria.lexicalResource / 9) * 100),
+                    maxValue: 100,
+                    displayValue: formatBand(evaluation.criteria.lexicalResource),
+                  },
+                  {
+                    label: 'Grammatical Range',
+                    value: Math.round((evaluation.criteria.grammaticalRange / 9) * 100),
+                    maxValue: 100,
+                    displayValue: formatBand(evaluation.criteria.grammaticalRange),
+                  },
+                ],
+                strengths: evaluation.strengths,
+                focusAreas: evaluation.improvements,
+                corrections: evaluation.grammarCorrections.map((g) => ({
+                  original: g.original,
+                  corrected: g.corrected,
+                  explanation: g.reason,
+                })),
+                summaryText: evaluation.examinerSummary,
+              }}
+            />
           )}
         </div>
       )}

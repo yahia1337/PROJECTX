@@ -29,6 +29,8 @@ import {
   formatBand,
 } from '../../types/ielts';
 import { PhonemePronunciationCoach } from '../PhonemePronunciationCoach';
+import { SessionScorecardPanel } from '../SessionScorecardPanel';
+import { VoiceComparisonCard, wavBase64ToObjectUrl } from '../VoiceComparisonCard';
 
 export interface IeltsSpeakingSubmissionPayload {
   taskId: string;
@@ -40,11 +42,22 @@ export interface IeltsSpeakingSubmissionPayload {
   evaluation: IeltsSpeakingEvaluation;
 }
 
+interface SpeakingTurnMetrics {
+  durationMs: number;
+  wpm: number;
+  pauseCount?: number;
+  longestPauseMs?: number;
+  activeSpeechMs?: number;
+  source: 'live_voice' | 'guided_mic' | 'typed';
+}
+
 interface SpeakingTurn {
   id: string;
   part: 1 | 2 | 3;
   role: 'examiner' | 'candidate';
   text: string;
+  audioUrl?: string;
+  metrics?: SpeakingTurnMetrics;
 }
 
 interface IeltsSpeakingLabProps {
@@ -129,12 +142,29 @@ export function IeltsSpeakingLab({
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaChunksRef = useRef<Blob[]>([]);
+  const guidedMicStartedAtRef = useRef<number>(0);
+  const pendingGuidedMicDurationMsRef = useRef<number>(0);
+  const pendingGuidedAudioUrlRef = useRef<string | undefined>(undefined);
+  const createdAudioUrlsRef = useRef<string[]>([]);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+
+  function revokeAllCapturedAudio() {
+    for (const url of createdAudioUrlsRef.current) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore already-revoked blob URL
+      }
+    }
+    createdAudioUrlsRef.current = [];
+    pendingGuidedAudioUrlRef.current = undefined;
+  }
 
   // Reset cleanly when module changes
   useEffect(() => {
     stopAllAudioAndLive();
+    revokeAllCapturedAudio();
     setCurrentPart(1);
     setQuestionIndex(0);
     setPart2Stage('prep');
@@ -190,6 +220,7 @@ export function IeltsSpeakingLab({
   useEffect(() => {
     return () => {
       stopAllAudioAndLive();
+      revokeAllCapturedAudio();
     };
   }, []);
 
@@ -303,11 +334,16 @@ export function IeltsSpeakingLab({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       mediaChunksRef.current = [];
+      guidedMicStartedAtRef.current = performance.now();
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) mediaChunksRef.current.push(ev.data);
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        const recordedDurationMs = Math.max(
+          300,
+          Math.round(performance.now() - guidedMicStartedAtRef.current)
+        );
         const blob = new Blob(mediaChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         if (blob.size < 800) return;
         setTranscribing(true);
@@ -332,6 +368,10 @@ export function IeltsSpeakingLab({
             void logAiUsage('coach_transcribe', 'gemini-3.5-transcribe', 120);
           }
           if (data.transcript?.trim()) {
+            pendingGuidedMicDurationMsRef.current += recordedDurationMs;
+            const recordedUrl = URL.createObjectURL(blob);
+            createdAudioUrlsRef.current.push(recordedUrl);
+            pendingGuidedAudioUrlRef.current = recordedUrl;
             setAnswerDraft((prev) =>
               prev.trim() ? `${prev.trim()} ${data.transcript!.trim()}` : data.transcript!.trim()
             );
@@ -383,11 +423,25 @@ export function IeltsSpeakingLab({
       }
     }
 
+    const guidedMs = pendingGuidedMicDurationMsRef.current;
+    const guidedAudioUrl = pendingGuidedAudioUrlRef.current;
+    pendingGuidedMicDurationMsRef.current = 0;
+    pendingGuidedAudioUrlRef.current = undefined;
+    const wordCount = clean.split(/\s+/).filter(Boolean).length;
+    const guidedWpm =
+      guidedMs >= 600 && wordCount > 0 ? Math.round((wordCount / (guidedMs / 1000)) * 60) : 0;
+
     const userTurn: SpeakingTurn = {
       id: `cand_${Date.now()}`,
       part: partBefore,
       role: 'candidate',
       text: clean,
+      ...(guidedAudioUrl ? { audioUrl: guidedAudioUrl } : {}),
+      metrics: {
+        durationMs: guidedMs,
+        wpm: guidedWpm,
+        source: guidedMs > 0 ? 'guided_mic' : 'typed',
+      },
     };
 
     const nextTurns = [...turns, userTurn];
@@ -495,16 +549,46 @@ export function IeltsSpeakingLab({
           setLiveDraftOutput('');
         },
         onTurnComplete: (inputText, outputText) => {
+          const turnCapture = liveAudioRef.current?.flushTurnAudioCapture();
           setLiveDraftInput('');
           setLiveDraftOutput('');
+          const cleanIn = inputText.trim();
+          const hasAudioCapture = Boolean(turnCapture?.audioWavBase64);
+          let liveAudioUrl: string | undefined;
+          if (turnCapture?.audioWavBase64) {
+            try {
+              liveAudioUrl = wavBase64ToObjectUrl(turnCapture.audioWavBase64, 'audio/wav');
+              createdAudioUrlsRef.current.push(liveAudioUrl);
+            } catch {
+              liveAudioUrl = undefined;
+            }
+          }
+          const wordCount = cleanIn ? cleanIn.split(/\s+/).filter(Boolean).length : 0;
+          const activeSec = (turnCapture?.metrics?.activeSpeechMs ?? 0) / 1000;
+          const measuredWpm =
+            activeSec >= 0.4 && wordCount > 0 ? Math.round((wordCount / activeSec) * 60) : 0;
+
           setTurns((prev) => {
             const additions: SpeakingTurn[] = [];
-            if (inputText) {
+            if (cleanIn || hasAudioCapture) {
               additions.push({
                 id: `cand_live_${Date.now()}_u`,
                 part: currentPartRef.current,
                 role: 'candidate',
-                text: inputText,
+                text: cleanIn || '[Spoken audio response]',
+                ...(liveAudioUrl ? { audioUrl: liveAudioUrl } : {}),
+                ...(turnCapture?.metrics
+                  ? {
+                      metrics: {
+                        durationMs: turnCapture.metrics.durationMs,
+                        activeSpeechMs: turnCapture.metrics.activeSpeechMs,
+                        pauseCount: turnCapture.metrics.pauseCount,
+                        longestPauseMs: turnCapture.metrics.longestPauseMs,
+                        wpm: measuredWpm,
+                        source: 'live_voice' as const,
+                      },
+                    }
+                  : {}),
               });
             }
             if (outputText) {
@@ -558,15 +642,25 @@ export function IeltsSpeakingLab({
   async function handleFinishAndEvaluate() {
     stopAllAudioAndLive();
     const candidateTurns = turns.filter((t) => t.role === 'candidate');
-    const totalWords = candidateTurns.flatMap((t) => t.text.split(/\s+/)).filter(Boolean).length;
-    if (totalWords < 15) {
-      setErrorMsg('Please answer at least 1–2 prompts (15+ words) before requesting an IELTS Speaking estimate.');
+    if (candidateTurns.length === 0) {
+      setErrorMsg('Please record or enter at least one answer before requesting an IELTS Speaking evaluation.');
       return;
     }
 
     setEvaluating(true);
     setErrorMsg(null);
     try {
+      const turnMetrics = candidateTurns.map((t) => ({
+        part: t.part,
+        wordCount: t.text.trim().split(/\s+/).filter(Boolean).length,
+        durationMs: t.metrics?.durationMs ?? 0,
+        activeSpeechMs: t.metrics?.activeSpeechMs ?? 0,
+        wpm: t.metrics?.wpm ?? 0,
+        pauseCount: t.metrics?.pauseCount ?? 0,
+        longestPauseMs: t.metrics?.longestPauseMs ?? 0,
+        source: t.metrics?.source ?? 'typed',
+      }));
+
       const res = await authFetch('/api/ielts/evaluate-speaking', {
         method: 'POST',
         body: JSON.stringify({
@@ -574,6 +668,7 @@ export function IeltsSpeakingLab({
           setTitle: activeSet.title,
           cefrLevel: profile?.cefrLevel ?? activeSet.cefrTarget,
           transcript: turns.map((t) => ({ role: t.role, part: t.part, text: t.text })),
+          turnMetrics,
         }),
       });
       const data = (await res.json()) as IeltsSpeakingEvaluation & {
@@ -652,14 +747,14 @@ export function IeltsSpeakingLab({
               </button>
             )}
 
-            <div className="inline-flex rounded-lg border border-slate-700/80 bg-[#080d20] p-1">
+            <div className="inline-flex rounded-xl border border-slate-700/80 bg-[#080d20] p-1">
               <button
                 type="button"
                 onClick={() => {
                   stopAllAudioAndLive();
                   setInteractionMode('guided');
                 }}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                className={`rounded-lg px-3 py-2 min-h-[38px] text-xs font-medium whitespace-nowrap transition ${
                   interactionMode === 'guided'
                     ? 'bg-violet-600 text-white'
                     : 'text-slate-300 hover:text-white'
@@ -670,7 +765,7 @@ export function IeltsSpeakingLab({
               <button
                 type="button"
                 onClick={() => setInteractionMode('live')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 min-h-[38px] text-xs font-medium whitespace-nowrap transition ${
                   interactionMode === 'live'
                     ? 'bg-sky-600 text-white'
                     : 'text-slate-300 hover:text-white'
@@ -687,13 +782,13 @@ export function IeltsSpeakingLab({
                 stopAllAudioAndLive();
                 setShowPhonemeLab(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#080d20] hover:border-violet-500/50 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white transition whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#080d20] hover:border-violet-500/50 px-3 py-2 min-h-[40px] text-xs font-medium text-slate-300 hover:text-white transition whitespace-nowrap"
             >
               <Sparkles className="h-3.5 w-3.5 text-amber-400" />
               Phoneme Accent Lab
             </button>
 
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#080d20] px-3 py-1.5 font-mono text-xs text-slate-200 tabular-nums">
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#080d20] px-3 py-2 min-h-[40px] font-mono text-xs text-slate-200 tabular-nums">
               <Clock className="h-3.5 w-3.5 text-sky-400" />
               {formatClock(sessionSeconds)}
             </div>
@@ -703,13 +798,13 @@ export function IeltsSpeakingLab({
         {/* Set selector + Part Switcher */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
           {!embeddedInMock ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap max-w-full">
               {trackSets.map((setItem) => (
                 <button
                   key={setItem.id}
                   type="button"
                   onClick={() => setSelectedSetId(setItem.id)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                  className={`rounded-xl border px-3 py-2 min-h-[40px] shrink-0 text-xs font-medium whitespace-nowrap transition ${
                     setItem.id === activeSet.id
                       ? 'border-violet-500/70 bg-violet-500/15 text-white'
                       : 'border-slate-800 bg-[#080d20] text-slate-400 hover:text-slate-200'
@@ -725,13 +820,13 @@ export function IeltsSpeakingLab({
             </span>
           )}
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 w-full sm:w-auto">
             {([1, 2, 3] as const).map((partNum) => (
               <button
                 key={partNum}
                 type="button"
                 onClick={() => switchPart(partNum)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                className={`flex-1 sm:flex-initial rounded-xl border px-3 py-2 min-h-[40px] text-xs font-medium whitespace-nowrap transition ${
                   currentPart === partNum
                     ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
                     : 'border-slate-800 bg-[#080d20] text-slate-400 hover:text-slate-200'
@@ -974,6 +1069,31 @@ export function IeltsSpeakingLab({
                       {playingTtsId === turn.id ? 'Playing...' : 'Listen'}
                     </button>
                   )}
+                  {turn.role === 'candidate' && turn.audioUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (audioElRef.current) {
+                          audioElRef.current.pause();
+                          audioElRef.current = null;
+                        }
+                        if (playingTtsId === turn.id) {
+                          setPlayingTtsId(null);
+                          return;
+                        }
+                        const audio = new Audio(turn.audioUrl);
+                        audioElRef.current = audio;
+                        setPlayingTtsId(turn.id);
+                        audio.onended = () => setPlayingTtsId(null);
+                        audio.onerror = () => setPlayingTtsId(null);
+                        void audio.play().catch(() => setPlayingTtsId(null));
+                      }}
+                      className="inline-flex items-center gap-1 text-violet-300 hover:text-violet-200"
+                    >
+                      <Mic className="h-3 w-3" />
+                      {playingTtsId === turn.id ? 'Playing...' : 'Your Voice'}
+                    </button>
+                  )}
                 </div>
                 <div
                   className={`max-w-[88%] rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
@@ -1048,14 +1168,15 @@ export function IeltsSpeakingLab({
                   type="button"
                   onClick={handleSendGuidedTurn}
                   disabled={!answerDraft.trim() || busyExaminer}
-                  className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-sm font-medium text-white transition hover:bg-violet-500 disabled:opacity-50"
+                  className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 sm:px-4 text-sm font-medium text-white transition hover:bg-violet-500 disabled:opacity-50"
+                  aria-label="Send speaking answer"
                 >
                   {busyExaminer ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <Send className="h-4 w-4" />
                   )}
-                  Send
+                  <span className="hidden xs:inline sm:inline">Send</span>
                 </button>
               </div>
             </div>
@@ -1063,7 +1184,7 @@ export function IeltsSpeakingLab({
 
           {/* Finish & Assess Bar */}
           {!evaluation && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
+            <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
               <p className="text-xs text-slate-400">
                 Complete at least 1–2 extended answers, then generate your 4-criterion Band Estimate.
               </p>
@@ -1071,7 +1192,7 @@ export function IeltsSpeakingLab({
                 type="button"
                 onClick={handleFinishAndEvaluate}
                 disabled={evaluating}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
+                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
               >
                 {evaluating ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -1087,14 +1208,14 @@ export function IeltsSpeakingLab({
 
       {/* 4-Criterion Speaking Band Report */}
       {evaluation && (
-        <div className="rounded-2xl border border-emerald-500/35 bg-[#0b1026]/95 p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
+        <div className="rounded-2xl border border-emerald-500/35 bg-[#0b1026]/95 p-4 sm:p-6 space-y-4 sm:space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-slate-800/80 pb-3.5 sm:pb-4">
             <div>
               <div className="flex items-center gap-2 text-xs font-mono text-emerald-300">
                 <CheckCircle2 className="h-4 w-4" />
                 <span>Practice Band Estimate (Not an Official IELTS Result)</span>
               </div>
-              <h3 className="mt-1 text-xl font-semibold text-white">
+              <h3 className="mt-1 text-lg sm:text-xl font-semibold text-white">
                 Speaking Examiner Diagnostic Report
               </h3>
             </div>
@@ -1217,10 +1338,74 @@ export function IeltsSpeakingLab({
             </div>
           )}
 
+          {turns.some((t) => t.role === 'candidate' && (t.audioUrl || t.text.trim())) && (
+            <div className="space-y-3 rounded-xl border border-slate-800 bg-[#080d20]/70 p-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                  Your Voice vs. Native Examiner Model
+                </p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Listen back to your spoken answers beside natural phrasing at 1.0x or 0.85x speed.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {turns
+                  .filter((t) => t.role === 'candidate')
+                  .slice(-6)
+                  .map((t, idx) => {
+                    const fallbackUpgrade =
+                      evaluation.grammarCorrections[idx]?.corrected ||
+                      evaluation.vocabularyUpgrades[idx]?.example ||
+                      t.text;
+                    return (
+                      <VoiceComparisonCard
+                        key={t.id}
+                        studentAudioUrl={t.audioUrl}
+                        studentText={t.text}
+                        nativeText={fallbackUpgrade}
+                        coachVoice="Kore"
+                        coachLabel="Examiner Model"
+                      />
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
           {savedNotice && (
             <p className="text-xs text-emerald-300">
               Saved to your IELTS Navigator progress ledger and Fluentra profile.
             </p>
+          )}
+
+          {!embeddedInMock && (
+            <SessionScorecardPanel
+              compact
+              draft={{
+                cefrLevel: profile?.cefrLevel || activeSet.cefrTarget,
+                sessionType: 'ielts_speaking',
+                title: `IELTS Speaking · ${activeSet.title}`,
+                subtitle: `${track === 'academic' ? 'Academic' : 'General Training'} · ${evaluation.cefrEquivalent}`,
+                overallScoreLabel: `Band ${formatBand(evaluation.practiceBand)}`,
+                overallScoreNumeric: Math.round((evaluation.practiceBand / 9) * 100),
+                durationSeconds: Math.max(20, sessionSeconds),
+                xpEarned: Math.round(evaluation.practiceBand * 18),
+                metrics: [
+                  { label: 'Fluency & Coherence', value: Math.round((evaluation.criteria.fluencyCoherence / 9) * 100), maxValue: 100, displayValue: formatBand(evaluation.criteria.fluencyCoherence) },
+                  { label: 'Lexical Resource', value: Math.round((evaluation.criteria.lexicalResource / 9) * 100), maxValue: 100, displayValue: formatBand(evaluation.criteria.lexicalResource) },
+                  { label: 'Grammatical Range', value: Math.round((evaluation.criteria.grammaticalRange / 9) * 100), maxValue: 100, displayValue: formatBand(evaluation.criteria.grammaticalRange) },
+                  { label: 'Pronunciation', value: Math.round((evaluation.criteria.pronunciation / 9) * 100), maxValue: 100, displayValue: formatBand(evaluation.criteria.pronunciation) },
+                ],
+                strengths: evaluation.strengths,
+                focusAreas: evaluation.improvements,
+                corrections: evaluation.grammarCorrections.map((c) => ({
+                  original: c.original,
+                  corrected: c.corrected,
+                  explanation: c.explanation,
+                })),
+                summaryText: evaluation.examinerSummary,
+              }}
+            />
           )}
         </div>
       )}

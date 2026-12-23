@@ -63,7 +63,6 @@ interface LandingMobileNavProps {
   links: LandingNavLink[];
   isAuthenticated: boolean;
   onGetStarted: () => void;
-  onSignIn: () => void;
   onOpenDashboard: () => void;
 }
 
@@ -74,7 +73,6 @@ export function LandingMobileNav({
   links,
   isAuthenticated,
   onGetStarted,
-  onSignIn,
   onOpenDashboard,
 }: LandingMobileNavProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -262,7 +260,7 @@ export function LandingMobileNav({
               ))}
             </nav>
 
-            {/* Primary & Secondary Authentication Actions */}
+            {/* Primary Authentication / Workspace Action */}
             <div className="mt-7 flex flex-col gap-3">
               <button
                 type="button"
@@ -279,21 +277,6 @@ export function LandingMobileNav({
                 <span>{isAuthenticated ? 'Open Workspace' : 'Start 3-Day Free Trial'}</span>
                 <ArrowRight className="w-4 h-4 rtl:rotate-180 shrink-0" />
               </button>
-
-              {!isAuthenticated && (
-                <button
-                  type="button"
-                  onClick={() => handleAction(onSignIn)}
-                  tabIndex={isOpen ? 0 : -1}
-                  data-open={isOpen ? 'true' : 'false'}
-                  style={{
-                    transitionDelay: isOpen ? `${authDelayStart + 45}ms` : '0ms',
-                  }}
-                  className="fluentra-nav-item w-full min-h-[48px] px-5 py-3 rounded-xl border border-slate-700/80 bg-transparent active:bg-white/5 text-slate-100 text-sm font-semibold inline-flex items-center justify-center transition-[background-color,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-                >
-                  Sign In
-                </button>
-              )}
             </div>
           </div>
 

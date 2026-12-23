@@ -336,19 +336,19 @@ export function ClassErrorHeatmap({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Top Banner & Diagnostic Summary */}
-      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-violet-300">
               <BarChart3 className="h-4 w-4 text-violet-400" />
               Class-Wide Diagnostic Intelligence
             </div>
-            <h2 className="mt-1 text-2xl font-bold font-display text-white">
+            <h2 className="mt-1 text-xl sm:text-2xl font-bold font-display text-white">
               Error Heatmap Matrix
             </h2>
-            <p className="mt-1 text-sm text-slate-300 max-w-2xl leading-relaxed">
+            <p className="mt-1 text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
               Real-time cross-tabulation of student performance across 7 linguistic competencies and CEFR bands. Identify specific vulnerability hotspots to assign targeted drills before official exams.
             </p>
           </div>
@@ -380,7 +380,7 @@ export function ClassErrorHeatmap({
         </div>
 
         {/* Filters and Controls */}
-        <div className="mt-6 pt-5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-4">
+        <div className="mt-4 sm:mt-6 pt-4 sm:pt-5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
               <Filter className="h-3.5 w-3.5 text-slate-400" />
@@ -432,7 +432,7 @@ export function ClassErrorHeatmap({
       </section>
 
       {/* Heatmap Matrix Table */}
-      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 overflow-hidden">
+      <section className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 overflow-hidden">
         <div className="flex items-center justify-between mb-4">
           <div>
             <h3 className="text-base font-bold text-white font-display">
@@ -547,21 +547,21 @@ export function ClassErrorHeatmap({
 
       {/* Selected Cell Detail Modal / Drawer */}
       {selectedCell && (
-        <section className="rounded-2xl border border-violet-500/40 bg-[#0c122c] p-6 space-y-6 shadow-2xl">
-          <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-violet-600/20 border border-violet-500/40 flex items-center justify-center shrink-0">
-                <selectedCell.competency.icon className="h-5 w-5 text-violet-300" />
+        <section className="rounded-2xl border border-violet-500/40 bg-[#0c122c] p-4 sm:p-6 space-y-5 sm:space-y-6 shadow-2xl">
+          <div className="flex items-start justify-between gap-3 sm:gap-4 border-b border-slate-800 pb-3.5 sm:pb-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-violet-600/20 border border-violet-500/40 flex items-center justify-center shrink-0">
+                <selectedCell.competency.icon className="h-4 w-4 sm:h-5 sm:w-5 text-violet-300" />
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-violet-300">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-violet-300">
                     Cell Diagnostics · CEFR {selectedCell.level}
                   </span>
                   <span className="text-slate-500">·</span>
-                  <span className="text-xs text-slate-400">{selectedCell.competency.category}</span>
+                  <span className="text-[11px] sm:text-xs text-slate-400">{selectedCell.competency.category}</span>
                 </div>
-                <h3 className="text-xl font-bold font-display text-white mt-0.5">
+                <h3 className="text-lg sm:text-xl font-bold font-display text-white mt-0.5">
                   {selectedCell.competency.label}
                 </h3>
               </div>
@@ -570,7 +570,8 @@ export function ClassErrorHeatmap({
             <button
               type="button"
               onClick={() => setSelectedCell(null)}
-              className="p-1.5 rounded-lg border border-slate-700 text-slate-400 hover:text-white hover:border-slate-500 transition"
+              className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-700 text-slate-400 hover:text-white hover:border-slate-500 transition shrink-0"
+              aria-label="Close cell details"
             >
               <X className="h-4 w-4" />
             </button>
@@ -587,25 +588,25 @@ export function ClassErrorHeatmap({
             const traps = selectedCell.competency.trapsByLevel[selectedCell.level] || [];
 
             return (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="rounded-xl border border-slate-800 bg-[#080d20] p-4 text-center">
+              <div className="space-y-5 sm:space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4">
+                  <div className="rounded-xl border border-slate-800 bg-[#080d20] p-3 sm:p-4 text-center">
                     <p className="text-xs text-slate-400">Class Average Score</p>
-                    <p className="text-2xl font-bold font-mono text-white mt-1 tabular-nums">
+                    <p className="text-xl sm:text-2xl font-bold font-mono text-white mt-1 tabular-nums">
                       {cell.avgScore}%
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">Proficiency Index</p>
                   </div>
-                  <div className="rounded-xl border border-slate-800 bg-[#080d20] p-4 text-center">
+                  <div className="rounded-xl border border-slate-800 bg-[#080d20] p-3 sm:p-4 text-center">
                     <p className="text-xs text-slate-400">Error Frequency</p>
-                    <p className="text-2xl font-bold font-mono text-rose-300 mt-1 tabular-nums">
+                    <p className="text-xl sm:text-2xl font-bold font-mono text-rose-300 mt-1 tabular-nums">
                       {cell.errorRate}%
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">Recurring Error Rate</p>
                   </div>
-                  <div className="rounded-xl border border-slate-800 bg-[#080d20] p-4 text-center">
+                  <div className="rounded-xl border border-slate-800 bg-[#080d20] p-3 sm:p-4 text-center">
                     <p className="text-xs text-slate-400">Cohort Impact</p>
-                    <p className="text-2xl font-bold font-mono text-sky-300 mt-1 tabular-nums">
+                    <p className="text-xl sm:text-2xl font-bold font-mono text-sky-300 mt-1 tabular-nums">
                       {cell.count}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">Enrolled Learners</p>
@@ -613,7 +614,7 @@ export function ClassErrorHeatmap({
                 </div>
 
                 {/* Common Failure Patterns / Misconceptions */}
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-5 space-y-3">
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 sm:p-5 space-y-2.5 sm:space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-300">
                     <AlertTriangle className="h-4 w-4 text-amber-400" />
                     Recurring Misconception Traps (CEFR {selectedCell.level})

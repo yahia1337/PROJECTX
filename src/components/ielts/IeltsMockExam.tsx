@@ -364,11 +364,11 @@ export function IeltsMockExam({
     return (
       <div className="fixed inset-0 z-50 flex flex-col bg-[#050814] text-slate-100 overflow-y-auto">
         {/* Proctored Single-Row Exam Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#080d20]/95 backdrop-blur-md px-4 sm:px-6 py-3">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="font-display text-sm font-bold text-white whitespace-nowrap shrink-0">
-                IELTS Exam Simulation
+        <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#080d20]/95 backdrop-blur-md px-3 sm:px-6 py-2.5 sm:py-3 safe-pt">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 sm:gap-4">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <span className="font-display text-xs sm:text-sm font-bold text-white whitespace-nowrap shrink-0">
+                IELTS Exam Sim
               </span>
               <span className="text-slate-600 hidden sm:inline">·</span>
               <span className="text-xs font-mono text-sky-300 hidden sm:inline whitespace-nowrap">
@@ -378,7 +378,7 @@ export function IeltsMockExam({
 
             {isTimedSectionStage && (
               <div
-                className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-1.5 font-mono text-sm font-semibold tabular-nums ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-lg border px-2.5 sm:px-3.5 py-1 sm:py-1.5 font-mono text-xs sm:text-sm font-semibold tabular-nums ${
                   isCriticalTime
                     ? 'border-rose-500/60 bg-rose-500/15 text-rose-200'
                     : isLowTime
@@ -386,29 +386,29 @@ export function IeltsMockExam({
                       : 'border-slate-700 bg-[#060918] text-white'
                 }`}
               >
-                <Clock className="h-4 w-4" />
+                <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 <span>{formatClock(remainingSeconds)}</span>
               </div>
             )}
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setScratchpadOpen((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
                   scratchpadOpen
                     ? 'border-violet-500 bg-violet-600/20 text-white'
                     : 'border-slate-700 bg-[#060918] text-slate-300 hover:text-white'
                 }`}
               >
                 <NotebookPen className="h-3.5 w-3.5" />
-                Scratchpad
+                <span className="hidden xs:inline sm:inline">Scratchpad</span>
               </button>
               <button
                 type="button"
                 onClick={() => setLargeText((v) => !v)}
                 title="Toggle larger text size"
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 sm:px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition ${
                   largeText
                     ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
                     : 'border-slate-700 bg-[#060918] text-slate-300 hover:text-white'
@@ -428,7 +428,7 @@ export function IeltsMockExam({
               <button
                 type="button"
                 onClick={() => setConfirmExitOpen(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20 whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20 whitespace-nowrap"
               >
                 <X className="h-3.5 w-3.5" />
                 Exit
@@ -439,7 +439,7 @@ export function IeltsMockExam({
 
         {/* Exam Scratchpad Drawer */}
         {scratchpadOpen && (
-          <div className="border-b border-slate-800 bg-[#090e23] px-4 sm:px-6 py-3">
+          <div className="border-b border-slate-800 bg-[#090e23] px-3 sm:px-6 py-2.5 sm:py-3">
             <div className="mx-auto max-w-7xl space-y-2">
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span>Candidate Scratchpad (Private exam notes — cleared when simulation ends)</span>
@@ -463,7 +463,7 @@ export function IeltsMockExam({
         )}
 
         {/* Active Exam Content */}
-        <main className="flex-1 px-4 sm:px-6 py-6">
+        <main className="flex-1 px-3 sm:px-6 py-4 sm:py-6 safe-pb">
           <div className="mx-auto max-w-7xl">
             {stage === 'listening' && (
               <MockListeningRunner
@@ -477,12 +477,12 @@ export function IeltsMockExam({
             )}
 
             {stage === 'transition_reading' && (
-              <div className="mx-auto max-w-2xl rounded-2xl border border-slate-800 bg-[#0b1026] p-8 space-y-5 mt-8">
+              <div className="mx-auto max-w-2xl rounded-2xl border border-slate-800 bg-[#0b1026] p-5 sm:p-8 space-y-4 sm:space-y-5 mt-4 sm:mt-8">
                 <div className="flex items-center gap-2 text-xs font-mono text-emerald-300">
                   <CheckCircle2 className="h-4 w-4" />
                   <span>Section 1 Submitted · Answers Locked</span>
                 </div>
-                <h2 className="text-2xl font-semibold text-white">
+                <h2 className="text-xl sm:text-2xl font-semibold text-white">
                   Ready for Section 2: IELTS {track === 'academic' ? 'Academic' : 'General Training'} Reading
                 </h2>
                 <p className="text-sm leading-relaxed text-slate-300">
@@ -524,12 +524,12 @@ export function IeltsMockExam({
             )}
 
             {stage === 'transition_writing' && (
-              <div className="mx-auto max-w-2xl rounded-2xl border border-slate-800 bg-[#0b1026] p-8 space-y-5 mt-8">
+              <div className="mx-auto max-w-2xl rounded-2xl border border-slate-800 bg-[#0b1026] p-5 sm:p-8 space-y-4 sm:space-y-5 mt-4 sm:mt-8">
                 <div className="flex items-center gap-2 text-xs font-mono text-emerald-300">
                   <CheckCircle2 className="h-4 w-4" />
                   <span>Section 2 Submitted · Answers Locked</span>
                 </div>
-                <h2 className="text-2xl font-semibold text-white">
+                <h2 className="text-xl sm:text-2xl font-semibold text-white">
                   Ready for Section 3: IELTS Writing
                 </h2>
                 <p className="text-sm leading-relaxed text-slate-300">
@@ -568,12 +568,12 @@ export function IeltsMockExam({
             )}
 
             {stage === 'transition_speaking' && (
-              <div className="mx-auto max-w-2xl rounded-2xl border border-slate-800 bg-[#0b1026] p-8 space-y-5 mt-8">
+              <div className="mx-auto max-w-2xl rounded-2xl border border-slate-800 bg-[#0b1026] p-5 sm:p-8 space-y-4 sm:space-y-5 mt-4 sm:mt-8">
                 <div className="flex items-center gap-2 text-xs font-mono text-emerald-300">
                   <CheckCircle2 className="h-4 w-4" />
                   <span>Section 3 Evaluated · Final Section Remaining</span>
                 </div>
-                <h2 className="text-2xl font-semibold text-white">
+                <h2 className="text-xl sm:text-2xl font-semibold text-white">
                   Ready for Section 4: IELTS Speaking Interview
                 </h2>
                 <p className="text-sm leading-relaxed text-slate-300">
@@ -607,27 +607,27 @@ export function IeltsMockExam({
 
         {/* Confirm Exit Modal */}
         {confirmExitOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#0b1026] p-6 space-y-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4 backdrop-blur-sm">
+            <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#0b1026] p-4 sm:p-6 space-y-4">
               <div className="flex items-center gap-2.5 text-amber-300">
-                <AlertTriangle className="h-5 w-5" />
+                <AlertTriangle className="h-5 w-5 shrink-0" />
                 <h3 className="text-base font-semibold text-white">End Active Exam Simulation?</h3>
               </div>
-              <p className="text-sm text-slate-300 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                 Leaving before completing all four sections will discard this in-progress mock session without generating a full 4-skill score report.
               </p>
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setConfirmExitOpen(false)}
-                  className="rounded-lg border border-slate-700 bg-[#080d20] px-4 py-2 text-xs font-medium text-slate-200 hover:border-slate-500"
+                  className="rounded-lg border border-slate-700 bg-[#080d20] px-4 py-2 min-h-[40px] text-xs font-medium text-slate-200 hover:border-slate-500"
                 >
                   Resume Exam
                 </button>
                 <button
                   type="button"
                   onClick={exitExamEarly}
-                  className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                  className="rounded-lg bg-rose-600 px-4 py-2 min-h-[40px] text-xs font-semibold text-white hover:bg-rose-500"
                 >
                   Leave Simulation
                 </button>
@@ -641,46 +641,46 @@ export function IeltsMockExam({
 
   // BRIEFING STAGE
   return (
-    <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-6 space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800/80 pb-5">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-6 space-y-4 sm:space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-3.5 sm:gap-4 border-b border-slate-800/80 pb-4 sm:pb-5">
           <div className="max-w-2xl">
-            <p className="text-xs font-mono text-amber-300">
+            <p className="text-[11px] sm:text-xs font-mono text-amber-300">
               Proctored Exam Simulation · {track === 'academic' ? 'Academic' : 'General Training'} · Goal {targetBand.toFixed(1)}
             </p>
-            <h2 className="mt-1.5 text-2xl font-semibold tracking-tight text-white">
+            <h2 className="mt-1 sm:mt-1.5 text-xl sm:text-2xl font-semibold tracking-tight text-white">
               Timed IELTS Examination Simulator
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-300">
+            <p className="mt-1.5 sm:mt-2 text-xs sm:text-sm leading-relaxed text-slate-300">
               Test under distraction-free computer-delivered exam conditions with live countdown clocks, strict 1-play Listening audio locks, split-pane Reading passages, weighted Writing Task 1 &amp; Task 2 scoring, and a complete post-exam diagnostic breakdown.
             </p>
           </div>
 
           {/* Simulation Length Selector */}
-          <div className="inline-flex rounded-xl border border-slate-800 bg-[#080d20] p-1 shrink-0">
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-xl border border-slate-800 bg-[#080d20] p-1 shrink-0">
             <button
               type="button"
               onClick={() => setFormat('full')}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
+              className={`rounded-lg px-3 sm:px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
                 format === 'full' ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'
               }`}
             >
-              Full-Length (~164 min)
+              Full (~164m)
             </button>
             <button
               type="button"
               onClick={() => setFormat('focused')}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
+              className={`rounded-lg px-3 sm:px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
                 format === 'focused' ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'
               }`}
             >
-              Focused Mock (~70 min)
+              Focused (~70m)
             </button>
           </div>
         </div>
 
         {/* 4 Section Blueprint Cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
             {
               icon: Headphones,

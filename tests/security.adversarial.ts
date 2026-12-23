@@ -59,12 +59,16 @@ async function main() {
   });
 
   const STUDENT_TOKEN = makeSyntheticJwt(makeValidClaims('test_student_1', 'student1@test.local', true));
+  const EXPIRED_STUDENT_TOKEN = makeSyntheticJwt(makeValidClaims('test_expired_1', 'expired1@test.local', true));
+  const PAID_STUDENT_TOKEN = makeSyntheticJwt(makeValidClaims('test_paid_1', 'paid1@test.local', true));
   const UNVERIFIED_TOKEN = makeSyntheticJwt(makeValidClaims('test_unverified_1', 'unverified@test.local', false));
   const TEACHER_TOKEN = makeSyntheticJwt(makeValidClaims('test_teacher_1', 'teacher1@test.local', true));
   const ADMIN_TOKEN = makeSyntheticJwt(makeValidClaims('test_admin_1', 'guys26166@gmail.com', true));
 
   const tokenDirectory = new Map<string, { uid: string; email: string; emailVerified: boolean }>([
     [STUDENT_TOKEN, { uid: 'test_student_1', email: 'student1@test.local', emailVerified: true }],
+    [EXPIRED_STUDENT_TOKEN, { uid: 'test_expired_1', email: 'expired1@test.local', emailVerified: true }],
+    [PAID_STUDENT_TOKEN, { uid: 'test_paid_1', email: 'paid1@test.local', emailVerified: true }],
     [UNVERIFIED_TOKEN, { uid: 'test_unverified_1', email: 'unverified@test.local', emailVerified: false }],
     [TEACHER_TOKEN, { uid: 'test_teacher_1', email: 'teacher1@test.local', emailVerified: true }],
     [ADMIN_TOKEN, { uid: 'test_admin_1', email: 'guys26166@gmail.com', emailVerified: true }],
@@ -78,6 +82,37 @@ async function main() {
       return 'student';
     },
     getDailySpeakingLimitSeconds: () => 900,
+    getTrialState: (user) => {
+      const now = Date.now();
+      if (user.uid === 'test_expired_1') {
+        return {
+          trialStatus: 'active',
+          subscriptionStatus: 'trial',
+          subscriptionPlan: 'free',
+          hasUsedTrial: true,
+          trialStartedAtMs: now - 73 * 3600 * 1000,
+          trialExpiresAtMs: now - 3600 * 1000,
+        };
+      }
+      if (user.uid === 'test_paid_1') {
+        return {
+          trialStatus: 'expired',
+          subscriptionStatus: 'active',
+          subscriptionPlan: 'pro',
+          hasUsedTrial: true,
+          trialStartedAtMs: now - 100 * 3600 * 1000,
+          trialExpiresAtMs: now - 28 * 3600 * 1000,
+        };
+      }
+      return {
+        trialStatus: 'active',
+        subscriptionStatus: 'trial',
+        subscriptionPlan: 'free',
+        hasUsedTrial: true,
+        trialStartedAtMs: now - 10 * 3600 * 1000,
+        trialExpiresAtMs: now + 62 * 3600 * 1000,
+      };
+    },
   });
 
   await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
@@ -600,6 +635,127 @@ async function main() {
       assert.match(cacheCode, /startAfter/);
 
       return 'Courses, sharded counters, deterministic enrollments/submissions, 10 composite index groups, pagination/LRU cache, and SHA-256 backup verified';
+    }
+  );
+
+  // 13. 3-Day Free Trial enforcement, server clock, spoofing resistance & Firestore rule locks
+  await runCase(
+    '13. 3-Day Free Trial abuse, clock spoofing & expired access bypass',
+    'Server enforces 72h expiry via /api/time and /api/trial/status, blocks expired accounts on AI routes & live WS with 403 TRIAL_EXPIRED despite spoofed payloads, and Firestore rules forbid resetting/extending trials.',
+    'CRITICAL',
+    async () => {
+      const { computeTrialInfo, formatTrialCountdown } = await import('../src/lib/trial.ts');
+
+      // Authoritative server time endpoint
+      const timeRes = await fetch(`${baseUrl}/api/time`, {
+        headers: { 'X-Fluentra-Test-Ip': nextTestIp() },
+      });
+      assert.equal(timeRes.status, 200);
+      assert.equal(timeRes.headers.get('cache-control'), 'no-store');
+      const timeBody = (await timeRes.json()) as { serverNowMs: number };
+      assert.ok(Number.isFinite(timeBody.serverNowMs) && timeBody.serverNowMs > 0);
+
+      // Unauthenticated trial status denied
+      const unauthStatus = await fetch(`${baseUrl}/api/trial/status`, {
+        headers: { 'X-Fluentra-Test-Ip': nextTestIp() },
+      });
+      assert.equal(unauthStatus.status, 401);
+
+      // Expired student status reflects expired even when raw doc status still reads active
+      const expStatusRes = await fetch(`${baseUrl}/api/trial/status`, {
+        headers: { Authorization: `Bearer ${EXPIRED_STUDENT_TOKEN}`, 'X-Fluentra-Test-Ip': nextTestIp() },
+      });
+      assert.equal(expStatusRes.status, 200);
+      const expStatus = (await expStatusRes.json()) as { isExpired: boolean; hasPremiumAccess: boolean; trialStatus: string };
+      assert.equal(expStatus.isExpired, true);
+      assert.equal(expStatus.hasPremiumAccess, false);
+      assert.equal(expStatus.trialStatus, 'expired');
+
+      // Paid student keeps access even when historical trial expired
+      const paidStatusRes = await fetch(`${baseUrl}/api/trial/status`, {
+        headers: { Authorization: `Bearer ${PAID_STUDENT_TOKEN}`, 'X-Fluentra-Test-Ip': nextTestIp() },
+      });
+      assert.equal(paidStatusRes.status, 200);
+      const paidStatus = (await paidStatusRes.json()) as { isExpired: boolean; hasPremiumAccess: boolean };
+      assert.equal(paidStatus.isExpired, false);
+      assert.equal(paidStatus.hasPremiumAccess, true);
+
+      // Expired student blocked on AI HTTP endpoints even with spoofed client trial fields
+      const ip = nextTestIp();
+      const csrf = await fetchCsrf(baseUrl, ip);
+      for (const endpoint of ['/api/coach/chat', '/api/writing/review', '/api/ielts/evaluate-writing']) {
+        const res = await fetch(`${baseUrl}${endpoint}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: baseUrl,
+            'X-Requested-With': 'Fluentra',
+            'X-CSRF-Token': csrf,
+            Authorization: `Bearer ${EXPIRED_STUDENT_TOKEN}`,
+            'X-Fluentra-Test-Ip': ip,
+          },
+          body: JSON.stringify({
+            userMessage: 'Hello coach',
+            trialStatus: 'active',
+            subscriptionStatus: 'active',
+            trialExpiresAt: '2099-01-01T00:00:00Z',
+          }),
+        });
+        assert.equal(res.status, 403, `Expected 403 for expired user on ${endpoint}`);
+        const data = (await res.json()) as { code?: string };
+        assert.equal(data.code, 'TRIAL_EXPIRED');
+      }
+
+      // Expired student blocked from opening Live Coach WebSocket session
+      const ws = new WebSocket(`${wsBaseUrl}/api/live-coach`, {
+        headers: { Origin: baseUrl, 'X-Fluentra-Test-Ip': ip },
+      });
+      const wsMsg = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        ws.once('error', reject);
+        ws.once('message', (d) => resolve(JSON.parse(d.toString()) as Record<string, unknown>));
+        ws.once('open', () => {
+          ws.send(JSON.stringify({ type: 'start', idToken: EXPIRED_STUDENT_TOKEN }));
+        });
+      });
+      assert.equal(wsMsg.type, 'error');
+      assert.equal(wsMsg.code, 'TRIAL_EXPIRED');
+      ws.close();
+
+      // Countdown helper formats accurately and clamps against tampered future expiry
+      assert.equal(formatTrialCountdown((2 * 24 + 14) * 3600 * 1000 + 30_000), '2 Days, 14 Hours Remaining');
+      const nowMs = Date.now();
+      const clampedInfo = computeTrialInfo(
+        {
+          uid: 'u_tamper',
+          displayName: 'Tamper',
+          email: 't@example.com',
+          role: 'student',
+          cefrLevel: 'B1',
+          dailyGoalMinutes: 20,
+          xp: 0,
+          streakDays: 1,
+          subscriptionPlan: 'free',
+          trialStatus: 'active',
+          subscriptionStatus: 'trial',
+          hasUsedTrial: true,
+          trialStartedAt: nowMs - 73 * 3600 * 1000,
+          trialExpiresAt: nowMs + 365 * 24 * 3600 * 1000,
+        },
+        nowMs,
+        false
+      );
+      assert.equal(clampedInfo.isExpired, true);
+      assert.equal(clampedInfo.hasPremiumAccess, false);
+
+      // Firestore rules enforce initial state, one-time activation, 72h cap, server expiry gate, and block self-upgrade
+      assert.match(rulesSource, /function isInitialTrialState\(data\)/);
+      assert.match(rulesSource, /function isValidOwnerTrialTransition\(\)/);
+      assert.match(rulesSource, /incoming\(\)\.trialStartedAt == request\.time/);
+      assert.match(rulesSource, /incoming\(\)\.trialExpiresAt <= request\.time \+ duration\.value\(72, 'h'\)/);
+      assert.match(rulesSource, /request\.time >= existing\(\)\.trialExpiresAt/);
+      assert.match(rulesSource, /!affected\.hasAny\(\['subscriptionStatus'\]\) \|\| incoming\(\)\.subscriptionStatus != 'active'/);
+
+      return 'Server clock, 403 TRIAL_EXPIRED on HTTP & WS, paid bypass, 72h clamp, countdown format & Firestore trial locks verified';
     }
   );
 

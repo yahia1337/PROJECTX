@@ -8,6 +8,8 @@
  */
 
 import { getCurrentIdToken } from './authFetch';
+import type { InterviewConfigPayload } from './interviewRoleplay';
+import type { CustomerProfile } from './callCenterEngine';
 
 export interface GeminiLiveStartConfig {
   coachName: string;
@@ -24,6 +26,8 @@ export interface GeminiLiveStartConfig {
   remainingSeconds: number;
   maxLimitSeconds: number;
   cameraEnabled?: boolean;
+  interviewConfig?: InterviewConfigPayload;
+  callCenterCustomer?: CustomerProfile;
 }
 
 export interface GeminiLiveCallbacks {
@@ -36,6 +40,7 @@ export interface GeminiLiveCallbacks {
   onLevelUpdated?: (cefrLevel: string) => void;
   onStyleUpdated?: (coachingStyle: string) => void;
   onCameraModeUpdated?: (cameraEnabled: boolean) => void;
+  onInterviewModeUpdated?: (interviewConfig: InterviewConfigPayload) => void;
   onLimitWarning?: (remainingSeconds: number) => void;
   onLimitReached?: (elapsedSeconds: number) => void;
   onError?: (message: string) => void;
@@ -133,6 +138,13 @@ export class GeminiLiveClient {
         case 'camera_mode_updated':
           this.callbacks.onCameraModeUpdated?.(Boolean(msg.cameraEnabled));
           break;
+        case 'interview_mode_updated':
+          if (msg.interviewConfig && typeof msg.interviewConfig === 'object') {
+            this.callbacks.onInterviewModeUpdated?.(
+              msg.interviewConfig as InterviewConfigPayload
+            );
+          }
+          break;
         case 'limit_warning':
           this.callbacks.onLimitWarning?.(Number(msg.remainingSeconds ?? 60));
           break;
@@ -201,6 +213,7 @@ export class GeminiLiveClient {
     cefrLevel?: string;
     coachingStyle?: string;
     cameraEnabled?: boolean;
+    interviewConfig?: InterviewConfigPayload;
   }): void {
     if (!this.isReady() || !this.ws) return;
     this.ws.send(JSON.stringify({ type: 'context_update', ...patch }));

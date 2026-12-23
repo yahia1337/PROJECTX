@@ -207,28 +207,28 @@ export function IeltsWeaknessDrillStudio({
   const isFinishedBatch = checked && drillIndex + 1 >= filteredDrills.length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Top Banner */}
-      <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800/80 pb-4">
+      <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4 border-b border-slate-800/80 pb-3.5 sm:pb-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-mono text-sky-300">
-              <Target className="h-4 w-4" />
+            <div className="flex items-center gap-2 text-[11px] sm:text-xs font-mono text-sky-300">
+              <Target className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span>IELTS Diagnostic Remediation</span>
               <span>·</span>
               <span>{track === 'academic' ? 'Academic' : 'General Training'}</span>
             </div>
-            <h2 className="mt-1 text-2xl font-semibold tracking-tight text-white">
+            <h2 className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight text-white">
               Targeted Weakness Drill Studio
             </h2>
-            <p className="mt-1 text-xs text-slate-300">
+            <p className="mt-1 text-xs text-slate-300 leading-relaxed">
               Fast-paced micro-drills isolating specific exam failure points: Distractor Traps, TFNG vs Not Given boundaries, Academic Task 1 Overviews, and Phoneme accuracy.
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             {weaknessLabel && (
-              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-200">
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
                 Weakness Anchor: {weaknessLabel}
               </div>
             )}
@@ -236,7 +236,7 @@ export function IeltsWeaknessDrillStudio({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg border border-slate-700 bg-[#080d20] p-1.5 text-slate-400 hover:text-white"
+                className="rounded-lg border border-slate-700 bg-[#080d20] min-w-[38px] min-h-[38px] flex items-center justify-center text-slate-400 hover:text-white"
                 aria-label="Close weakness drill studio"
               >
                 <X className="h-4 w-4" />
@@ -246,8 +246,8 @@ export function IeltsWeaknessDrillStudio({
         </div>
 
         {/* Drill Category Tabs */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="mt-3.5 sm:mt-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap max-w-full">
             {[
               { id: 'distractors', label: 'Listening Traps & Corrections', icon: Headphones },
               { id: 'tfng', label: 'TFNG vs NOT GIVEN Logic', icon: BookOpen },
@@ -264,13 +264,13 @@ export function IeltsWeaknessDrillStudio({
                     setSelectedOption(null);
                     setChecked(false);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium whitespace-nowrap transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 sm:px-3.5 py-2 min-h-[38px] text-xs font-medium whitespace-nowrap shrink-0 transition ${
                     activeCategory === tab.id
                       ? 'border-violet-500 bg-violet-600/20 text-white'
                       : 'border-slate-800 bg-[#080d20] text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5 text-sky-400" />
+                  <Icon className="h-3.5 w-3.5 text-sky-400 shrink-0" />
                   {tab.label}
                 </button>
               );
@@ -279,9 +279,9 @@ export function IeltsWeaknessDrillStudio({
             <button
               type="button"
               onClick={() => setShowPhonemeModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/50 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/20 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/50 bg-sky-500/10 px-3 sm:px-3.5 py-2 min-h-[38px] text-xs font-semibold text-sky-200 hover:bg-sky-500/20 whitespace-nowrap shrink-0"
             >
-              <Mic className="h-3.5 w-3.5 text-sky-300" />
+              <Mic className="h-3.5 w-3.5 text-sky-300 shrink-0" />
               Phoneme Accent Sound Lab
             </button>
           </div>
@@ -294,11 +294,11 @@ export function IeltsWeaknessDrillStudio({
       </div>
 
       {/* Main Interactive Drill Card */}
-      <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-6 space-y-5">
+      <div className="rounded-2xl border border-slate-800/90 bg-[#0b1026]/95 p-4 sm:p-6 space-y-4 sm:space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
           <div>
-            <span className="font-mono text-xs text-violet-300">{currentDrill.scenario}</span>
-            <h3 className="mt-0.5 text-lg font-semibold text-white">{currentDrill.title}</h3>
+            <span className="font-mono text-[11px] sm:text-xs text-violet-300">{currentDrill.scenario}</span>
+            <h3 className="mt-0.5 text-base sm:text-lg font-semibold text-white">{currentDrill.title}</h3>
           </div>
           <span className="rounded-md border border-slate-700 bg-[#080d20] px-2.5 py-1 text-xs font-mono uppercase text-slate-300">
             {currentDrill.skill}
@@ -306,15 +306,15 @@ export function IeltsWeaknessDrillStudio({
         </div>
 
         {/* Excerpt Box */}
-        <div className="rounded-xl border border-slate-800 bg-[#080d20] p-4 text-sm leading-relaxed text-slate-200 font-serif">
+        <div className="rounded-xl border border-slate-800 bg-[#080d20] p-3.5 sm:p-4 text-xs sm:text-sm leading-relaxed text-slate-200 font-serif">
           {currentDrill.passageOrPrompt}
         </div>
 
         {/* Question Prompt */}
-        <p className="text-sm font-semibold text-white">{currentDrill.question}</p>
+        <p className="text-xs sm:text-sm font-semibold text-white">{currentDrill.question}</p>
 
         {/* Selectable Options */}
-        <div className="space-y-2.5">
+        <div className="space-y-2 sm:space-y-2.5">
           {currentDrill.options.map((opt, idx) => {
             const isSelected = selectedOption === idx;
             const isCorrect = currentDrill.correctIndex === idx;
@@ -338,7 +338,7 @@ export function IeltsWeaknessDrillStudio({
                 key={idx}
                 type="button"
                 onClick={() => handleSelectOption(idx)}
-                className={`w-full rounded-xl border p-4 text-left text-sm font-medium transition ${borderBg}`}
+                className={`w-full rounded-xl border p-3 sm:p-4 min-h-[44px] text-left text-xs sm:text-sm font-medium transition ${borderBg}`}
               >
                 <div className="flex items-center justify-between gap-3">
                   <span>{opt}</span>

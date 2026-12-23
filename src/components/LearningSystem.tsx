@@ -486,17 +486,19 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
     const questions = activeLesson.quizQuestions || [];
     const allAnswered = questions.length === 0 || questions.every((_, i) => answers[i] !== undefined);
 
+    const answeredCount = questions.filter((_, i) => answers[i] !== undefined).length;
+
     return (
-      <div className="space-y-6 max-w-4xl">
+      <div className="space-y-5 sm:space-y-6 max-w-4xl">
         <button
           onClick={() => setActiveLesson(null)}
-          className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white transition-colors"
+          className="inline-flex items-center gap-2 min-h-[44px] px-1 text-sm text-slate-400 hover:text-white transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
           Back to CEFR Curriculum
         </button>
 
-        <article className="rounded-2xl border border-slate-800 bg-[#0b1026] p-6 lg:p-10">
+        <article className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 lg:p-10">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 mb-3">
             <span className="text-violet-300 font-medium">{activeLesson.cefrLevel}</span>
             <span>·</span>
@@ -527,13 +529,13 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
           )}
 
           {/* Clean Readable Markdown Renderer */}
-          <div className="space-y-3 text-slate-200 leading-relaxed text-[15px] mb-10">
+          <div className="space-y-3.5 text-slate-200 leading-[1.7] max-w-[65ch] text-[15px] sm:text-base mb-10">
             {activeLesson.contentMarkdown.split('\n').map((line, i) => {
               const t = line.trim();
               if (!t) return <div key={i} className="h-2" />;
               if (t.startsWith('## ')) {
                 return (
-                  <h3 key={i} className="font-display text-xl font-bold text-white pt-3">
+                  <h3 key={i} className="font-display text-lg sm:text-xl font-bold text-white pt-3">
                     {t.slice(3)}
                   </h3>
                 );
@@ -549,7 +551,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                 return (
                   <blockquote
                     key={i}
-                    className="rounded-lg bg-violet-950/30 border border-violet-500/20 px-4 py-3 text-slate-200 italic"
+                    className="rounded-xl bg-violet-950/30 border border-violet-500/20 px-4 py-3 text-slate-200 italic text-sm sm:text-[15px]"
                   >
                     {t.slice(2).replace(/\*/g, '')}
                   </blockquote>
@@ -559,12 +561,14 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                 const cells = t.split('|').filter((c) => c.trim() !== '');
                 if (cells.every((c) => /^[\s-:]+$/.test(c))) return null;
                 return (
-                  <div key={i} className="grid grid-cols-3 gap-3 text-xs border-b border-slate-800 py-2">
-                    {cells.map((cell, ci) => (
-                      <span key={ci} className={ci === 1 ? 'text-sky-300 font-medium' : 'text-slate-300'}>
-                        {cell.replace(/\*\*/g, '')}
-                      </span>
-                    ))}
+                  <div key={i} className="overflow-x-auto">
+                    <div className="grid grid-cols-3 gap-3 min-w-[260px] text-xs border-b border-slate-800 py-2">
+                      {cells.map((cell, ci) => (
+                        <span key={ci} className={ci === 1 ? 'text-sky-300 font-medium' : 'text-slate-300'}>
+                          {cell.replace(/\*\*/g, '')}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 );
               }
@@ -633,7 +637,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                               type="button"
                               disabled={quizResult?.submitted}
                               onClick={() => setAnswers((p) => ({ ...p, [qi]: oi }))}
-                              className={`text-left px-4 py-2.5 rounded-lg border text-sm transition-colors ${style}`}
+                              className={`text-left px-4 py-3 min-h-[44px] rounded-xl border text-sm transition-colors ${style}`}
                             >
                               {opt}
                             </button>
@@ -649,19 +653,24 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                   );
                 })}
 
-                <div className="flex flex-wrap items-center gap-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   {!quizResult?.submitted ? (
-                    <button
-                      onClick={() => void handleSubmitQuiz()}
-                      disabled={!allAnswered || saving}
-                      className="px-6 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
-                    >
-                      {saving ? 'Saving Result...' : 'Submit Quiz & Complete Lesson'}
-                    </button>
+                    <>
+                      <span className="text-xs text-slate-400 tabular-nums">
+                        Answered {answeredCount} / {questions.length}
+                      </span>
+                      <button
+                        onClick={() => void handleSubmitQuiz()}
+                        disabled={!allAnswered || saving}
+                        className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+                      >
+                        {saving ? 'Saving Result...' : 'Submit Quiz & Complete Lesson'}
+                      </button>
+                    </>
                   ) : (
                     <button
                       onClick={() => setActiveLesson(null)}
-                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors"
+                      className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors"
                     >
                       <Trophy className="w-4 h-4" />
                       Back to Curriculum
@@ -862,14 +871,14 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
 
       {/* Filter Toolbar */}
       <section className="space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800 overflow-x-auto no-scrollbar max-w-full">
             <button
               onClick={() => {
                 setSelectedLevel('ALL');
                 setVisibleCount(9);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`px-3 py-2 min-h-[38px] shrink-0 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 selectedLevel === 'ALL' ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -882,7 +891,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                   setSelectedLevel(l.code);
                   setVisibleCount(9);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`px-3 py-2 min-h-[38px] shrink-0 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   selectedLevel === l.code ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -898,15 +907,15 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search lessons..."
-              className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#0b1026] border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+              className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl bg-[#0b1026] border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
             />
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap max-w-full">
           <button
             onClick={() => setSelectedCategory('ALL')}
-            className={`text-xs px-3 py-1.5 rounded-md border transition-colors whitespace-nowrap ${
+            className={`text-xs px-3.5 py-2 min-h-[38px] shrink-0 rounded-xl border transition-colors whitespace-nowrap ${
               selectedCategory === 'ALL'
                 ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
                 : 'border-slate-800 text-slate-400 hover:text-white'
@@ -918,7 +927,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`text-xs px-3 py-1.5 rounded-md border transition-colors whitespace-nowrap ${
+              className={`text-xs px-3.5 py-2 min-h-[38px] shrink-0 rounded-xl border transition-colors whitespace-nowrap ${
                 selectedCategory === cat
                   ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
                   : 'border-slate-800 text-slate-400 hover:text-white'
@@ -938,8 +947,8 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
           <p className="text-xs text-slate-400 mt-1">Try switching CEFR level or clearing your search query.</p>
         </div>
       ) : (
-        <div className="space-y-6">
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="space-y-5 sm:space-y-6">
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
             {visibleLessons.map((lesson) => {
               const prog = progressMap[lesson.id];
               const isCompleted = prog?.status === 'completed';
@@ -952,10 +961,10 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') handleOpenLesson(lesson);
                   }}
-                  className="rounded-2xl border border-slate-800 bg-[#0b1026] hover:border-violet-500/50 p-6 flex flex-col justify-between transition-colors cursor-pointer"
+                  className="rounded-2xl border border-slate-800 bg-[#0b1026] hover:border-violet-500/50 p-4 sm:p-6 flex flex-col justify-between transition-colors cursor-pointer"
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-400 mb-3">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-400 mb-2.5 sm:mb-3">
                       <span>
                         {lesson.cefrLevel} · {lesson.category}
                       </span>
@@ -966,10 +975,10 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                         </span>
                       )}
                     </div>
-                    <h3 className="font-display text-lg font-bold text-white mb-2 leading-snug">
+                    <h3 className="font-display text-base sm:text-lg font-bold text-white mb-1.5 sm:mb-2 leading-snug">
                       {lesson.title}
                     </h3>
-                    <p className="text-sm text-slate-400 leading-relaxed line-clamp-2 mb-6">
+                    <p className="text-xs sm:text-sm text-slate-400 leading-relaxed line-clamp-2 mb-4 sm:mb-6">
                       {lesson.description}
                     </p>
                   </div>

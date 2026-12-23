@@ -88,7 +88,7 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
             }}
           />
 
-          <div className="relative flex flex-col items-center">
+          <div dir="ltr" className="relative flex flex-col items-center">
             {/* Minimalist Fluentra Monogram */}
             <motion.div
               initial={{ opacity: 0, scale: 0.82, y: 12 }}
@@ -129,8 +129,8 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
               </svg>
             </motion.div>
 
-            {/* Staggered Wordmark */}
-            <div className="flex items-center overflow-hidden" aria-hidden="true">
+            {/* Staggered Wordmark (explicit LTR so RTL locale never reverses letter order) */}
+            <div dir="ltr" className="flex items-center overflow-hidden py-1" aria-hidden="true">
               {LETTERS.map((char, idx) => (
                 <motion.span
                   key={`${char}-${idx}`}
@@ -147,6 +147,7 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
                 </motion.span>
               ))}
             </div>
+            <span className="sr-only">Fluentra</span>
 
             {/* Quiet Tagline */}
             <motion.p
@@ -169,13 +170,13 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
             </div>
           </div>
 
-          <div className="absolute bottom-8 flex items-center gap-5">
+          <div dir="ltr" className="absolute bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] flex items-center gap-4">
             <button
               type="button"
               data-sound="none"
               onClick={handleToggleSound}
               aria-label={soundOn ? 'Mute sound effects' : 'Enable sound effects'}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300 transition-colors px-2 py-1.5"
+              className="inline-flex items-center gap-1.5 min-h-[44px] text-xs text-slate-500 hover:text-slate-300 transition-colors px-3 py-2"
             >
               {soundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
               <span>{soundOn ? 'Sound on' : 'Muted'}</span>
@@ -185,7 +186,7 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
               type="button"
               data-sound="none"
               onClick={handleSkip}
-              className="text-xs text-slate-500 hover:text-slate-300 transition-colors px-2 py-1.5"
+              className="min-h-[44px] text-xs text-slate-500 hover:text-slate-300 transition-colors px-3 py-2"
             >
               Skip intro
             </button>
