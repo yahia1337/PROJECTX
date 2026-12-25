@@ -26,9 +26,11 @@ import { useAuth } from '../AuthContext';
 import { useConnect } from './ConnectContext';
 import {
   CallParticipantTile,
+  checkScreenShareSupport,
   FluentraCallEngine,
   InCallChatMessage,
   MediaDeviceOption,
+  ScreenShareState,
 } from '../../lib/livekitCallClient';
 import {
   generateConsentedAiCallReport,
@@ -81,21 +83,28 @@ export function VideoCallModal() {
 
   const engineRef = useRef<FluentraCallEngine | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const screenStageRef = useRef<HTMLDivElement | null>(null);
 
-  const [connState, setConnState] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connecting');
+  const [connState, setConnState] = useState<
+    'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'failed'
+  >('connecting');
   const [statusNote, setStatusNote] = useState('');
   const [tiles, setTiles] = useState<CallParticipantTile[]>([]);
   const [chatMessages, setChatMessages] = useState<InCallChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(activeCall?.callType === 'video');
-  const [screenOn, setScreenOn] = useState(false);
+  const [screenState, setScreenState] = useState<ScreenShareState>('idle');
+  const [screenStateNote, setScreenStateNote] = useState('');
+  const screenSupport = useMemo(() => checkScreenShareSupport(), []);
+  const screenOn = screenState === 'sharing';
   const [handRaised, setHandRaised] = useState(false);
   const [sidePanel, setSidePanel] = useState<'none' | 'chat' | 'participants' | 'ai'>('none');
   const [showDevices, setShowDevices] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceOption[]>([]);
   const [selectedAudioIn, setSelectedAudioIn] = useState('');
   const [selectedVideoIn, setSelectedVideoIn] = useState('');
+  const [selectedAudioOut, setSelectedAudioOut] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -128,7 +137,8 @@ export function VideoCallModal() {
     setTranscriptLines([]);
     setCamOn(activeCall.callType === 'video');
     setMicOn(true);
-    setScreenOn(false);
+    setScreenState(screenSupport.supported ? 'idle' : 'unsupported');
+    setScreenStateNote(screenSupport.supported ? '' : screenSupport.reason || '');
     setHandRaised(false);
 
     const engine = new FluentraCallEngine({
@@ -139,6 +149,10 @@ export function VideoCallModal() {
       onTilesChange: setTiles,
       onChatMessage: (msg) => setChatMessages((prev) => [...prev.slice(-79), msg]),
       onError: (msg) => setErrorBanner(msg),
+      onScreenShareStateChange: (st, detail) => {
+        setScreenState(st);
+        setScreenStateNote(detail || '');
+      },
     });
     engineRef.current = engine;
 
@@ -160,16 +174,22 @@ export function VideoCallModal() {
         setErrorBanner(err instanceof Error ? err.message : 'Unable to connect media devices.');
       });
 
-    const timer = window.setInterval(() => {
-      setElapsedSec((prev) => prev + 1);
-    }, 1000);
-
     return () => {
-      window.clearInterval(timer);
       void engine.disconnect();
       engineRef.current = null;
     };
   }, [activeCall?.sessionId]);
+
+  // Increment call duration only while media connection is genuinely connected
+  useEffect(() => {
+    if (connState !== 'connected') return;
+    const timer = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [connState]);
 
   if (!activeCall || !user) return null;
 
@@ -179,7 +199,10 @@ export function VideoCallModal() {
     return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
   };
 
-  const screenTile = tiles.find((t) => t.screenSharing && t.screenEl);
+  // Prioritize a remote participant's shared screen over the local preview
+  const screenTile =
+    tiles.find((t) => !t.isLocal && t.screenSharing && t.screenEl) ||
+    tiles.find((t) => t.screenSharing && t.screenEl);
   const localQuality = tiles.find((t) => t.isLocal)?.quality || 'good';
   const callHands = raisedHandsByCall[activeCall.sessionId] || {};
   const remoteConsentMap = {
@@ -205,8 +228,25 @@ export function VideoCallModal() {
 
   const handleToggleScreen = async () => {
     if (!engineRef.current) return;
-    const sharing = await engineRef.current.toggleScreenShare();
-    setScreenOn(sharing);
+    // Call engine directly from user click to preserve browser display-capture gesture activation
+    if (screenState === 'sharing') {
+      await engineRef.current.stopScreenShare();
+    } else {
+      setErrorBanner('');
+      await engineRef.current.startScreenShare();
+    }
+  };
+
+  const handleScreenStageFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && screenStageRef.current) {
+        await screenStageRef.current.requestFullscreen();
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // ignore fullscreen restrictions
+    }
   };
 
   const handleToggleHand = () => {
@@ -348,7 +388,9 @@ export function VideoCallModal() {
                 ? 'bg-emerald-400 animate-pulse'
                 : connState === 'reconnecting'
                   ? 'bg-amber-400 animate-pulse'
-                  : 'bg-slate-400'
+                  : connState === 'failed'
+                    ? 'bg-rose-500'
+                    : 'bg-slate-400'
             }`}
           />
           <div className="min-w-0">
@@ -356,7 +398,13 @@ export function VideoCallModal() {
               <span className="truncate">{activeCall.topic || 'Fluentra Video Room'}</span>
               <span className="text-slate-400 font-normal hidden sm:inline">·</span>
               <span className="text-xs font-mono text-slate-300 tabular-nums shrink-0">
-                {formatDuration(elapsedSec)}
+                {connState === 'connected'
+                  ? formatDuration(elapsedSec)
+                  : connState === 'reconnecting'
+                    ? 'Reconnecting...'
+                    : connState === 'failed'
+                      ? 'Connection failed'
+                      : 'Connecting...'}
               </span>
             </div>
             <p className="text-[11px] text-slate-400 truncate">
@@ -421,11 +469,43 @@ export function VideoCallModal() {
       )}
 
       {errorBanner && (
-        <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
+        <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
           <span>{errorBanner}</span>
-          <button type="button" onClick={() => setErrorBanner('')} className="text-amber-300 hover:text-white">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {screenSupport.inIframe &&
+              /embedded|frame|standalone|permissions policy/i.test(errorBanner) && (
+                <a
+                  href={typeof window !== 'undefined' ? window.location.href : '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold whitespace-nowrap"
+                >
+                  Open in New Tab
+                </a>
+              )}
+            <button type="button" onClick={() => setErrorBanner('')} className="text-amber-300 hover:text-white">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!errorBanner && screenState === 'unsupported' && screenStateNote && (
+        <div className="bg-slate-800/80 border-b border-slate-700/80 px-4 py-2 text-xs text-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <Monitor className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            {screenStateNote}
+          </span>
+          {screenSupport.inIframe && screenSupport.blockedByPolicy && (
+            <a
+              href={typeof window !== 'undefined' ? window.location.href : '#'}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              Open in New Tab
+            </a>
+          )}
         </div>
       )}
 
@@ -434,8 +514,24 @@ export function VideoCallModal() {
         <div className="flex-1 min-w-0 p-3 sm:p-4 flex flex-col gap-3 overflow-y-auto">
           {/* Active Screen Share Stage */}
           {screenTile && screenTile.screenEl && (
-            <div className="w-full h-[52vh] min-h-[240px] rounded-2xl overflow-hidden bg-black border border-emerald-500/40 relative">
+            <div
+              ref={screenStageRef}
+              className="w-full h-[54vh] min-h-[260px] rounded-2xl overflow-hidden bg-black border border-emerald-500/40 relative group"
+            >
               <VideoElementMount element={screenTile.screenEl} className="w-full h-full object-contain" />
+              <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-sm text-xs font-medium text-emerald-300 flex items-center gap-1.5">
+                <Monitor className="w-3.5 h-3.5" />
+                {screenTile.isLocal ? 'Your shared screen' : `${screenTile.name}'s shared screen`}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleScreenStageFullscreen()}
+                className="absolute top-3 right-3 p-2 rounded-lg bg-black/70 hover:bg-black/90 border border-slate-700 text-white"
+                aria-label="Fullscreen shared screen"
+                title="Fullscreen shared screen"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
             </div>
           )}
 
@@ -733,6 +829,27 @@ export function VideoCallModal() {
                     ))}
                 </select>
               </label>
+              {devices.some((d) => d.kind === 'audiooutput') && (
+                <label className="block">
+                  <span className="text-slate-400 block mb-1">Speaker</span>
+                  <select
+                    value={selectedAudioOut}
+                    onChange={(e) => {
+                      setSelectedAudioOut(e.target.value);
+                      void engineRef.current?.switchDevice('audiooutput', e.target.value);
+                    }}
+                    className="w-full bg-[#060918] border border-slate-700 rounded-lg px-2.5 py-2 text-white"
+                  >
+                    {devices
+                      .filter((d) => d.kind === 'audiooutput')
+                      .map((d) => (
+                        <option key={d.deviceId} value={d.deviceId}>
+                          {d.label}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
             </div>
           </div>
         )}
@@ -765,15 +882,39 @@ export function VideoCallModal() {
 
         <button
           type="button"
+          disabled={screenState === 'requesting' || screenState === 'selecting'}
+          title={
+            screenState === 'unsupported'
+              ? screenStateNote || 'Screen sharing is not supported on this browser or device.'
+              : screenState === 'denied' || screenState === 'failed'
+                ? screenStateNote || 'Click to try screen sharing again.'
+                : screenOn
+                  ? 'Stop sharing your screen'
+                  : 'Share your screen, window, or browser tab'
+          }
           onClick={() => void handleToggleScreen()}
-          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 transition ${
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 transition disabled:opacity-50 disabled:cursor-not-allowed ${
             screenOn
-              ? 'bg-emerald-600 border-emerald-500 text-white'
-              : 'bg-white/10 hover:bg-white/15 border-slate-700 text-white'
+              ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-500 text-white'
+              : screenState === 'denied' || screenState === 'failed' || screenState === 'unsupported'
+                ? 'bg-amber-600/20 hover:bg-amber-600/30 border-amber-500/50 text-amber-200'
+                : 'bg-white/10 hover:bg-white/15 border-slate-700 text-white'
           }`}
         >
           {screenOn ? <MonitorOff className="w-4 h-4" /> : <Monitor className="w-4 h-4" />}
-          <span className="hidden sm:inline">{screenOn ? 'Stop Share' : 'Share Screen'}</span>
+          <span className={screenOn || screenState === 'requesting' || screenState === 'selecting' ? 'inline' : 'hidden sm:inline'}>
+            {screenOn
+              ? 'Stop Sharing'
+              : screenState === 'requesting' || screenState === 'selecting'
+                ? 'Selecting...'
+                : screenState === 'unsupported'
+                  ? screenSupport.blockedByPolicy
+                    ? 'Share Screen'
+                    : 'Share Unsupported'
+                  : screenState === 'denied' || screenState === 'failed'
+                    ? 'Retry Share'
+                    : 'Share Screen'}
+          </span>
         </button>
 
         <button

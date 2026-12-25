@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Ban,
+  Bell,
   Check,
   MessageSquare,
   Phone,
@@ -28,6 +29,18 @@ interface FriendsAndRequestsViewProps {
   onOpenChat: (conversationId: string) => void;
 }
 
+function formatLastSeen(tsMs?: number): string {
+  if (!tsMs || !Number.isFinite(tsMs)) return 'Offline';
+  const diffSec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+  if (diffSec < 60) return 'Last seen just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Last seen ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Last seen ${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `Last seen ${diffDays}d ago`;
+}
+
 export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsViewProps) {
   const { user } = useAuth();
   const {
@@ -36,6 +49,11 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
     friendRequests,
     blocks,
     presenceMap,
+    lastSeenMap,
+    manualPresence,
+    setManualPresence,
+    browserNotifPermission,
+    requestBrowserNotifications,
     sendUserPing,
     startCall,
   } = useConnect();
@@ -195,7 +213,31 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
       )}
 
       <section className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-5 space-y-3">
-        <h3 className="text-sm font-semibold text-white">Your Friends ({friends.length})</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">Your Friends ({friends.length})</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="My availability status"
+              value={manualPresence}
+              onChange={(e) => setManualPresence(e.target.value as 'online' | 'away' | 'busy')}
+              className="min-h-[34px] rounded-lg bg-[#060918] border border-slate-700 px-2.5 text-xs text-slate-200"
+            >
+              <option value="online">Status: Online</option>
+              <option value="away">Status: Away</option>
+              <option value="busy">Status: Busy</option>
+            </select>
+            {browserNotifPermission === 'default' && (
+              <button
+                type="button"
+                onClick={() => void requestBrowserNotifications()}
+                className="min-h-[34px] px-3 rounded-lg bg-violet-600/20 hover:bg-violet-600/35 border border-violet-500/40 text-xs text-violet-200 flex items-center gap-1.5"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                Enable Call Alerts
+              </button>
+            )}
+          </div>
+        </div>
 
         {friends.length === 0 ? (
           <p className="text-xs text-slate-400 py-6">
@@ -225,16 +267,29 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
                         className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#060918] ${
                           presence === 'in_call'
                             ? 'bg-amber-400'
-                            : presence === 'online'
-                              ? 'bg-emerald-400'
-                              : 'bg-slate-600'
+                            : presence === 'busy'
+                              ? 'bg-rose-400'
+                              : presence === 'away'
+                                ? 'bg-amber-300'
+                                : presence === 'online'
+                                  ? 'bg-emerald-400'
+                                  : 'bg-slate-600'
                         }`}
                       />
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-white truncate">{friend.displayName}</p>
                       <p className="text-xs text-slate-400 truncate">
-                        @{friend.username} · {friend.cefrLevel} · {presence === 'in_call' ? 'In Call' : presence === 'online' ? 'Online' : 'Offline'}
+                        @{friend.username} · {friend.cefrLevel} ·{' '}
+                        {presence === 'in_call'
+                          ? 'In Call'
+                          : presence === 'busy'
+                            ? 'Busy'
+                            : presence === 'away'
+                              ? 'Away'
+                              : presence === 'online'
+                                ? 'Online'
+                                : formatLastSeen(lastSeenMap[friend.uid])}
                       </p>
                     </div>
                   </div>
@@ -255,6 +310,7 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
                           callType: 'audio',
                           mode: 'direct',
                           invitedParticipantIds: [friend.uid],
+                          recipientName: friend.displayName,
                           topic: `Voice Call with ${friend.displayName}`,
                         })
                       }
@@ -270,6 +326,7 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
                           callType: 'video',
                           mode: 'direct',
                           invitedParticipantIds: [friend.uid],
+                          recipientName: friend.displayName,
                           topic: `Video Call with ${friend.displayName}`,
                         })
                       }

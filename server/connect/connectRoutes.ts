@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Express, Request, RequestHandler, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
-import { broadcastToUsers } from './connectWs.ts';
+import { broadcastToUsers, getUserPresenceStatus } from './connectWs.ts';
 import {
   endLiveKitRoom,
   getLiveKitRuntimeConfig,
@@ -69,6 +69,9 @@ function toFsValue(val: unknown): Record<string, unknown> {
   if (typeof val === 'boolean') return { booleanValue: val };
   if (typeof val === 'number') {
     return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (val instanceof Date) {
+    return { timestampValue: val.toISOString() };
   }
   if (typeof val === 'string') return { stringValue: val };
   if (Array.isArray(val)) {
@@ -171,6 +174,10 @@ async function commitFsDocCreate(
       ],
     }),
   });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    console.error(`[connect] Firestore create failed for ${docPath} (${resp.status}):`, errText.slice(0, 280));
+  }
   return resp.ok;
 }
 
@@ -212,6 +219,10 @@ async function commitFsDocPatch(
       ],
     }),
   });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    console.error(`[connect] Firestore patch failed for ${docPath} (${resp.status}):`, errText.slice(0, 280));
+  }
   return resp.ok;
 }
 
@@ -291,6 +302,39 @@ export function validateAttachmentBuffer(
     return { valid: true };
   }
   return { valid: false, reason: 'Unsupported file type.' };
+}
+
+const CALL_RING_TIMEOUT_MS = 45_000;
+const activeRingingCallsByPair = new Map<
+  string,
+  { sessionId: string; expiresAtMs: number; timer: ReturnType<typeof setTimeout> }
+>();
+const ringingSessionTimers = new Map<
+  string,
+  { pairKeys: string[]; timer: ReturnType<typeof setTimeout> }
+>();
+
+function clearRingingCall(sessionId: string): void {
+  const entry = ringingSessionTimers.get(sessionId);
+  if (entry) {
+    clearTimeout(entry.timer);
+    for (const pairKey of entry.pairKeys) {
+      const pairEntry = activeRingingCallsByPair.get(pairKey);
+      if (pairEntry && pairEntry.sessionId === sessionId) {
+        activeRingingCallsByPair.delete(pairKey);
+      }
+    }
+    ringingSessionTimers.delete(sessionId);
+  }
+}
+
+export function resetConnectCallRegistryForTests(): void {
+  for (const [, entry] of ringingSessionTimers) {
+    clearTimeout(entry.timer);
+  }
+  ringingSessionTimers.clear();
+  activeRingingCallsByPair.clear();
+  activeInviteCodeRegistry.clear();
 }
 
 export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void {
@@ -458,13 +502,20 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
           ? body.cefrLevel
           : 'B1';
 
-      // Verify block list and recipient call privacy preferences
+      // Enforce friendship strictly for 1:1 direct calls (plus block/privacy checks for all invites)
       if (!isIsolatedTestMode()) {
         for (const targetUid of invitedParticipantIds) {
           const blocked = await isBlockedPair(firebaseProjectId, firebaseDatabaseId, authUser.uid, targetUid, idToken);
           if (blocked) {
             res.status(403).json({ error: 'Unable to invite this user due to privacy settings.' });
             return;
+          }
+          if (mode === 'direct') {
+            const friends = await areFriendsPair(firebaseProjectId, firebaseDatabaseId, authUser.uid, targetUid, idToken);
+            if (!friends) {
+              res.status(403).json({ error: 'You must be friends with this student to start a direct call.' });
+              return;
+            }
           }
           const targetProfile = await fetchFsDoc(
             firebaseProjectId,
@@ -478,7 +529,7 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
               res.status(403).json({ error: 'This student has disabled incoming calls.' });
               return;
             }
-            if (allowFrom === 'friends') {
+            if (allowFrom === 'friends' && mode !== 'direct') {
               const friends = await areFriendsPair(firebaseProjectId, firebaseDatabaseId, authUser.uid, targetUid, idToken);
               if (!friends) {
                 res.status(403).json({ error: 'This student only accepts calls from friends.' });
@@ -486,6 +537,28 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
               }
             }
           }
+        }
+      }
+
+      // Prevent duplicate ringing calls to the same recipient & report busy state early
+      const nowMs = Date.now();
+      for (const targetUid of invitedParticipantIds) {
+        const pairKey = `${authUser.uid}->${targetUid}`;
+        const existingRing = activeRingingCallsByPair.get(pairKey);
+        if (existingRing && existingRing.expiresAtMs > nowMs) {
+          res.status(409).json({
+            code: 'CALL_ALREADY_RINGING',
+            sessionId: existingRing.sessionId,
+            error: 'A call to this student is already ringing.',
+          });
+          return;
+        }
+        if (mode === 'direct' && getUserPresenceStatus(targetUid) === 'in_call') {
+          res.status(409).json({
+            code: 'RECIPIENT_BUSY',
+            error: 'This student is currently on another call.',
+          });
+          return;
         }
       }
 
@@ -515,7 +588,7 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
             status: invitedParticipantIds.length > 0 ? 'ringing' : 'active',
             maxParticipants,
             inviteCode,
-            inviteExpiresAt: new Date(inviteExpiresAtMs).toISOString(),
+            inviteExpiresAt: new Date(inviteExpiresAtMs),
             aiConsentByUid: {},
           },
           ['startedAt', 'createdAt', 'updatedAt']
@@ -547,6 +620,24 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
       }
 
       if (invitedParticipantIds.length > 0) {
+        const ringExpiresAtMs = Date.now() + CALL_RING_TIMEOUT_MS;
+        const pairKeys = invitedParticipantIds.map((targetUid) => `${authUser.uid}->${targetUid}`);
+        const timer = setTimeout(() => {
+          clearRingingCall(sessionId);
+          broadcastToUsers([authUser.uid, ...invitedParticipantIds], {
+            type: 'call_missed',
+            sessionId,
+            hostId: authUser.uid,
+            hostName,
+            reason: 'No answer — call timed out.',
+          });
+        }, CALL_RING_TIMEOUT_MS);
+        timer.unref?.();
+        ringingSessionTimers.set(sessionId, { pairKeys, timer });
+        for (const key of pairKeys) {
+          activeRingingCallsByPair.set(key, { sessionId, expiresAtMs: ringExpiresAtMs, timer });
+        }
+
         broadcastToUsers(invitedParticipantIds, {
           type: 'incoming_call',
           sessionId,
@@ -560,6 +651,7 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
           cefrLevel,
           inviteCode,
           createdAtMs: Date.now(),
+          expiresAtMs: ringExpiresAtMs,
         });
       }
 
@@ -697,6 +789,7 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
         }
 
         const nextActive = Array.from(new Set([...active, authUser.uid]));
+        clearRingingCall(sessionId);
         await commitFsDocPatch(
           firebaseProjectId,
           firebaseDatabaseId,
@@ -775,6 +868,8 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
         res.status(400).json({ error: 'Invalid call response parameters.' });
         return;
       }
+
+      if (sessionId) clearRingingCall(sessionId);
 
       if (!isIsolatedTestMode()) {
         const session = await fetchFsDoc(

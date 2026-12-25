@@ -1,12 +1,22 @@
 import type { CefrLevel } from './fluentra';
 
-export type OnlinePresence = 'online' | 'in_call' | 'offline';
+export type OnlinePresence = 'online' | 'away' | 'busy' | 'in_call' | 'offline';
 export type AllowCallsFrom = 'everyone' | 'friends' | 'nobody';
 export type FriendRequestStatus = 'pending' | 'accepted' | 'declined' | 'canceled';
 export type MessageType = 'text' | 'image' | 'file' | 'call_event' | 'speaking_invite';
 export type CallType = 'audio' | 'video';
 export type CallMode = 'direct' | 'group' | 'speaking_partner';
 export type CallStatus = 'ringing' | 'active' | 'ended' | 'declined' | 'missed';
+export type CallLifecyclePhase =
+  | 'initiating'
+  | 'ringing'
+  | 'accepted'
+  | 'connecting'
+  | 'connected'
+  | 'declined'
+  | 'missed'
+  | 'ended'
+  | 'failed';
 export type ConnectTab =
   | 'discover'
   | 'friends'
@@ -248,6 +258,16 @@ export interface IncomingCallAlert {
   cefrLevel?: CefrLevel;
   inviteCode?: string;
   createdAtMs: number;
+  expiresAtMs?: number;
+}
+
+export interface OutgoingCallAlert {
+  sessionId: string;
+  recipientUid: string;
+  recipientName: string;
+  callType: CallType;
+  phase: CallLifecyclePhase;
+  startedAtMs: number;
 }
 
 export interface ActiveCallConnection {

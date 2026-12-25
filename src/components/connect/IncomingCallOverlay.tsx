@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Phone, PhoneOff, Video, X } from 'lucide-react';
 import { useConnect } from './ConnectContext';
 import { VideoCallModal } from './VideoCallModal';
@@ -6,18 +7,89 @@ import { safeExternalUrl } from '../../lib/sanitize';
 export function IncomingCallOverlay() {
   const {
     incomingCall,
+    outgoingCall,
     activeCall,
     callError,
     clearCallError,
     acceptIncomingCall,
     declineIncomingCall,
+    cancelOutgoingCall,
   } = useConnect();
+
+  const [ringProgressPct, setRingProgressPct] = useState(100);
+  const [ringSecondsLeft, setRingSecondsLeft] = useState(45);
+
+  // Gentle Web Audio chime loop while an incoming call is actively ringing
+  useEffect(() => {
+    if (!incomingCall || activeCall) return;
+    let ctx: AudioContext | null = null;
+    let stopped = false;
+
+    const playChime = () => {
+      if (stopped) return;
+      try {
+        const AudioCtx =
+          window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!ctx) ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => null);
+        }
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(523.25, now);
+        osc.frequency.setValueAtTime(659.25, now + 0.16);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.52);
+      } catch {
+        // browsers may block autoplay until user interacts
+      }
+    };
+
+    playChime();
+    const interval = window.setInterval(playChime, 2600);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+      if (ctx) {
+        void ctx.close().catch(() => null);
+      }
+    };
+  }, [incomingCall?.sessionId, activeCall]);
+
+  // Countdown bar for incoming call timeout
+  useEffect(() => {
+    if (!incomingCall || activeCall) return;
+    const totalMs = Math.max(
+      1000,
+      (incomingCall.expiresAtMs || incomingCall.createdAtMs + 45_000) - incomingCall.createdAtMs
+    );
+    const update = () => {
+      const remaining = Math.max(
+        0,
+        (incomingCall.expiresAtMs || incomingCall.createdAtMs + 45_000) - Date.now()
+      );
+      setRingProgressPct(Math.round((remaining / totalMs) * 100));
+      setRingSecondsLeft(Math.ceil(remaining / 1000));
+    };
+    update();
+    const t = window.setInterval(update, 250);
+    return () => window.clearInterval(t);
+  }, [incomingCall, activeCall]);
 
   return (
     <>
       {incomingCall && !activeCall && (
         <div
-          className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 rounded-2xl bg-[#0b1026] border border-violet-500/50 shadow-2xl p-4 text-white"
+          className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 rounded-2xl bg-[#0b1026] border border-violet-500/50 shadow-2xl p-4 text-white overflow-hidden"
           role="alertdialog"
           aria-label="Incoming call"
         >
@@ -40,7 +112,13 @@ export function IncomingCallOverlay() {
                 ) : (
                   <Phone className="w-3.5 h-3.5" />
                 )}
-                Incoming {incomingCall.mode === 'speaking_partner' ? 'Speaking Partner' : incomingCall.callType === 'video' ? 'Video' : 'Voice'} Call
+                Incoming{' '}
+                {incomingCall.mode === 'speaking_partner'
+                  ? 'Speaking Partner'
+                  : incomingCall.callType === 'video'
+                    ? 'Video'
+                    : 'Voice'}{' '}
+                Call · {ringSecondsLeft}s
               </p>
               <h4 className="text-sm font-semibold text-white truncate">{incomingCall.hostName}</h4>
               {incomingCall.topic && (
@@ -49,7 +127,14 @@ export function IncomingCallOverlay() {
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-2.5">
+          <div className="mt-3 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+            <div
+              className="h-full bg-violet-500 transition-all duration-200"
+              style={{ width: `${ringProgressPct}%` }}
+            />
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={() => void declineIncomingCall()}
@@ -67,6 +152,34 @@ export function IncomingCallOverlay() {
               Accept
             </button>
           </div>
+        </div>
+      )}
+
+      {outgoingCall && (
+        <div
+          className="fixed top-16 right-4 left-4 sm:left-auto sm:w-80 z-[60] rounded-2xl bg-[#0b1026]/95 backdrop-blur-md border border-sky-500/40 shadow-2xl px-4 py-3 text-white flex items-center justify-between gap-3"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white truncate">
+                Ringing {outgoingCall.recipientName}...
+              </p>
+              <p className="text-[11px] text-slate-400">
+                {outgoingCall.callType === 'video' ? 'Video' : 'Voice'} call
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void cancelOutgoingCall()}
+            className="min-h-[36px] px-3 rounded-xl bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1 shrink-0"
+          >
+            <PhoneOff className="w-3.5 h-3.5" />
+            Cancel
+          </button>
         </div>
       )}
 

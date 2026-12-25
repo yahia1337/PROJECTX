@@ -397,13 +397,27 @@ export function DiscoverAndPartnersView({ mode, onOpenChat }: DiscoverAndPartner
                           )}
                           {student.showOnlineStatus && (
                             <span
-                              title={liveStatus === 'in_call' ? 'In a call' : liveStatus === 'online' ? 'Online' : 'Offline'}
+                              title={
+                                liveStatus === 'in_call'
+                                  ? 'In a call'
+                                  : liveStatus === 'busy'
+                                    ? 'Busy'
+                                    : liveStatus === 'away'
+                                      ? 'Away'
+                                      : liveStatus === 'online'
+                                        ? 'Online'
+                                        : 'Offline'
+                              }
                               className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-[#0b1026] ${
                                 liveStatus === 'in_call'
                                   ? 'bg-amber-400'
-                                  : liveStatus === 'online'
-                                    ? 'bg-emerald-400'
-                                    : 'bg-slate-600'
+                                  : liveStatus === 'busy'
+                                    ? 'bg-rose-400'
+                                    : liveStatus === 'away'
+                                      ? 'bg-amber-300'
+                                      : liveStatus === 'online'
+                                        ? 'bg-emerald-400'
+                                        : 'bg-slate-600'
                               }`}
                             />
                           )}
@@ -607,6 +621,46 @@ export function DiscoverAndPartnersView({ mode, onOpenChat }: DiscoverAndPartner
                   <UserPlus className="w-4 h-4" />
                   Add Friend
                 </button>
+              )}
+              {friendUidSet.has(selectedProfile.uid) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedProfile;
+                      setSelectedProfile(null);
+                      void startCall({
+                        callType: 'audio',
+                        mode: 'direct',
+                        invitedParticipantIds: [target.uid],
+                        recipientName: target.displayName,
+                        topic: `Voice Call with ${target.displayName}`,
+                      });
+                    }}
+                    className="flex-1 min-h-[42px] rounded-xl bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-xs font-semibold text-sky-200 flex items-center justify-center gap-1.5"
+                  >
+                    <Phone className="w-4 h-4" />
+                    Voice Call
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedProfile;
+                      setSelectedProfile(null);
+                      void startCall({
+                        callType: 'video',
+                        mode: 'direct',
+                        invitedParticipantIds: [target.uid],
+                        recipientName: target.displayName,
+                        topic: `Video Call with ${target.displayName}`,
+                      });
+                    }}
+                    className="flex-1 min-h-[42px] rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <Video className="w-4 h-4" />
+                    Video Call
+                  </button>
+                </>
               )}
               <button
                 type="button"

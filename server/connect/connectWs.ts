@@ -8,7 +8,7 @@ export interface ConnectVerifiedUser {
   emailVerified: boolean;
 }
 
-export type PresenceStatus = 'online' | 'in_call' | 'offline';
+export type PresenceStatus = 'online' | 'away' | 'busy' | 'in_call' | 'offline';
 
 interface ConnectPeerSocket {
   ws: WsSocket;
@@ -17,6 +17,7 @@ interface ConnectPeerSocket {
   presence: PresenceStatus;
   showOnlineStatus: boolean;
   lastHeartbeatMs: number;
+  friendWatchList: string[];
 }
 
 export interface AttachConnectWsOptions {
@@ -36,12 +37,100 @@ export interface AttachConnectWsOptions {
 }
 
 const uidSockets = new Map<string, Set<ConnectPeerSocket>>();
-const userPresenceState = new Map<string, { status: PresenceStatus; showOnlineStatus: boolean; updatedAtMs: number }>();
+const userPresenceState = new Map<
+  string,
+  { status: PresenceStatus; showOnlineStatus: boolean; updatedAtMs: number; lastSeenAtMs: number }
+>();
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const STALE_SOCKET_TIMEOUT_MS = 75_000;
+const PRESENCE_PRIORITY: Record<PresenceStatus, number> = {
+  in_call: 4,
+  busy: 3,
+  online: 2,
+  away: 1,
+  offline: 0,
+};
+
+let staleReaperTimer: NodeJS.Timeout | null = null;
 
 function sanitizeShort(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
   return val.replace(/[\u0000-\u001f\u007f<>]+/g, '').trim().slice(0, maxLen);
+}
+
+function normalizePresence(val: unknown, showOnlineStatus: boolean): PresenceStatus {
+  if (!showOnlineStatus) return 'offline';
+  if (
+    val === 'online' ||
+    val === 'away' ||
+    val === 'busy' ||
+    val === 'in_call' ||
+    val === 'offline'
+  ) {
+    return val;
+  }
+  return 'online';
+}
+
+/**
+ * Aggregates presence across all active device sockets for a user so closing
+ * one tab/phone never flips them offline while another device is still active.
+ */
+export function computeAggregatePresence(
+  sockets: Iterable<Pick<ConnectPeerSocket, 'presence' | 'showOnlineStatus'>>
+): { status: PresenceStatus; showOnlineStatus: boolean } {
+  let bestStatus: PresenceStatus = 'offline';
+  let bestPriority = -1;
+  let anyVisible = false;
+  let count = 0;
+
+  for (const s of sockets) {
+    count += 1;
+    if (!s.showOnlineStatus) continue;
+    anyVisible = true;
+    const pr = PRESENCE_PRIORITY[s.presence] ?? 0;
+    if (pr > bestPriority) {
+      bestPriority = pr;
+      bestStatus = s.presence;
+    }
+  }
+
+  if (count === 0) return { status: 'offline', showOnlineStatus: true };
+  if (!anyVisible) return { status: 'offline', showOnlineStatus: false };
+  return { status: bestStatus, showOnlineStatus: true };
+}
+
+function syncAndBroadcastUserPresence(uid: string, fallbackWatchList: string[] = []): void {
+  const peers = uidSockets.get(uid);
+  const now = Date.now();
+  const existing = userPresenceState.get(uid);
+  const watchers = new Set<string>(fallbackWatchList);
+  if (peers) {
+    for (const p of peers) {
+      for (const w of p.friendWatchList) watchers.add(w);
+    }
+  }
+
+  const agg = peers && peers.size > 0
+    ? computeAggregatePresence(peers)
+    : { status: 'offline' as PresenceStatus, showOnlineStatus: existing?.showOnlineStatus !== false };
+
+  const lastSeenAtMs = now;
+  userPresenceState.set(uid, {
+    status: agg.status,
+    showOnlineStatus: agg.showOnlineStatus,
+    updatedAtMs: now,
+    lastSeenAtMs,
+  });
+
+  if (watchers.size > 0 && (agg.showOnlineStatus || existing?.showOnlineStatus !== false)) {
+    broadcastToUsers(Array.from(watchers), {
+      type: 'presence_update',
+      uid,
+      status: agg.showOnlineStatus ? agg.status : 'offline',
+      lastSeenAtMs: agg.showOnlineStatus ? lastSeenAtMs : undefined,
+    });
+  }
 }
 
 function sendJson(ws: WsSocket, payload: Record<string, unknown>): void {
@@ -76,7 +165,28 @@ export function getOnlinePresenceMap(uids: string[]): Record<string, PresenceSta
   return out;
 }
 
+export function getLastSeenMap(uids: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const uid of uids) {
+    const state = userPresenceState.get(uid);
+    if (state && state.showOnlineStatus && state.lastSeenAtMs > 0) {
+      out[uid] = state.lastSeenAtMs;
+    }
+  }
+  return out;
+}
+
+export function getUserPresenceStatus(uid: string): PresenceStatus {
+  const state = userPresenceState.get(uid);
+  if (!state || !state.showOnlineStatus) return 'offline';
+  return state.status;
+}
+
 export function resetConnectWsForTests(): void {
+  if (staleReaperTimer) {
+    clearInterval(staleReaperTimer);
+    staleReaperTimer = null;
+  }
   for (const peers of uidSockets.values()) {
     for (const p of peers) {
       try {
@@ -95,6 +205,31 @@ export function attachConnectWebSocket(opts: AttachConnectWsOptions): void {
     noServer: true,
     maxPayload: 64 * 1024,
   });
+
+  if (!staleReaperTimer && !opts.isIsolatedTestMode()) {
+    staleReaperTimer = setInterval(() => {
+      const now = Date.now();
+      for (const [uid, peers] of Array.from(uidSockets.entries())) {
+        let removedAny = false;
+        const watchers: string[] = [];
+        for (const p of Array.from(peers)) {
+          if (now - p.lastHeartbeatMs > STALE_SOCKET_TIMEOUT_MS || p.ws.readyState >= p.ws.CLOSING) {
+            watchers.push(...p.friendWatchList);
+            peers.delete(p);
+            removedAny = true;
+            try {
+              p.ws.terminate();
+            } catch {
+              // ignore
+            }
+          }
+        }
+        if (peers.size === 0) uidSockets.delete(uid);
+        if (removedAny) syncAndBroadcastUserPresence(uid, watchers);
+      }
+    }, 30_000);
+    staleReaperTimer.unref?.();
+  }
 
   opts.httpServer.on('upgrade', (req, socket, head) => {
     try {
@@ -131,7 +266,6 @@ export function attachConnectWebSocket(opts: AttachConnectWsOptions): void {
   connectWss.on('connection', (ws: WsSocket, upgradeReq: IncomingMessage) => {
     const connIp = opts.getClientIp(upgradeReq);
     let peerRef: ConnectPeerSocket | null = null;
-    let friendWatchList: string[] = [];
 
     const authTimeout = setTimeout(() => {
       if (!peerRef && ws.readyState === ws.OPEN) {
@@ -145,26 +279,14 @@ export function attachConnectWebSocket(opts: AttachConnectWsOptions): void {
       clearTimeout(authTimeout);
       if (!peerRef) return;
       const uid = peerRef.uid;
+      const watchers = peerRef.friendWatchList;
       const set = uidSockets.get(uid);
       if (set) {
         set.delete(peerRef);
-        if (set.size === 0) {
-          uidSockets.delete(uid);
-          userPresenceState.set(uid, {
-            status: 'offline',
-            showOnlineStatus: peerRef.showOnlineStatus,
-            updatedAtMs: Date.now(),
-          });
-          if (friendWatchList.length > 0 && peerRef.showOnlineStatus) {
-            broadcastToUsers(friendWatchList, {
-              type: 'presence_update',
-              uid,
-              status: 'offline',
-            });
-          }
-        }
+        if (set.size === 0) uidSockets.delete(uid);
       }
       peerRef = null;
+      syncAndBroadcastUserPresence(uid, watchers);
     };
 
     ws.on('message', async (rawData: RawData) => {
@@ -190,14 +312,12 @@ export function attachConnectWebSocket(opts: AttachConnectWsOptions): void {
 
         const displayName = sanitizeShort(msg.displayName, 80) || 'Learner';
         const showOnlineStatus = msg.showOnlineStatus !== false;
-        const initialPresence: PresenceStatus =
-          msg.presence === 'in_call' ? 'in_call' : showOnlineStatus ? 'online' : 'offline';
-
-        if (Array.isArray(msg.friendUids)) {
-          friendWatchList = msg.friendUids
-            .filter((x): x is string => typeof x === 'string' && SAFE_ID_RE.test(x) && x !== verified.uid)
-            .slice(0, 120);
-        }
+        const initialPresence = normalizePresence(msg.presence, showOnlineStatus);
+        const friendWatchList = Array.isArray(msg.friendUids)
+          ? msg.friendUids
+              .filter((x): x is string => typeof x === 'string' && SAFE_ID_RE.test(x) && x !== verified.uid)
+              .slice(0, 120)
+          : [];
 
         if (peerRef) cleanup();
         peerRef = {
@@ -207,6 +327,7 @@ export function attachConnectWebSocket(opts: AttachConnectWsOptions): void {
           presence: initialPresence,
           showOnlineStatus,
           lastHeartbeatMs: Date.now(),
+          friendWatchList,
         };
 
         let set = uidSockets.get(verified.uid);
@@ -216,25 +337,14 @@ export function attachConnectWebSocket(opts: AttachConnectWsOptions): void {
         }
         set.add(peerRef);
 
-        userPresenceState.set(verified.uid, {
-          status: initialPresence,
-          showOnlineStatus,
-          updatedAtMs: Date.now(),
-        });
+        syncAndBroadcastUserPresence(verified.uid, friendWatchList);
 
         sendJson(ws, {
           type: 'authenticated',
           uid: verified.uid,
           presenceMap: getOnlinePresenceMap(friendWatchList),
+          lastSeenMap: getLastSeenMap(friendWatchList),
         });
-
-        if (showOnlineStatus && friendWatchList.length > 0) {
-          broadcastToUsers(friendWatchList, {
-            type: 'presence_update',
-            uid: verified.uid,
-            status: initialPresence,
-          });
-        }
         return;
       }
 
@@ -246,42 +356,30 @@ export function attachConnectWebSocket(opts: AttachConnectWsOptions): void {
       peerRef.lastHeartbeatMs = Date.now();
 
       if (type === 'ping') {
+        const existing = userPresenceState.get(peerRef.uid);
+        if (existing) existing.lastSeenAtMs = Date.now();
         sendJson(ws, { type: 'pong', ts: Date.now() });
         return;
       }
 
       if (type === 'watch_friends' && Array.isArray(msg.friendUids)) {
-        friendWatchList = msg.friendUids
+        peerRef.friendWatchList = msg.friendUids
           .filter((x): x is string => typeof x === 'string' && SAFE_ID_RE.test(x) && x !== peerRef!.uid)
           .slice(0, 120);
         sendJson(ws, {
           type: 'presence_snapshot',
-          presenceMap: getOnlinePresenceMap(friendWatchList),
+          presenceMap: getOnlinePresenceMap(peerRef.friendWatchList),
+          lastSeenMap: getLastSeenMap(peerRef.friendWatchList),
         });
         return;
       }
 
       if (type === 'presence') {
         const showOnlineStatus = msg.showOnlineStatus !== false;
-        const requested: PresenceStatus =
-          msg.status === 'in_call' || msg.status === 'online' || msg.status === 'offline'
-            ? msg.status
-            : 'online';
-        const effective: PresenceStatus = showOnlineStatus ? requested : 'offline';
+        const effective = normalizePresence(msg.status, showOnlineStatus);
         peerRef.showOnlineStatus = showOnlineStatus;
         peerRef.presence = effective;
-        userPresenceState.set(peerRef.uid, {
-          status: effective,
-          showOnlineStatus,
-          updatedAtMs: Date.now(),
-        });
-        if (friendWatchList.length > 0) {
-          broadcastToUsers(friendWatchList, {
-            type: 'presence_update',
-            uid: peerRef.uid,
-            status: effective,
-          });
-        }
+        syncAndBroadcastUserPresence(peerRef.uid, peerRef.friendWatchList);
         return;
       }
 

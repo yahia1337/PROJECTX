@@ -36,6 +36,7 @@ import type {
   FriendshipRecord,
   IncomingCallAlert,
   OnlinePresence,
+  OutgoingCallAlert,
   PublicStudentProfile,
   UserBlockRecord,
 } from '../../types/connect';
@@ -53,37 +54,57 @@ interface ConnectContextValue {
   blockedUidSet: Set<string>;
   friendUidSet: Set<string>;
   presenceMap: Record<string, OnlinePresence>;
+  lastSeenMap: Record<string, number>;
   typingByConv: Record<string, number>;
   raisedHandsByCall: Record<string, Record<string, string>>;
   aiConsentSignals: Record<string, Record<string, boolean>>;
   incomingCall: IncomingCallAlert | null;
+  outgoingCall: OutgoingCallAlert | null;
   activeCall: ActiveCallConnection | null;
   callError: string;
   clearCallError: () => void;
+  manualPresence: 'online' | 'away' | 'busy';
+  setManualPresence: (status: 'online' | 'away' | 'busy') => void;
+  browserNotifPermission: NotificationPermission | 'unsupported';
+  requestBrowserNotifications: () => Promise<void>;
   pendingIncomingRequestsCount: number;
   unreadMessagesCount: number;
   unreadNotificationsCount: number;
   activeConversationId: string | null;
   setActiveConversationId: (id: string | null) => void;
   sendTypingSignal: (conversationId: string, recipientUid: string, isTyping: boolean) => void;
-  sendUserPing: (recipientUid: string, eventKind: 'friend_request' | 'friend_accepted' | 'message' | 'speaking_invite', targetId?: string, preview?: string) => void;
+  sendUserPing: (
+    recipientUid: string,
+    eventKind: 'friend_request' | 'friend_accepted' | 'message' | 'speaking_invite',
+    targetId?: string,
+    preview?: string
+  ) => void;
   sendRaiseHandSignal: (sessionId: string, recipientUids: string[], raised: boolean) => void;
   sendAiConsentSignal: (sessionId: string, recipientUids: string[], consented: boolean) => void;
   startCall: (params: {
     callType: CallType;
     mode: CallMode;
     invitedParticipantIds: string[];
+    recipientName?: string;
     topic?: string;
     cefrLevel?: CefrLevel;
     maxParticipants?: number;
   }) => Promise<ActiveCallConnection | null>;
   acceptIncomingCall: () => Promise<void>;
   declineIncomingCall: () => Promise<void>;
+  cancelOutgoingCall: () => Promise<void>;
   joinCallByInvite: (inviteOrSession: string) => Promise<void>;
   closeActiveCall: () => void;
 }
 
 const ConnectContext = createContext<ConnectContextValue | null>(null);
+
+function readInitialNotifPermission(): NotificationPermission | 'unsupported' {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    return 'unsupported';
+  }
+  return Notification.permission;
+}
 
 export function ConnectProvider({ children }: { children: ReactNode }) {
   const { user, profile, isVerified } = useAuth();
@@ -96,16 +117,26 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
   const [callHistory, setCallHistory] = useState<CallSessionRecord[]>([]);
   const [blocks, setBlocks] = useState<UserBlockRecord[]>([]);
   const [presenceMap, setPresenceMap] = useState<Record<string, OnlinePresence>>({});
+  const [lastSeenMap, setLastSeenMap] = useState<Record<string, number>>({});
   const [typingByConv, setTypingByConv] = useState<Record<string, number>>({});
   const [raisedHandsByCall, setRaisedHandsByCall] = useState<Record<string, Record<string, string>>>({});
   const [aiConsentSignals, setAiConsentSignals] = useState<Record<string, Record<string, boolean>>>({});
   const [incomingCall, setIncomingCall] = useState<IncomingCallAlert | null>(null);
+  const [outgoingCall, setOutgoingCall] = useState<OutgoingCallAlert | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCallConnection | null>(null);
   const [callError, setCallError] = useState('');
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [manualPresence, setManualPresence] = useState<'online' | 'away' | 'busy'>('online');
+  const [isPageHidden, setIsPageHidden] = useState(
+    () => typeof document !== 'undefined' && document.hidden
+  );
+  const [browserNotifPermission, setBrowserNotifPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(readInitialNotifPermission);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const notifiedIdsRef = useRef<Set<string>>(new Set());
 
   const blockedUidSet = useMemo(
     () => new Set(blocks.map((b) => b.blockedId)),
@@ -122,6 +153,79 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     }
     return out;
   }, [friends, user]);
+
+  // Live refs so WS handlers never read stale closures
+  const activeCallRef = useRef<ActiveCallConnection | null>(activeCall);
+  const incomingCallRef = useRef<IncomingCallAlert | null>(incomingCall);
+  const outgoingCallRef = useRef<OutgoingCallAlert | null>(outgoingCall);
+  const blockedUidSetRef = useRef<Set<string>>(blockedUidSet);
+  const friendUidSetRef = useRef<Set<string>>(friendUidSet);
+  const myPublicProfileRef = useRef<PublicStudentProfile | null>(myPublicProfile);
+  const profileRef = useRef(profile);
+  const manualPresenceRef = useRef<'online' | 'away' | 'busy'>(manualPresence);
+
+  useEffect(() => { activeCallRef.current = activeCall; }, [activeCall]);
+  useEffect(() => { incomingCallRef.current = incomingCall; }, [incomingCall]);
+  useEffect(() => { outgoingCallRef.current = outgoingCall; }, [outgoingCall]);
+  useEffect(() => { blockedUidSetRef.current = blockedUidSet; }, [blockedUidSet]);
+  useEffect(() => { friendUidSetRef.current = friendUidSet; }, [friendUidSet]);
+  useEffect(() => { myPublicProfileRef.current = myPublicProfile; }, [myPublicProfile]);
+  useEffect(() => { profileRef.current = profile; }, [profile]);
+  useEffect(() => { manualPresenceRef.current = manualPresence; }, [manualPresence]);
+
+  const showBrowserNotification = useCallback(
+    (dedupeId: string, title: string, body: string) => {
+      if (
+        typeof document === 'undefined' ||
+        typeof Notification === 'undefined' ||
+        !document.hidden ||
+        Notification.permission !== 'granted'
+      ) {
+        return;
+      }
+      if (notifiedIdsRef.current.has(dedupeId)) return;
+      notifiedIdsRef.current.add(dedupeId);
+      if (notifiedIdsRef.current.size > 100) {
+        const first = notifiedIdsRef.current.values().next().value;
+        if (first) notifiedIdsRef.current.delete(first);
+      }
+      try {
+        const n = new Notification(title, { body, tag: dedupeId });
+        n.onclick = () => {
+          window.focus();
+          n.close();
+        };
+      } catch {
+        // ignore browser notification failures
+      }
+    },
+    []
+  );
+
+  const requestBrowserNotifications = useCallback(async () => {
+    if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+      setBrowserNotifPermission('unsupported');
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setBrowserNotifPermission(result);
+    } catch {
+      setBrowserNotifPermission(Notification.permission);
+    }
+  }, []);
+
+  // Track tab visibility for automatic Away status
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      setIsPageHidden(document.hidden);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   // Provision public profile & fetch runtime Connect capabilities
   useEffect(() => {
@@ -173,6 +277,13 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     };
   }, [user, isVerified]);
 
+  const computeEffectivePresence = useCallback((): OnlinePresence => {
+    if (activeCallRef.current) return 'in_call';
+    if (manualPresenceRef.current === 'busy') return 'busy';
+    if (isPageHidden || manualPresenceRef.current === 'away') return 'away';
+    return 'online';
+  }, [isPageHidden]);
+
   // Authenticated /api/connect-ws connection with exponential backoff auto-reconnect
   useEffect(() => {
     if (!user || !isVerified) {
@@ -198,14 +309,23 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
 
       ws.onopen = () => {
         attempt = 0;
+        const pub = myPublicProfileRef.current;
+        const prof = profileRef.current;
+        const initialStatus: OnlinePresence = activeCallRef.current
+          ? 'in_call'
+          : manualPresenceRef.current === 'busy'
+            ? 'busy'
+            : typeof document !== 'undefined' && document.hidden
+              ? 'away'
+              : manualPresenceRef.current;
         ws.send(
           JSON.stringify({
             type: 'auth',
             idToken,
-            displayName: myPublicProfile?.displayName || profile?.displayName || 'Learner',
-            showOnlineStatus: myPublicProfile?.showOnlineStatus !== false,
-            presence: activeCall ? 'in_call' : 'online',
-            friendUids: Array.from(friendUidSet),
+            displayName: pub?.displayName || prof?.displayName || 'Learner',
+            showOnlineStatus: pub?.showOnlineStatus !== false,
+            presence: initialStatus,
+            friendUids: Array.from(friendUidSetRef.current),
           })
         );
         heartbeatTimer = window.setInterval(() => {
@@ -225,11 +345,23 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
             if (map) {
               setPresenceMap((prev) => ({ ...prev, ...map }));
             }
+            const lsMap = msg.lastSeenMap as Record<string, number> | undefined;
+            if (lsMap) {
+              setLastSeenMap((prev) => ({ ...prev, ...lsMap }));
+            }
           } else if (type === 'presence_update' && typeof msg.uid === 'string') {
+            const targetUid = msg.uid;
+            const nextStatus = (msg.status as OnlinePresence) || 'offline';
             setPresenceMap((prev) => ({
               ...prev,
-              [msg.uid as string]: (msg.status as OnlinePresence) || 'offline',
+              [targetUid]: nextStatus,
             }));
+            if (typeof msg.lastSeenAtMs === 'number' && Number.isFinite(msg.lastSeenAtMs)) {
+              setLastSeenMap((prev) => ({
+                ...prev,
+                [targetUid]: msg.lastSeenAtMs as number,
+              }));
+            }
           } else if (type === 'typing' && typeof msg.conversationId === 'string') {
             const convId = msg.conversationId;
             if (msg.isTyping) {
@@ -243,29 +375,82 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
             }
           } else if (type === 'incoming_call' && typeof msg.sessionId === 'string') {
             const hostId = String(msg.hostId || '');
-            if (blockedUidSet.has(hostId)) return;
-            if (myPublicProfile?.allowCallsFrom === 'nobody') return;
-            if (myPublicProfile?.allowCallsFrom === 'friends' && !friendUidSet.has(hostId)) return;
-            if (activeCall) {
-              void respondToCall({ sessionId: msg.sessionId, action: 'busy', displayName: profile?.displayName });
+            const sid = msg.sessionId;
+            const pub = myPublicProfileRef.current;
+            const prof = profileRef.current;
+            const displayName = pub?.displayName || prof?.displayName || 'Learner';
+
+            if (blockedUidSetRef.current.has(hostId)) return;
+            if (pub?.allowCallsFrom === 'nobody') return;
+            if (pub?.allowCallsFrom === 'friends' && !friendUidSetRef.current.has(hostId)) return;
+
+            // Already in an active call or ringing from another call -> reply busy
+            if (activeCallRef.current && activeCallRef.current.sessionId !== sid) {
+              void respondToCall({ sessionId: sid, action: 'busy', displayName });
               return;
             }
+            if (incomingCallRef.current && incomingCallRef.current.sessionId !== sid) {
+              void respondToCall({ sessionId: sid, action: 'busy', displayName });
+              return;
+            }
+
+            // Simultaneous outgoing + incoming call tie-break by UID ordering
+            const currentOut = outgoingCallRef.current;
+            if (currentOut && currentOut.recipientUid === hostId) {
+              if (user.uid > hostId) {
+                // Local user yields outgoing call and accepts incoming prompt
+                const outSid = currentOut.sessionId;
+                setOutgoingCall(null);
+                void respondToCall({ sessionId: outSid, action: 'cancel', displayName });
+              } else {
+                // Remote user yields; ignore duplicate incoming prompt
+                return;
+              }
+            }
+
+            const hostName = String(msg.hostName || 'Student');
+            const callType: CallType = msg.callType === 'audio' ? 'audio' : 'video';
+            const createdAtMs = Number(msg.createdAtMs || Date.now());
+            const expiresAtMs =
+              typeof msg.expiresAtMs === 'number' && Number.isFinite(msg.expiresAtMs)
+                ? msg.expiresAtMs
+                : createdAtMs + 45_000;
+
             setIncomingCall({
-              sessionId: msg.sessionId,
+              sessionId: sid,
               roomName: String(msg.roomName || ''),
-              callType: msg.callType === 'audio' ? 'audio' : 'video',
+              callType,
               mode: (msg.mode as CallMode) || 'direct',
               hostId,
-              hostName: String(msg.hostName || 'Student'),
+              hostName,
               hostAvatarUrl: typeof msg.hostAvatarUrl === 'string' ? msg.hostAvatarUrl : undefined,
               topic: typeof msg.topic === 'string' ? msg.topic : undefined,
               cefrLevel: msg.cefrLevel as CefrLevel | undefined,
               inviteCode: typeof msg.inviteCode === 'string' ? msg.inviteCode : undefined,
-              createdAtMs: Number(msg.createdAtMs || Date.now()),
+              createdAtMs,
+              expiresAtMs,
             });
+
+            showBrowserNotification(
+              `call_${sid}`,
+              `Incoming ${callType === 'video' ? 'video' : 'voice'} call`,
+              `${hostName} is calling you on Fluentra.`
+            );
+          } else if (type === 'call_participant_joined' && typeof msg.sessionId === 'string') {
+            const sid = msg.sessionId;
+            setOutgoingCall((prev) => (prev?.sessionId === sid ? null : prev));
+          } else if (type === 'call_missed') {
+            const sid = String(msg.sessionId || '');
+            setIncomingCall((prev) => (prev?.sessionId === sid ? null : prev));
+            setOutgoingCall((prev) => (prev?.sessionId === sid ? null : prev));
+            if (sid && (outgoingCallRef.current?.sessionId === sid || activeCallRef.current?.sessionId === sid)) {
+              setCallError(String(msg.reason || 'No answer — call timed out.'));
+              setActiveCall((prev) => (prev && prev.sessionId === sid && prev.mode === 'direct' ? null : prev));
+            }
           } else if (type === 'call_ended' || type === 'call_kicked') {
             const sid = String(msg.sessionId || '');
             setIncomingCall((prev) => (prev?.sessionId === sid ? null : prev));
+            setOutgoingCall((prev) => (prev?.sessionId === sid ? null : prev));
             setActiveCall((prev) => {
               if (prev?.sessionId === sid) {
                 setCallError(String(msg.reason || 'Call ended.'));
@@ -276,7 +461,11 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
           } else if (type === 'call_declined') {
             const sid = String(msg.sessionId || '');
             const decliner = String(msg.displayName || 'User');
-            setCallError(`${decliner} declined the call.`);
+            const reason = String(msg.reason || 'decline');
+            setOutgoingCall((prev) => (prev?.sessionId === sid ? null : prev));
+            setCallError(
+              reason === 'busy' ? `${decliner} is currently busy on another call.` : `${decliner} declined the call.`
+            );
             setActiveCall((prev) => (prev && prev.sessionId === sid && prev.mode === 'direct' ? null : prev));
           } else if (type === 'call_raise_hand' && typeof msg.sessionId === 'string' && typeof msg.uid === 'string') {
             const sid = msg.sessionId;
@@ -297,6 +486,19 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
                 [uid]: Boolean(msg.consented),
               },
             }));
+          } else if (type === 'user_notification') {
+            const kind = String(msg.eventKind || '');
+            const preview = String(msg.preview || 'New activity on Fluentra Connect.');
+            const targetId = String(msg.targetId || `${Date.now()}`);
+            const title =
+              kind === 'friend_request'
+                ? 'New friend request'
+                : kind === 'friend_accepted'
+                  ? 'Friend request accepted'
+                  : kind === 'speaking_invite'
+                    ? 'Speaking invite'
+                    : 'New message';
+            showBrowserNotification(`notif_${kind}_${targetId}`, title, preview);
           }
         } catch {
           // ignore malformed WS frames
@@ -325,15 +527,16 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
       }
       wsRef.current = null;
     };
-  }, [user, isVerified]);
+  }, [user, isVerified, showBrowserNotification]);
 
-  // Keep friend watch list & in-call presence updated over existing WS
+  // Keep friend watch list updated over existing WS
   useEffect(() => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({ type: 'watch_friends', friendUids: Array.from(friendUidSet) }));
   }, [friendUidSet]);
 
+  // Push presence updates when call state, manual status, privacy setting, or tab visibility changes
   useEffect(() => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -341,10 +544,20 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
       JSON.stringify({
         type: 'presence',
         showOnlineStatus: myPublicProfile?.showOnlineStatus !== false,
-        status: activeCall ? 'in_call' : 'online',
+        status: computeEffectivePresence(),
       })
     );
-  }, [activeCall, myPublicProfile?.showOnlineStatus]);
+  }, [activeCall, manualPresence, isPageHidden, myPublicProfile?.showOnlineStatus, computeEffectivePresence]);
+
+  // Auto-expire incoming call card once expiresAtMs passes
+  useEffect(() => {
+    if (!incomingCall) return;
+    const msLeft = Math.max(0, (incomingCall.expiresAtMs || incomingCall.createdAtMs + 45_000) - Date.now());
+    const t = window.setTimeout(() => {
+      setIncomingCall((prev) => (prev?.sessionId === incomingCall.sessionId ? null : prev));
+    }, msLeft);
+    return () => window.clearTimeout(t);
+  }, [incomingCall]);
 
   // Auto-expire typing indicators after 3.5 seconds
   useEffect(() => {
@@ -406,6 +619,7 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
       callType: CallType;
       mode: CallMode;
       invitedParticipantIds: string[];
+      recipientName?: string;
       topic?: string;
       cefrLevel?: CefrLevel;
       maxParticipants?: number;
@@ -413,7 +627,11 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
       setCallError('');
       try {
         const conn = await createCallSession({
-          ...params,
+          callType: params.callType,
+          mode: params.mode,
+          invitedParticipantIds: params.invitedParticipantIds,
+          topic: params.topic,
+          maxParticipants: params.maxParticipants,
           hostName: myPublicProfile?.displayName || profile?.displayName || 'Learner',
           hostAvatarUrl: myPublicProfile?.avatarUrl || profile?.avatarUrl || '',
           cefrLevel: params.cefrLevel || profile?.cefrLevel || 'B1',
@@ -422,6 +640,16 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
           ...conn,
           hostId: user?.uid || '',
         });
+        if (params.mode === 'direct' && params.invitedParticipantIds.length === 1) {
+          setOutgoingCall({
+            sessionId: conn.sessionId,
+            recipientUid: params.invitedParticipantIds[0],
+            recipientName: params.recipientName || params.topic?.replace(/^(Voice|Video) Call with\s+/i, '') || 'Student',
+            callType: params.callType,
+            phase: 'ringing',
+            startedAtMs: Date.now(),
+          });
+        }
         return conn;
       } catch (err) {
         setCallError(err instanceof Error ? err.message : 'Unable to start call.');
@@ -458,6 +686,21 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     });
   }, [incomingCall, myPublicProfile, profile]);
 
+  const cancelOutgoingCall = useCallback(async () => {
+    const out = outgoingCallRef.current;
+    const act = activeCallRef.current;
+    const sid = out?.sessionId || act?.sessionId;
+    setOutgoingCall(null);
+    setActiveCall(null);
+    if (sid) {
+      await respondToCall({
+        sessionId: sid,
+        action: 'cancel',
+        displayName: myPublicProfile?.displayName || profile?.displayName || 'Learner',
+      });
+    }
+  }, [myPublicProfile, profile]);
+
   const joinCallByInvite = useCallback(
     async (inviteOrSession: string) => {
       setCallError('');
@@ -473,6 +716,7 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
   );
 
   const closeActiveCall = useCallback(() => {
+    setOutgoingCall(null);
     setActiveCall(null);
   }, []);
 
@@ -504,13 +748,19 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     blockedUidSet,
     friendUidSet,
     presenceMap,
+    lastSeenMap,
     typingByConv,
     raisedHandsByCall,
     aiConsentSignals,
     incomingCall,
+    outgoingCall,
     activeCall,
     callError,
     clearCallError: () => setCallError(''),
+    manualPresence,
+    setManualPresence,
+    browserNotifPermission,
+    requestBrowserNotifications,
     pendingIncomingRequestsCount,
     unreadMessagesCount,
     unreadNotificationsCount,
@@ -523,6 +773,7 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     startCall,
     acceptIncomingCall,
     declineIncomingCall,
+    cancelOutgoingCall,
     joinCallByInvite,
     closeActiveCall,
   };

@@ -1926,7 +1926,10 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'microphone=(self), camera=(self), geolocation=(), payment=(), usb=()');
+  res.setHeader(
+    'Permissions-Policy',
+    'microphone=(self), camera=(self), display-capture=(self), fullscreen=(self), geolocation=(), payment=(), usb=()'
+  );
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   // Keep Google Sign-In popups functioning while protecting cross-origin opener isolation
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
@@ -5231,6 +5234,21 @@ function attachWebRtcSignalingWebSocket(httpServer: ReturnType<typeof createServ
             sendSafe(p.ws, { type: 'chat', text: clean, senderName: peerName })
           );
         }
+        return;
+      }
+      if (type === 'screen_share_state') {
+        const active = Boolean(msg.active);
+        const streamId = typeof msg.streamId === 'string' ? sanitizeString(msg.streamId, 128) : '';
+        const trackId = typeof msg.trackId === 'string' ? sanitizeString(msg.trackId, 128) : '';
+        others.forEach((p) =>
+          sendSafe(p.ws, {
+            type: 'screen_share_state',
+            peerId,
+            active,
+            streamId: active ? streamId : '',
+            trackId: active ? trackId : '',
+          })
+        );
         return;
       }
       if (type === 'leave') {

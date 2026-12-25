@@ -3,7 +3,16 @@ import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { AccessToken } from 'livekit-server-sdk';
-import { validateAttachmentBuffer } from '../server/connect/connectRoutes.ts';
+import WebSocket from 'ws';
+import {
+  resetConnectCallRegistryForTests,
+  validateAttachmentBuffer,
+} from '../server/connect/connectRoutes.ts';
+import {
+  computeAggregatePresence,
+  getLastSeenMap,
+  resetConnectWsForTests,
+} from '../server/connect/connectWs.ts';
 import {
   mintLiveKitParticipantToken,
   verifyAndParseLiveKitWebhook,
@@ -202,6 +211,9 @@ async function runTests() {
         headers: { Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}` },
       });
       assert.equal(authed.status, 200);
+      const pp = authed.headers.get('permissions-policy') || '';
+      assert.match(pp, /display-capture=\(self\)/);
+      assert.match(pp, /fullscreen=\(self\)/);
       const data = (await authed.json()) as Record<string, unknown>;
       assert.equal('apiSecret' in data, false);
       assert.equal('apiKey' in data, false);
@@ -270,7 +282,205 @@ async function runTests() {
       });
       assert.ok(resp.status === 503 || resp.status === 401);
     });
+
+    await check('Duplicate ringing call returns 409 CALL_ALREADY_RINGING and clears on cancel', async () => {
+      resetConnectCallRegistryForTests();
+      const first = await fetch(`${baseUrl}/api/connect/calls/create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({
+          callType: 'audio',
+          mode: 'direct',
+          invitedParticipantIds: ['friend_ring_test'],
+          hostName: 'Active Learner',
+        }),
+      });
+      assert.equal(first.status, 200);
+      const firstData = (await first.json()) as { sessionId?: string };
+      assert.ok(firstData.sessionId);
+
+      const dup = await fetch(`${baseUrl}/api/connect/calls/create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({
+          callType: 'video',
+          mode: 'direct',
+          invitedParticipantIds: ['friend_ring_test'],
+          hostName: 'Active Learner',
+        }),
+      });
+      assert.equal(dup.status, 409);
+      const dupData = (await dup.json()) as { code?: string };
+      assert.equal(dupData.code, 'CALL_ALREADY_RINGING');
+
+      const cancelResp = await fetch(`${baseUrl}/api/connect/calls/respond`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({
+          sessionId: firstData.sessionId,
+          action: 'cancel',
+          displayName: 'Active Learner',
+        }),
+      });
+      assert.equal(cancelResp.status, 200);
+
+      const retry = await fetch(`${baseUrl}/api/connect/calls/create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({
+          callType: 'audio',
+          mode: 'direct',
+          invitedParticipantIds: ['friend_ring_test'],
+          hostName: 'Active Learner',
+        }),
+      });
+      assert.equal(retry.status, 200);
+    });
+
+    await check('Joining a call with an invalid invite code fails closed with 404', async () => {
+      const resp = await fetch(`${baseUrl}/api/connect/calls/join`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({ inviteCode: 'fc_nonexistent_code_123' }),
+      });
+      assert.equal(resp.status, 404);
+    });
+
+    await check('Multi-device presence aggregation honors priority and invisible privacy mode', () => {
+      assert.deepEqual(computeAggregatePresence([]), { status: 'offline', showOnlineStatus: true });
+      assert.deepEqual(
+        computeAggregatePresence([
+          { presence: 'online', showOnlineStatus: false },
+          { presence: 'in_call', showOnlineStatus: false },
+        ]),
+        { status: 'offline', showOnlineStatus: false }
+      );
+      assert.deepEqual(
+        computeAggregatePresence([
+          { presence: 'away', showOnlineStatus: true },
+          { presence: 'online', showOnlineStatus: true },
+        ]),
+        { status: 'online', showOnlineStatus: true }
+      );
+      assert.deepEqual(
+        computeAggregatePresence([
+          { presence: 'online', showOnlineStatus: true },
+          { presence: 'busy', showOnlineStatus: true },
+        ]),
+        { status: 'busy', showOnlineStatus: true }
+      );
+      assert.deepEqual(
+        computeAggregatePresence([
+          { presence: 'busy', showOnlineStatus: true },
+          { presence: 'in_call', showOnlineStatus: true },
+        ]),
+        { status: 'in_call', showOnlineStatus: true }
+      );
+      const ls = getLastSeenMap(['unknown_uid_xyz']);
+      assert.equal(ls['unknown_uid_xyz'], undefined);
+    });
+
+    await check('WebRTC screen_share_state relays only to authenticated peers in the same room', async () => {
+      const wsUrl = baseUrl.replace(/^http:/, 'ws:') + '/api/webrtc-signal';
+      const openClient = () =>
+        new Promise<WebSocket>((resolve, reject) => {
+          const ws = new WebSocket(wsUrl);
+          ws.once('open', () => resolve(ws));
+          ws.once('error', reject);
+        });
+      const waitForType = (ws: WebSocket, expectedType: string, timeoutMs = 2000) =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            ws.off('message', handler);
+            reject(new Error(`Timed out waiting for ${expectedType}`));
+          }, timeoutMs);
+          const handler = (raw: WebSocket.RawData) => {
+            try {
+              const parsed = JSON.parse(raw.toString()) as Record<string, unknown>;
+              if (parsed.type === expectedType) {
+                clearTimeout(timer);
+                ws.off('message', handler);
+                resolve(parsed);
+              }
+            } catch {
+              // ignore non-JSON
+            }
+          };
+          ws.on('message', handler);
+        });
+
+      const peerA = await openClient();
+      const peerB = await openClient();
+      const peerOtherRoom = await openClient();
+      let otherRoomGotShare = false;
+      peerOtherRoom.on('message', (raw) => {
+        try {
+          const parsed = JSON.parse(raw.toString()) as { type?: string };
+          if (parsed.type === 'screen_share_state') otherRoomGotShare = true;
+        } catch {
+          // ignore
+        }
+      });
+
+      try {
+        const roomA = 'SCREENSHARE01';
+        const roomB = 'OTHERROOM999';
+        const pAJoined = waitForType(peerA, 'joined');
+        const pBJoined = waitForType(peerB, 'joined');
+        const pOJoined = waitForType(peerOtherRoom, 'joined');
+
+        peerA.send(JSON.stringify({ type: 'join', roomCode: roomA, displayName: 'User A', idToken: ACTIVE_STUDENT_TOKEN }));
+        await pAJoined;
+        peerB.send(JSON.stringify({ type: 'join', roomCode: roomA, displayName: 'User B', idToken: ACTIVE_STUDENT_TOKEN }));
+        peerOtherRoom.send(JSON.stringify({ type: 'join', roomCode: roomB, displayName: 'User C', idToken: ACTIVE_STUDENT_TOKEN }));
+        await Promise.all([pBJoined, pOJoined]);
+
+        const startEvt = waitForType(peerB, 'screen_share_state');
+        peerA.send(
+          JSON.stringify({
+            type: 'screen_share_state',
+            active: true,
+            streamId: 'stream_screen_1',
+            trackId: 'track_screen_1',
+          })
+        );
+        const receivedStart = await startEvt;
+        assert.equal(receivedStart.active, true);
+        assert.equal(receivedStart.streamId, 'stream_screen_1');
+        assert.equal(receivedStart.trackId, 'track_screen_1');
+
+        const stopEvt = waitForType(peerB, 'screen_share_state');
+        peerA.send(JSON.stringify({ type: 'screen_share_state', active: false, streamId: 'should_clear' }));
+        const receivedStop = await stopEvt;
+        assert.equal(receivedStop.active, false);
+        assert.equal(receivedStop.streamId, '');
+
+        await new Promise((r) => setTimeout(r, 120));
+        assert.equal(otherRoomGotShare, false);
+      } finally {
+        peerA.close();
+        peerB.close();
+        peerOtherRoom.close();
+      }
+    });
   } finally {
+    resetConnectCallRegistryForTests();
+    resetConnectWsForTests();
     httpServer.close();
   }
 
