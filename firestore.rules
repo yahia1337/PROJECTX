@@ -716,12 +716,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidE2eeKey(data) {
+      return data.keys().hasAll([
+          'uid', 'algorithm', 'publicKeySpki', 'keyFingerprint', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'algorithm', 'publicKeySpki', 'keyFingerprint', 'encryptedKeyBackup', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.algorithm == 'ECDH-P256' &&
+        data.publicKeySpki is string && data.publicKeySpki.size() >= 40 && data.publicKeySpki.size() <= 256 &&
+        data.keyFingerprint is string && data.keyFingerprint.size() >= 8 && data.keyFingerprint.size() <= 64 &&
+        isValidOptionalString(data, 'encryptedKeyBackup', 2000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidConversation(data) {
       return data.keys().hasAll(['type', 'participantIds', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'type', 'participantIds', 'participantsMap', 'lastMessageText',
-          'lastMessageAt', 'lastMessageBy', 'unreadCounts', 'lastReadAt',
-          'createdAt', 'updatedAt'
+          'lastMessageEncrypted', 'lastMessageAt', 'lastMessageBy', 'unreadCounts',
+          'lastReadAt', 'createdAt', 'updatedAt'
         ]) &&
         data.type == 'direct' &&
         data.participantIds is list && data.participantIds.size() == 2 &&
@@ -729,6 +745,7 @@ service cloud.firestore {
         data.participantIds[0] < data.participantIds[1] &&
         (!('participantsMap' in data) || (data.participantsMap is map && data.participantsMap.keys().size() <= 2)) &&
         isValidOptionalString(data, 'lastMessageText', 300) &&
+        isValidOptionalString(data, 'lastMessageEncrypted', 1600) &&
         (!('lastMessageAt' in data) || data.lastMessageAt == null || data.lastMessageAt is timestamp) &&
         isValidOptionalId(data, 'lastMessageBy') &&
         (!('unreadCounts' in data) || (data.unreadCounts is map && data.unreadCounts.keys().size() <= 2)) &&
@@ -741,6 +758,7 @@ service cloud.firestore {
       return data.keys().hasAll(['senderId', 'senderName', 'participantIds', 'text', 'messageType', 'readBy', 'createdAt']) &&
         data.keys().hasOnly([
           'senderId', 'senderName', 'participantIds', 'text', 'messageType',
+          'e2eeVersion', 'ciphertext', 'iv', 'senderPubKey', 'recipientPubKey', 'recipientKeyId',
           'attachmentId', 'attachmentName', 'attachmentMime', 'attachmentSize',
           'callSessionId', 'callType', 'readBy', 'reactions', 'createdAt'
         ]) &&
@@ -750,6 +768,20 @@ service cloud.firestore {
         data.senderId in data.participantIds &&
         data.text is string && data.text.size() <= 2000 &&
         data.messageType in ['text', 'image', 'file', 'call_event', 'speaking_invite'] &&
+        (!('e2eeVersion' in data) || data.e2eeVersion == null || (data.e2eeVersion is int && data.e2eeVersion == 1)) &&
+        isValidOptionalString(data, 'ciphertext', 8000) &&
+        isValidOptionalString(data, 'iv', 64) &&
+        isValidOptionalString(data, 'senderPubKey', 256) &&
+        isValidOptionalString(data, 'recipientPubKey', 256) &&
+        isValidOptionalString(data, 'recipientKeyId', 64) &&
+        (
+          !('e2eeVersion' in data) || data.e2eeVersion == null || (
+            'ciphertext' in data && data.ciphertext is string && data.ciphertext.size() >= 4 &&
+            'iv' in data && data.iv is string && data.iv.size() >= 12 &&
+            'senderPubKey' in data && data.senderPubKey is string && data.senderPubKey.size() >= 40 &&
+            'recipientPubKey' in data && data.recipientPubKey is string && data.recipientPubKey.size() >= 40
+          )
+        ) &&
         isValidOptionalId(data, 'attachmentId') &&
         isValidOptionalString(data, 'attachmentName', 140) &&
         isValidOptionalString(data, 'attachmentMime', 80) &&
@@ -769,7 +801,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'conversationId', 'uploaderId', 'participantIds', 'fileName',
-          'mimeType', 'sizeBytes', 'dataBase64', 'createdAt'
+          'mimeType', 'sizeBytes', 'dataBase64', 'isEncrypted', 'fileIv', 'createdAt'
         ]) &&
         isValidId(data.conversationId) &&
         isValidId(data.uploaderId) &&
@@ -777,8 +809,10 @@ service cloud.firestore {
         data.uploaderId in data.participantIds &&
         data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 140 &&
         data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'text/plain'] &&
-        data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 524288 &&
-        data.dataBase64 is string && data.dataBase64.size() >= 4 && data.dataBase64.size() <= 700000 &&
+        data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 540000 &&
+        data.dataBase64 is string && data.dataBase64.size() >= 4 && data.dataBase64.size() <= 720000 &&
+        (!('isEncrypted' in data) || data.isEncrypted is bool) &&
+        isValidOptionalString(data, 'fileIv', 64) &&
         data.createdAt is timestamp;
     }
 
@@ -1709,6 +1743,26 @@ service cloud.firestore {
       );
     }
 
+    match /e2eeKeys/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidE2eeKey(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidE2eeKey(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(uid) && (isAdmin() || (isVerified() && isOwner(uid)));
+    }
+
     match /conversations/{conversationId} {
       allow get: if isSignedIn() && isValidId(conversationId) && (
         request.auth.uid in existing().participantIds || isAdmin()
@@ -1734,7 +1788,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         !isBlockedPair(existing().participantIds[0], existing().participantIds[1]) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'participantsMap', 'lastMessageText', 'lastMessageAt', 'lastMessageBy',
+          'participantsMap', 'lastMessageText', 'lastMessageEncrypted', 'lastMessageAt', 'lastMessageBy',
           'unreadCounts', 'lastReadAt', 'updatedAt'
         ]);
       allow delete: if isValidId(conversationId) && isAdmin();

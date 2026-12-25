@@ -1918,6 +1918,38 @@ function extractGeminiError(err: unknown): { status: number; code: GeminiErrorCo
   };
 }
 
+async function createInteractionWithRetry(
+  params: Parameters<typeof ai.interactions.create>[0],
+  maxRetries = 2
+): Promise<any> {
+  refreshGeminiClientsIfNeeded();
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await ai.interactions.create(params);
+    } catch (err) {
+      lastErr = err;
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const isTransient =
+        rawMsg.includes('RESOURCE_EXHAUSTED') ||
+        /\b429\b/.test(rawMsg) ||
+        /quota|rate[_\s-]?limit|too many requests|503|UNAVAILABLE|overloaded|timeout|DEADLINE_EXCEEDED/i.test(
+          rawMsg
+        );
+      if (attempt < maxRetries && isTransient) {
+        const delay = 800 * Math.pow(2, attempt) + Math.random() * 400;
+        console.warn(
+          `[gemini] Transient rate/availability limit, retrying in ${Math.round(delay)}ms (attempt ${attempt + 1}/${maxRetries})...`
+        );
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 function ensureApiKey(res: Response): boolean {
   refreshGeminiClientsIfNeeded();
   if (!isGeminiConfigured()) {
@@ -2546,7 +2578,7 @@ Guidelines:
       ? `Conversation so far:\n${wrapUntrustedInput('transcript', transcript)}\n\nLearner's latest message:\n${wrapUntrustedInput('latest_message', userMessage)}\n\nRespond strictly in the requested JSON schema.`
       : `The learner just started the scenario:\n${wrapUntrustedInput('latest_message', userMessage)}\n\nRespond strictly in the requested JSON schema.`;
 
-    const interaction = await ai.interactions.create({
+    const interaction = await createInteractionWithRetry({
       model: assertAllowedModel('gemini-helium'),
       input: promptInput,
       system_instruction: systemInstruction,
@@ -2823,7 +2855,7 @@ Coaching rules:
         ]
       : promptInput;
 
-    const interaction = await ai.interactions.create({
+    const interaction = await createInteractionWithRetry({
       model: assertAllowedModel('gemini-helium'),
       input: interactionInput,
       system_instruction:
@@ -3129,7 +3161,7 @@ Provide a STRICTLY accurate, honest, evidence-based examiner evaluation across a
       ...(isInterviewMode ? ['interviewReport'] : []),
     ];
 
-    const interaction = await ai.interactions.create({
+    const interaction = await createInteractionWithRetry({
       model: assertAllowedModel('gemini-helium'),
       input: promptInput,
       system_instruction: isInterviewMode
@@ -3335,7 +3367,7 @@ ${wrapUntrustedInput('student_essay', content)}
 
 Return structured JSON feedback with realistic CEFR-calibrated scoring.`;
 
-    const interaction = await ai.interactions.create({
+    const interaction = await createInteractionWithRetry({
       model: assertAllowedModel('gemini-helium'),
       input: promptInput,
       system_instruction:
@@ -3420,7 +3452,7 @@ app.post('/api/lessons/generate-quiz', aiStandardLimit, requireTeacherOrAdminAut
       return;
     }
 
-    const interaction = await ai.interactions.create({
+    const interaction = await createInteractionWithRetry({
       model: assertAllowedModel('gemini-helium'),
       input: `Create 3 high-quality multiple-choice English quiz questions for CEFR ${cefrLevel} learners focused on ${wrapUntrustedInput('topic', topic)} (category: ${wrapUntrustedInput('category', category)}). Each question must have 4 options, 1 correct index (0-3), and a brief explanation.`,
       system_instruction:
@@ -4451,6 +4483,7 @@ function attachLiveCoachWebSocket(httpServer: ReturnType<typeof createServer>) {
       const wsLimit = checkRateLimit('ws_live', ip, 12, 60_000);
       if (!wsLimit.allowed || getActiveCooldownRemainingSec(ip) > 0) {
         addAbuseStrike(ip, 'limit');
+        console.warn(`[gemini-ws] [REJECTED_RATE_LIMIT] IP ${ip} exceeded ws_live rate limit`);
         recordSecurityEvent('ws_limit', 'medium', ip, '/api/live-coach', 'Live WS upgrade rate limit exceeded');
         socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
         socket.destroy();
@@ -4458,6 +4491,7 @@ function attachLiveCoachWebSocket(httpServer: ReturnType<typeof createServer>) {
       }
 
       if (activeLiveSessions >= MAX_CONCURRENT_LIVE_SESSIONS) {
+        console.warn(`[gemini-ws] [REJECTED_CONCURRENCY] Active sessions (${activeLiveSessions}) reached capacity (${MAX_CONCURRENT_LIVE_SESSIONS}) for IP ${ip}`);
         recordSecurityEvent('ws_limit', 'medium', ip, '/api/live-coach', 'Live session capacity reached');
         socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
         socket.destroy();

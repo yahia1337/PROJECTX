@@ -12,7 +12,7 @@ export interface LiveKitRuntimeConfig {
   maxParticipants: number;
 }
 
-const ROOM_NAME_RE = /^fluentra_call_[a-zA-Z0-9_-]{4,64}$/;
+const ROOM_NAME_RE = /^fluentra_call_[a-zA-Z0-9_-]{4,110}$/;
 const IDENTITY_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export function getLiveKitRuntimeConfig(): LiveKitRuntimeConfig {

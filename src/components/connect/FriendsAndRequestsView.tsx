@@ -17,16 +17,17 @@ import {
   blockUser,
   cancelFriendRequest,
   declineFriendRequest,
+  formatDefaultUsername,
   getOrCreateDirectConversation,
   removeFriend,
   unblockUser,
 } from '../../lib/connectService';
 import { safeExternalUrl } from '../../lib/sanitize';
-import type { FriendProfileSnapshot } from '../../types/connect';
+import type { ConversationRecord, FriendProfileSnapshot } from '../../types/connect';
 
 interface FriendsAndRequestsViewProps {
   mode: 'friends' | 'requests';
-  onOpenChat: (conversationId: string) => void;
+  onOpenChat: (conversationId: string, initialConv?: ConversationRecord) => void;
 }
 
 function formatLastSeen(tsMs?: number): string {
@@ -42,7 +43,7 @@ function formatLastSeen(tsMs?: number): string {
 }
 
 export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsViewProps) {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const {
     myPublicProfile,
     friends,
@@ -78,18 +79,25 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
   };
 
   const handleOpenFriendChat = async (friend: FriendProfileSnapshot) => {
-    if (!myPublicProfile) return;
-    const conv = await getOrCreateDirectConversation(
-      {
-        uid: myPublicProfile.uid,
-        displayName: myPublicProfile.displayName,
-        username: myPublicProfile.username,
-        avatarUrl: myPublicProfile.avatarUrl,
-        cefrLevel: myPublicProfile.cefrLevel,
-      },
-      friend
-    );
-    onOpenChat(conv.id);
+    try {
+      setStatusMsg('');
+      const myUsername =
+        myPublicProfile?.username ||
+        formatDefaultUsername(profile?.displayName || user.displayName || 'Learner', user.uid);
+      const conv = await getOrCreateDirectConversation(
+        {
+          uid: user.uid,
+          displayName: myPublicProfile?.displayName || profile?.displayName || user.displayName || 'Learner',
+          username: myUsername,
+          avatarUrl: myPublicProfile?.avatarUrl || profile?.avatarUrl || '',
+          cefrLevel: myPublicProfile?.cefrLevel || profile?.cefrLevel || 'B1',
+        },
+        friend
+      );
+      onOpenChat(conv.id, conv);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Unable to start direct message.');
+    }
   };
 
   if (mode === 'requests') {
@@ -298,10 +306,11 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
                     <button
                       type="button"
                       onClick={() => void handleOpenFriendChat(friend)}
-                      title="Private Message"
-                      className="min-w-[38px] min-h-[38px] rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center text-slate-200"
+                      title="Send Message"
+                      className="min-w-[38px] min-h-[38px] px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center gap-1.5 text-xs text-slate-200"
                     >
-                      <MessageSquare className="w-4 h-4" />
+                      <MessageSquare className="w-4 h-4 text-violet-300" />
+                      <span className="hidden sm:inline">Message</span>
                     </button>
                     <button
                       type="button"

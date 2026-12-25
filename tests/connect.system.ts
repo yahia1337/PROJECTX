@@ -20,11 +20,25 @@ import {
 } from '../server/connect/livekitService.ts';
 import {
   canonicalPairIds,
+  computeWebRtcRoomCode,
   directConversationId,
   formatDefaultUsername,
   friendshipDocId,
   isValidUsernameFormat,
 } from '../src/lib/connectHelpers.ts';
+import {
+  clearE2eeCachesForTests,
+  computePairSafetyCode,
+  decodeCompactLastMessageEnvelope,
+  decryptAttachmentBytes,
+  decryptDirectPayload,
+  encodeCompactLastMessageEnvelope,
+  encryptAttachmentBytes,
+  encryptDirectPayload,
+  exportEncryptedKeyBackup,
+  generateIdentityKeyPair,
+  importEncryptedKeyBackup,
+} from '../src/lib/e2ee.ts';
 import {
   consumePendingOAuthReturn,
   decideGoogleAuthStrategy,
@@ -179,12 +193,20 @@ async function runTests() {
   ) as { projectId?: string };
   const projectId = projectConfig.projectId || 'fluentra-457a1';
   const ACTIVE_STUDENT_TOKEN = makeSyntheticJwt('stu_active', 'active@fluentra.app', projectId);
+  const PEER_STUDENT_TOKEN = makeSyntheticJwt('stu_peer_1', 'peer1@fluentra.app', projectId);
+  const THIRD_STUDENT_TOKEN = makeSyntheticJwt('stu_third', 'third@fluentra.app', projectId);
   const EXPIRED_STUDENT_TOKEN = makeSyntheticJwt('stu_expired', 'expired@fluentra.app', projectId);
 
   const { httpServer } = createFluentraHttpServer({
     verifyToken: async (token) => {
       if (token === ACTIVE_STUDENT_TOKEN) {
         return { uid: 'stu_active', email: 'active@fluentra.app', emailVerified: true };
+      }
+      if (token === PEER_STUDENT_TOKEN) {
+        return { uid: 'stu_peer_1', email: 'peer1@fluentra.app', emailVerified: true };
+      }
+      if (token === THIRD_STUDENT_TOKEN) {
+        return { uid: 'stu_third', email: 'third@fluentra.app', emailVerified: true };
       }
       if (token === EXPIRED_STUDENT_TOKEN) {
         return { uid: 'stu_expired', email: 'expired@fluentra.app', emailVerified: true };
@@ -714,6 +736,404 @@ async function runTests() {
         assert.ok(!msg.includes('Stack:'), `Must not leak stack trace for ${code}`);
         assert.ok(!msg.includes('AIzaSy'), `Must not leak API key for ${code}`);
       }
+    });
+
+    await check('Breakout room WebRTC hash produces unique <=20-char codes without collisions', () => {
+      const mainCode = computeWebRtcRoomCode('fluentra_call_cs_1234567890abcd');
+      const bo1 = computeWebRtcRoomCode('fluentra_call_cs_1234567890abcd__bo_1');
+      const bo2 = computeWebRtcRoomCode('fluentra_call_cs_1234567890abcd__bo_2');
+      const otherSession = computeWebRtcRoomCode('fluentra_call_cs_zzzz567890abcd__bo_1');
+      for (const code of [mainCode, bo1, bo2, otherSession]) {
+        assert.ok(code.length > 0 && code.length <= 20);
+        assert.match(code, /^[A-Z0-9]+$/);
+      }
+      const uniqueSet = new Set([mainCode, bo1, bo2, otherSession]);
+      assert.equal(uniqueSet.size, 4);
+    });
+
+    await check('POST /api/connect/calls/room-token enforces auth and returns breakout sub-room names', async () => {
+      const unauth = await fetch(`${baseUrl}/api/connect/calls/room-token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'cs_breakout_test', breakoutId: 'bo_1' }),
+      });
+      assert.equal(unauth.status, 401);
+
+      const ok = await fetch(`${baseUrl}/api/connect/calls/room-token`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({
+          sessionId: 'cs_breakout_test',
+          breakoutId: 'bo_1',
+          displayName: 'Host',
+        }),
+      });
+      assert.equal(ok.status, 200);
+      const body = (await ok.json()) as { ok?: boolean; roomName?: string };
+      assert.equal(body.ok, true);
+      assert.equal(body.roomName, 'fluentra_call_cs_breakout_test__bo_1');
+    });
+
+    await check('Zoom Engine WS orchestrates waiting room, host lock/mute, breakouts, captions, reactions & polls securely', async () => {
+      resetConnectWsForTests();
+      resetConnectCallRegistryForTests();
+
+      const createResp = await fetch(`${baseUrl}/api/connect/calls/create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ACTIVE_STUDENT_TOKEN}`,
+        },
+        body: JSON.stringify({
+          callType: 'video',
+          mode: 'group',
+          invitedParticipantIds: ['stu_peer_1', 'stu_third'],
+          topic: 'Zoom Engine Verification Room',
+          maxParticipants: 8,
+          waitingRoomEnabled: true,
+          hostRole: 'teacher',
+          hostName: 'Teacher Host',
+        }),
+      });
+      assert.equal(createResp.status, 200);
+      const created = (await createResp.json()) as { sessionId: string };
+      const sid = created.sessionId;
+      assert.ok(sid);
+
+      const wsUrl = baseUrl.replace(/^http:/, 'ws:') + '/api/connect-ws';
+      const connectAuthed = async (token: string, name: string, role = 'student') => {
+        const ws = new WebSocket(wsUrl);
+        await new Promise<void>((resolve, reject) => {
+          ws.once('open', () => resolve());
+          ws.once('error', reject);
+        });
+        const authedPromise = new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('WS auth timeout')), 2000);
+          const onMsg = (raw: WebSocket.RawData) => {
+            const m = JSON.parse(raw.toString()) as { type?: string };
+            if (m.type === 'authenticated') {
+              clearTimeout(timer);
+              ws.off('message', onMsg);
+              resolve();
+            }
+          };
+          ws.on('message', onMsg);
+        });
+        ws.send(JSON.stringify({ type: 'auth', idToken: token, displayName: name, role }));
+        await authedPromise;
+        return ws;
+      };
+
+      const waitForMsg = (
+        ws: WebSocket,
+        predicate: (m: Record<string, unknown>) => boolean,
+        label: string
+      ) =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            ws.off('message', handler);
+            reject(new Error(`Timed out waiting for WS message: ${label}`));
+          }, 2500);
+          const handler = (raw: WebSocket.RawData) => {
+            try {
+              const m = JSON.parse(raw.toString()) as Record<string, unknown>;
+              if (predicate(m)) {
+                clearTimeout(timer);
+                ws.off('message', handler);
+                resolve(m);
+              }
+            } catch {
+              // ignore
+            }
+          };
+          ws.on('message', handler);
+        });
+
+      const hostWs = await connectAuthed(ACTIVE_STUDENT_TOKEN, 'Teacher Host', 'teacher');
+      const peerWs = await connectAuthed(PEER_STUDENT_TOKEN, 'Student Peer', 'student');
+      const thirdWs = await connectAuthed(THIRD_STUDENT_TOKEN, 'Late Student', 'student');
+
+      try {
+        // Host joins room
+        const hostState1P = waitForMsg(hostWs, (m) => m.type === 'room_state', 'host initial room_state');
+        hostWs.send(JSON.stringify({ type: 'room_join', sessionId: sid, waitingRoomEnabled: true, role: 'teacher' }));
+        const hostState1 = await hostState1P;
+        const r1 = hostState1.room as { waitingRoomEnabled?: boolean; roleByUid?: Record<string, string> };
+        assert.equal(r1.waitingRoomEnabled, true);
+        assert.equal(r1.roleByUid?.stu_active, 'teacher');
+
+        // Peer attempts join -> enters waiting room
+        const peerWaitP = waitForMsg(peerWs, (m) => m.type === 'room_waiting', 'peer waiting screen');
+        const hostWaitListP = waitForMsg(
+          hostWs,
+          (m) => m.type === 'room_state' && Array.isArray((m.room as { waitingUsers?: unknown[] })?.waitingUsers) && ((m.room as { waitingUsers: unknown[] }).waitingUsers.length === 1),
+          'host waitingUsers updated'
+        );
+        peerWs.send(JSON.stringify({ type: 'room_join', sessionId: sid }));
+        await Promise.all([peerWaitP, hostWaitListP]);
+
+        // Non-host spoof attempt cannot self-admit or lock room
+        peerWs.send(JSON.stringify({ type: 'host_waiting_decision', sessionId: sid, decision: 'admit', targetUid: 'stu_peer_1' }));
+        peerWs.send(JSON.stringify({ type: 'host_room_settings', sessionId: sid, locked: true }));
+        await new Promise((r) => setTimeout(r, 80));
+
+        // Host admits peer
+        const peerAdmitP = waitForMsg(peerWs, (m) => m.type === 'room_admitted', 'peer admitted');
+        const hostAdmitStateP = waitForMsg(
+          hostWs,
+          (m) => m.type === 'room_state' && Array.isArray((m.room as { joinedUids?: string[] })?.joinedUids) && ((m.room as { joinedUids: string[] }).joinedUids.includes('stu_peer_1')),
+          'host sees admitted peer'
+        );
+        hostWs.send(JSON.stringify({ type: 'host_waiting_decision', sessionId: sid, decision: 'admit', targetUid: 'stu_peer_1' }));
+        await Promise.all([peerAdmitP, hostAdmitStateP]);
+
+        // Host Mute All -> peer receives force mute
+        const forceMuteP = waitForMsg(peerWs, (m) => m.type === 'room_force_mute', 'peer receives force mute');
+        hostWs.send(JSON.stringify({ type: 'host_mute_participant', sessionId: sid, all: true }));
+        await forceMuteP;
+
+        // Host locks room -> 3rd user rejected both on WS and REST join
+        const lockStateP = waitForMsg(
+          hostWs,
+          (m) => m.type === 'room_state' && (m.room as { locked?: boolean })?.locked === true,
+          'room locked'
+        );
+        hostWs.send(JSON.stringify({ type: 'host_room_settings', sessionId: sid, locked: true }));
+        await lockStateP;
+
+        const thirdRejectedP = waitForMsg(thirdWs, (m) => m.type === 'room_rejected', '3rd user rejected by lock');
+        thirdWs.send(JSON.stringify({ type: 'room_join', sessionId: sid }));
+        await thirdRejectedP;
+
+        // Breakout rooms: create, move peer, broadcast, close_all
+        const boOpenP = waitForMsg(
+          peerWs,
+          (m) => m.type === 'room_state' && (m.room as { breakoutActive?: boolean })?.breakoutActive === true,
+          'breakouts open'
+        );
+        hostWs.send(
+          JSON.stringify({
+            type: 'host_breakout_manage',
+            sessionId: sid,
+            action: 'create_and_open',
+            rooms: [
+              { id: 'bo_1', name: 'Pair Room A', topic: 'Travel' },
+              { id: 'bo_2', name: 'Pair Room B', topic: 'Business' },
+            ],
+          })
+        );
+        await boOpenP;
+
+        const boMoveP = waitForMsg(
+          hostWs,
+          (m) =>
+            m.type === 'room_state' &&
+            Array.isArray((m.room as { breakoutRooms?: Array<{ id: string; participantUids: string[] }> })?.breakoutRooms) &&
+            (m.room as { breakoutRooms: Array<{ id: string; participantUids: string[] }> }).breakoutRooms[0]?.participantUids.includes('stu_peer_1'),
+          'peer moved to bo_1'
+        );
+        peerWs.send(JSON.stringify({ type: 'room_breakout_move', sessionId: sid, targetBreakoutId: 'bo_1' }));
+        await boMoveP;
+
+        const boBroadcastP = waitForMsg(
+          peerWs,
+          (m) => m.type === 'room_breakout_broadcast' && m.message === 'Two minutes remaining!',
+          'breakout broadcast received'
+        );
+        hostWs.send(
+          JSON.stringify({
+            type: 'host_breakout_manage',
+            sessionId: sid,
+            action: 'broadcast',
+            broadcastText: 'Two minutes remaining!',
+          })
+        );
+        await boBroadcastP;
+
+        const boCloseP = waitForMsg(
+          peerWs,
+          (m) => m.type === 'room_state' && (m.room as { breakoutActive?: boolean })?.breakoutActive === false,
+          'breakouts closed'
+        );
+        hostWs.send(JSON.stringify({ type: 'host_breakout_manage', sessionId: sid, action: 'close_all' }));
+        await boCloseP;
+
+        // Live caption, reaction & poll flow
+        const capP = waitForMsg(
+          hostWs,
+          (m) => m.type === 'room_caption' && m.text === 'Hello everyone from breakout!' && m.uid === 'stu_peer_1',
+          'live caption relayed'
+        );
+        peerWs.send(JSON.stringify({ type: 'room_caption', sessionId: sid, text: 'Hello everyone from breakout!', isFinal: true }));
+        await capP;
+
+        const rxP = waitForMsg(
+          hostWs,
+          (m) => m.type === 'room_reaction' && m.emoji === '👏' && m.uid === 'stu_peer_1',
+          'reaction relayed'
+        );
+        peerWs.send(JSON.stringify({ type: 'room_reaction', sessionId: sid, emoji: '👏' }));
+        await rxP;
+
+        const pollCreateP = waitForMsg(
+          peerWs,
+          (m) => m.type === 'room_state' && Boolean((m.room as { activePoll?: { question?: string } })?.activePoll?.question),
+          'poll created'
+        );
+        hostWs.send(
+          JSON.stringify({
+            type: 'room_poll',
+            sessionId: sid,
+            action: 'create',
+            question: 'Which topic next?',
+            options: ['Interviews', 'Daily Fluency'],
+          })
+        );
+        await pollCreateP;
+
+        const pollVoteP = waitForMsg(
+          hostWs,
+          (m) => {
+            const p = (m.room as { activePoll?: { options?: Array<{ voterUids: string[] }> } })?.activePoll;
+            return Boolean(p?.options?.[1]?.voterUids?.includes('stu_peer_1'));
+          },
+          'poll vote synced'
+        );
+        peerWs.send(JSON.stringify({ type: 'room_poll', sessionId: sid, action: 'vote', optionId: 'opt_2' }));
+        await pollVoteP;
+      } finally {
+        hostWs.close();
+        peerWs.close();
+        thirdWs.close();
+      }
+    });
+
+    await check('End-to-End Encryption (ECDH P-256 + HKDF + AES-256-GCM) protects messages, attachments, and passphrase backups', async () => {
+      clearE2eeCachesForTests();
+      const alice = await generateIdentityKeyPair('alice_uid');
+      const bob = await generateIdentityKeyPair('bob_uid');
+      const eve = await generateIdentityKeyPair('eve_uid');
+
+      assert.notEqual(alice.keyFingerprint, bob.keyFingerprint);
+      const safetyA = await computePairSafetyCode(alice.publicKeySpki, bob.publicKeySpki);
+      const safetyB = await computePairSafetyCode(bob.publicKeySpki, alice.publicKeySpki);
+      assert.equal(safetyA, safetyB);
+
+      const convId = directConversationId('alice_uid', 'bob_uid');
+      const participants = canonicalPairIds('alice_uid', 'bob_uid');
+      const secretText = 'Top-secret IELTS prep note: Practice cue card #4 at 10am UTC!';
+
+      const envelope = await encryptDirectPayload({
+        conversationId: convId,
+        senderUid: 'alice_uid',
+        recipientUid: 'bob_uid',
+        myIdentity: alice,
+        recipientPubKeySpki: bob.publicKeySpki,
+        recipientKeyId: bob.keyFingerprint,
+        payload: { v: 1, t: secretText, ts: Date.now() },
+      });
+
+      assert.equal(envelope.e2eeVersion, 1);
+      assert.ok(!envelope.ciphertext.includes('Top-secret'));
+      assert.ok(!envelope.ciphertext.includes('IELTS'));
+
+      // Recipient (Bob) decrypts cleanly
+      const bobDec = await decryptDirectPayload({
+        conversationId: convId,
+        senderId: 'alice_uid',
+        participantIds: participants,
+        currentUid: 'bob_uid',
+        localIdentities: [bob],
+        envelope,
+      });
+      assert.equal(bobDec.ok, true);
+      if (bobDec.ok) assert.equal(bobDec.payload.t, secretText);
+
+      // Sender (Alice) decrypts her own sent message cleanly
+      const aliceDec = await decryptDirectPayload({
+        conversationId: convId,
+        senderId: 'alice_uid',
+        participantIds: participants,
+        currentUid: 'alice_uid',
+        localIdentities: [alice],
+        envelope,
+      });
+      assert.equal(aliceDec.ok, true);
+      if (aliceDec.ok) assert.equal(aliceDec.payload.t, secretText);
+
+      // Unauthorized eavesdropper (Eve) fails with missing_key
+      const eveDec = await decryptDirectPayload({
+        conversationId: convId,
+        senderId: 'alice_uid',
+        participantIds: participants,
+        currentUid: 'eve_uid',
+        localIdentities: [eve],
+        envelope,
+      });
+      assert.equal(eveDec.ok, false);
+      if (!eveDec.ok) assert.equal(eveDec.reason, 'missing_key');
+
+      // Ciphertext transplant across conversations fails AAD authentication tag
+      const wrongConvDec = await decryptDirectPayload({
+        conversationId: 'dm_other_conv',
+        senderId: 'alice_uid',
+        participantIds: participants,
+        currentUid: 'bob_uid',
+        localIdentities: [bob],
+        envelope,
+      });
+      assert.equal(wrongConvDec.ok, false);
+      if (!wrongConvDec.ok) assert.equal(wrongConvDec.reason, 'tampered');
+
+      // Compact sidebar preview envelope encrypts and decrypts for both peers
+      const compact = await encodeCompactLastMessageEnvelope({
+        conversationId: convId,
+        senderUid: 'alice_uid',
+        recipientUid: 'bob_uid',
+        myIdentity: alice,
+        recipientPubKeySpki: bob.publicKeySpki,
+        recipientKeyId: bob.keyFingerprint,
+        previewText: secretText,
+      });
+      assert.ok(!compact.includes('IELTS'));
+      const bobPreview = await decodeCompactLastMessageEnvelope({
+        compact,
+        conversationId: convId,
+        currentUid: 'bob_uid',
+        localIdentities: [bob],
+      });
+      assert.equal(bobPreview, secretText.slice(0, 140));
+
+      // Attachment binary encryption & decryption
+      const rawFile = new Uint8Array(Buffer.from('Confidential student essay PDF bytes', 'utf8'));
+      const encFile = await encryptAttachmentBytes(rawFile);
+      assert.ok(!Buffer.from(encFile.encryptedBase64, 'base64').toString('utf8').includes('Confidential'));
+      const decFile = await decryptAttachmentBytes({
+        encryptedBase64: encFile.encryptedBase64,
+        fileKeyB64: encFile.fileKeyB64,
+        fileIvB64: encFile.fileIvB64,
+      });
+      assert.deepEqual(Buffer.from(decFile), Buffer.from(rawFile));
+
+      // Passphrase backup & cross-device restore
+      const backupJson = await exportEncryptedKeyBackup(bob, 'correct-horse-battery');
+      clearE2eeCachesForTests();
+      await assert.rejects(() => importEncryptedKeyBackup('bob_uid', backupJson, 'wrong-passphrase'));
+      const restoredBob = await importEncryptedKeyBackup('bob_uid', backupJson, 'correct-horse-battery');
+      assert.equal(restoredBob.keyFingerprint, bob.keyFingerprint);
+      const bobAfterRestore = await decryptDirectPayload({
+        conversationId: convId,
+        senderId: 'alice_uid',
+        participantIds: participants,
+        currentUid: 'bob_uid',
+        localIdentities: [restoredBob],
+        envelope,
+      });
+      assert.equal(bobAfterRestore.ok, true);
+      if (bobAfterRestore.ok) assert.equal(bobAfterRestore.payload.t, secretText);
     });
   } finally {
     resetConnectCallRegistryForTests();

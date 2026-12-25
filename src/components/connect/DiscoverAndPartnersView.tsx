@@ -18,6 +18,7 @@ import { useConnect } from './ConnectContext';
 import {
   blockUser,
   discoverStudentsPage,
+  formatDefaultUsername,
   getOrCreateDirectConversation,
   sendDirectMessage,
   sendFriendRequest,
@@ -30,13 +31,14 @@ import {
   LEARNING_INTERESTS,
   SPEAKING_PARTNER_TOPICS,
   type AllowCallsFrom,
+  type ConversationRecord,
   type PublicStudentProfile,
   type SpeakingTopicOption,
 } from '../../types/connect';
 
 interface DiscoverAndPartnersViewProps {
   mode: 'discover' | 'partners';
-  onOpenChat: (conversationId: string) => void;
+  onOpenChat: (conversationId: string, initialConv?: ConversationRecord) => void;
 }
 
 export function DiscoverAndPartnersView({ mode, onOpenChat }: DiscoverAndPartnersViewProps) {
@@ -149,10 +151,26 @@ export function DiscoverAndPartnersView({ mode, onOpenChat }: DiscoverAndPartner
   };
 
   const handleAddFriend = async (target: PublicStudentProfile) => {
-    if (!myPublicProfile) return;
+    const senderSnap = myPublicProfile || {
+      uid: user.uid,
+      username: formatDefaultUsername(profile.displayName, user.uid),
+      usernameLower: formatDefaultUsername(profile.displayName, user.uid).toLowerCase(),
+      displayName: profile.displayName || 'Learner',
+      displayNameLower: (profile.displayName || 'Learner').toLowerCase(),
+      avatarUrl: profile.avatarUrl || '',
+      cefrLevel: profile.cefrLevel,
+      interests: [],
+      speakingTopics: [],
+      discoverable: true,
+      showOnlineStatus: true,
+      onlineStatus: 'online' as const,
+      availableForSpeaking: true,
+      allowCallsFrom: 'everyone' as const,
+      allowSpeakingInvites: true,
+    };
     try {
-      await sendFriendRequest({ fromProfile: myPublicProfile, toProfile: target });
-      sendUserPing(target.uid, 'friend_request', undefined, `${myPublicProfile.displayName} sent a friend request`);
+      await sendFriendRequest({ fromProfile: senderSnap, toProfile: target });
+      sendUserPing(target.uid, 'friend_request', undefined, `${senderSnap.displayName} sent a friend request`);
       setFeedbackBanner(`Friend request sent to ${target.displayName}.`);
     } catch (err) {
       setFeedbackBanner(err instanceof Error ? err.message : 'Unable to send friend request.');
@@ -160,24 +178,30 @@ export function DiscoverAndPartnersView({ mode, onOpenChat }: DiscoverAndPartner
   };
 
   const handleStartMessage = async (target: PublicStudentProfile) => {
-    if (!myPublicProfile) return;
-    const conv = await getOrCreateDirectConversation(
-      {
-        uid: myPublicProfile.uid,
-        displayName: myPublicProfile.displayName,
-        username: myPublicProfile.username,
-        avatarUrl: myPublicProfile.avatarUrl,
-        cefrLevel: myPublicProfile.cefrLevel,
-      },
-      {
-        uid: target.uid,
-        displayName: target.displayName,
-        username: target.username,
-        avatarUrl: target.avatarUrl,
-        cefrLevel: target.cefrLevel,
-      }
-    );
-    onOpenChat(conv.id);
+    try {
+      setFeedbackBanner('');
+      const myUsername = myPublicProfile?.username || formatDefaultUsername(profile.displayName, user.uid);
+      const conv = await getOrCreateDirectConversation(
+        {
+          uid: user.uid,
+          displayName: myPublicProfile?.displayName || profile.displayName || 'Learner',
+          username: myUsername,
+          avatarUrl: myPublicProfile?.avatarUrl || profile.avatarUrl || '',
+          cefrLevel: myPublicProfile?.cefrLevel || profile.cefrLevel,
+        },
+        {
+          uid: target.uid,
+          displayName: target.displayName,
+          username: target.username,
+          avatarUrl: target.avatarUrl || '',
+          cefrLevel: target.cefrLevel,
+        }
+      );
+      setSelectedProfile(null);
+      onOpenChat(conv.id, conv);
+    } catch (err) {
+      setFeedbackBanner(err instanceof Error ? err.message : 'Unable to open direct message.');
+    }
   };
 
   const handleLaunchSpeakingPartnerSession = async (target: PublicStudentProfile, callType: 'video' | 'audio') => {
@@ -460,28 +484,26 @@ export function DiscoverAndPartnersView({ mode, onOpenChat }: DiscoverAndPartner
                       <button
                         type="button"
                         onClick={() => void handleAddFriend(student)}
-                        className="flex-1 min-h-[40px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                        className="min-h-[40px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         Add Friend
                       </button>
                     )}
                     {relation === 'outgoing' && (
-                      <span className="flex-1 min-h-[40px] px-3 rounded-xl bg-white/5 border border-slate-700 text-slate-300 text-xs font-medium flex items-center justify-center gap-1.5">
+                      <span className="min-h-[40px] px-3 rounded-xl bg-white/5 border border-slate-700 text-slate-300 text-xs font-medium flex items-center justify-center gap-1.5">
                         <Check className="w-3.5 h-3.5 text-sky-400" />
                         Request Sent
                       </span>
                     )}
-                    {(relation === 'friend' || relation === 'incoming') && (
-                      <button
-                        type="button"
-                        onClick={() => void handleStartMessage(student)}
-                        className="flex-1 min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        Message
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleStartMessage(student)}
+                      className="flex-1 min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-slate-700/70 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-violet-300" />
+                      Send Message
+                    </button>
 
                     {student.availableForSpeaking && student.allowSpeakingInvites && (
                       <button
@@ -668,7 +690,7 @@ export function DiscoverAndPartnersView({ mode, onOpenChat }: DiscoverAndPartner
                 className="flex-1 min-h-[42px] rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold flex items-center justify-center gap-1.5"
               >
                 <MessageSquare className="w-4 h-4" />
-                Message
+                Send Message
               </button>
               <button
                 type="button"

@@ -20,6 +20,21 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { authFetch } from './authFetch';
+import {
+  base64ToBytes,
+  computeKeyFingerprint,
+  decryptAttachmentBytes,
+  decryptDirectPayload,
+  encodeCompactLastMessageEnvelope,
+  encryptAttachmentBytes,
+  encryptDirectPayload,
+  exportEncryptedKeyBackup,
+  getLocalIdentities,
+  getOrCreateLocalIdentity,
+  importEncryptedKeyBackup,
+  type LocalE2eeIdentity,
+  type RemoteE2eeKeyRecord,
+} from './e2ee';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { safeExternalUrl, sanitizeText } from './sanitize';
 import type { CefrLevel, UserProfile } from '../types/fluentra';
@@ -52,11 +67,86 @@ import {
 
 export {
   canonicalPairIds,
+  computeKeyFingerprint,
+  decryptAttachmentBytes,
+  decryptDirectPayload,
   directConversationId,
   formatDefaultUsername,
   friendshipDocId,
+  getLocalIdentities,
   isValidUsernameFormat,
 };
+
+export async function ensureMyE2eePublicKey(uid: string): Promise<LocalE2eeIdentity> {
+  const localIdentity = await getOrCreateLocalIdentity(uid);
+  const keyRef = doc(db, 'e2eeKeys', uid);
+  try {
+    const existing = await getDoc(keyRef);
+    if (!existing.exists()) {
+      await setDoc(keyRef, {
+        uid,
+        algorithm: 'ECDH-P256',
+        publicKeySpki: localIdentity.publicKeySpki,
+        keyFingerprint: localIdentity.keyFingerprint,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const data = existing.data() as RemoteE2eeKeyRecord;
+      if (data.publicKeySpki !== localIdentity.publicKeySpki || data.keyFingerprint !== localIdentity.keyFingerprint) {
+        await updateDoc(keyRef, {
+          publicKeySpki: localIdentity.publicKeySpki,
+          keyFingerprint: localIdentity.keyFingerprint,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    return localIdentity;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `e2eeKeys/${uid}`);
+  }
+}
+
+export async function getUserE2eePublicKey(uid: string): Promise<RemoteE2eeKeyRecord | null> {
+  if (!uid) return null;
+  try {
+    const snap = await getDoc(doc(db, 'e2eeKeys', uid));
+    return snap.exists() ? (snap.data() as RemoteE2eeKeyRecord) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `e2eeKeys/${uid}`);
+  }
+}
+
+export async function saveEncryptedKeyBackupToCloud(uid: string, passphrase: string): Promise<void> {
+  const localIdentity = await ensureMyE2eePublicKey(uid);
+  const backupJson = await exportEncryptedKeyBackup(localIdentity, passphrase);
+  try {
+    await updateDoc(doc(db, 'e2eeKeys', uid), {
+      encryptedKeyBackup: backupJson,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `e2eeKeys/${uid}`);
+  }
+}
+
+export async function restoreEncryptedKeyBackupFromCloud(uid: string, passphrase: string): Promise<LocalE2eeIdentity> {
+  const remote = await getUserE2eePublicKey(uid);
+  if (!remote?.encryptedKeyBackup) {
+    throw new Error('No encrypted key backup is saved on this account yet.');
+  }
+  const restored = await importEncryptedKeyBackup(uid, remote.encryptedKeyBackup, passphrase);
+  try {
+    await updateDoc(doc(db, 'e2eeKeys', uid), {
+      publicKeySpki: restored.publicKeySpki,
+      keyFingerprint: restored.keyFingerprint,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `e2eeKeys/${uid}`);
+  }
+  return restored;
+}
 
 export async function ensurePublicProfile(profile: UserProfile): Promise<PublicStudentProfile> {
   const ref = doc(db, 'publicProfiles', profile.uid);
@@ -450,10 +540,23 @@ export async function removeFriend(uidA: string, uidB: string): Promise<void> {
   }
 }
 
+export async function getConversationById(conversationId: string): Promise<ConversationRecord | null> {
+  if (!conversationId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'conversations', conversationId));
+    return snap.exists() ? { id: snap.id, ...(snap.data() as Omit<ConversationRecord, 'id'>) } : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `conversations/${conversationId}`);
+  }
+}
+
 export async function getOrCreateDirectConversation(
   me: FriendProfileSnapshot,
   other: FriendProfileSnapshot
 ): Promise<ConversationRecord> {
+  if (!me.uid || !other.uid || me.uid === other.uid) {
+    throw new Error('Choose another Fluentra student to send a direct message.');
+  }
   const [minUid, maxUid] = canonicalPairIds(me.uid, other.uid);
   const convId = `dm_${minUid}_${maxUid}`;
   const convRef = doc(db, 'conversations', convId);
@@ -489,6 +592,10 @@ export async function getOrCreateDirectConversation(
       ...baseData,
     };
   } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (msg.includes('permission')) {
+      throw new Error('Messaging is unavailable for this user (blocked or unverified account).');
+    }
     handleFirestoreError(error, OperationType.WRITE, `conversations/${convId}`);
   }
 }
@@ -505,6 +612,8 @@ export async function sendDirectMessage(params: {
     attachmentName: string;
     attachmentMime: string;
     attachmentSize: number;
+    fileKeyB64?: string;
+    fileIvB64?: string;
   };
   callMeta?: {
     callSessionId: string;
@@ -515,19 +624,78 @@ export async function sendDirectMessage(params: {
   if (!cleanText && !params.attachmentMeta) return;
 
   const recipientUid = params.conversation.participantIds.find((id) => id !== params.senderUid) || '';
+  if (!recipientUid) {
+    throw new Error('Conversation recipient could not be determined.');
+  }
+
+  // Ensure sender identity key is ready and fetch recipient public ECDH key
+  const myIdentity = await ensureMyE2eePublicKey(params.senderUid);
+  const recipientKey = await getUserE2eePublicKey(recipientUid);
+  if (!recipientKey?.publicKeySpki) {
+    const peerName = params.conversation.participantsMap?.[recipientUid]?.displayName || 'This user';
+    throw new Error(
+      `${peerName} has not initialized their end-to-end encryption keys yet. Ask them to sign into Fluentra once so encrypted messages can be delivered.`
+    );
+  }
+
+  const envelope = await encryptDirectPayload({
+    conversationId: params.conversation.id,
+    senderUid: params.senderUid,
+    recipientUid,
+    myIdentity,
+    recipientPubKeySpki: recipientKey.publicKeySpki,
+    recipientKeyId: recipientKey.keyFingerprint,
+    payload: {
+      v: 1,
+      t: cleanText,
+      ...(params.attachmentMeta
+        ? {
+            fn: params.attachmentMeta.attachmentName,
+            fm: params.attachmentMeta.attachmentMime,
+            fk: params.attachmentMeta.fileKeyB64,
+            fiv: params.attachmentMeta.fileIvB64,
+          }
+        : {}),
+      ts: Date.now(),
+    },
+  });
+
+  const sidebarSnippet =
+    cleanText || (params.attachmentMeta ? `Attachment: ${params.attachmentMeta.attachmentName}` : 'Message');
+  const compactLastMessage = await encodeCompactLastMessageEnvelope({
+    conversationId: params.conversation.id,
+    senderUid: params.senderUid,
+    recipientUid,
+    myIdentity,
+    recipientPubKeySpki: recipientKey.publicKeySpki,
+    recipientKeyId: recipientKey.keyFingerprint,
+    previewText: sidebarSnippet,
+  });
+
   const prevUnread = Number(params.conversation.unreadCounts?.[recipientUid] || 0);
-  const previewText =
-    cleanText.slice(0, 260) ||
-    (params.attachmentMeta ? `Sent attachment: ${params.attachmentMeta.attachmentName}`.slice(0, 260) : '');
+  const docAttachmentMeta = params.attachmentMeta
+    ? {
+        attachmentId: params.attachmentMeta.attachmentId,
+        attachmentName: 'Encrypted attachment',
+        attachmentMime: params.attachmentMeta.attachmentMime,
+        attachmentSize: params.attachmentMeta.attachmentSize,
+      }
+    : {};
 
   try {
     await addDoc(collection(db, 'conversations', params.conversation.id, 'messages'), {
       senderId: params.senderUid,
       senderName: sanitizeText(params.senderName, 80) || 'Learner',
       participantIds: params.conversation.participantIds,
-      text: cleanText,
+      text: '[Encrypted message]',
       messageType: params.messageType || 'text',
-      ...(params.attachmentMeta ? params.attachmentMeta : {}),
+      e2eeVersion: envelope.e2eeVersion,
+      ciphertext: envelope.ciphertext,
+      iv: envelope.iv,
+      senderPubKey: envelope.senderPubKey,
+      recipientPubKey: envelope.recipientPubKey,
+      recipientKeyId: envelope.recipientKeyId,
+      ...docAttachmentMeta,
       ...(params.callMeta ? params.callMeta : {}),
       readBy: [params.senderUid],
       reactions: {},
@@ -535,18 +703,19 @@ export async function sendDirectMessage(params: {
     });
 
     await updateDoc(doc(db, 'conversations', params.conversation.id), {
-      lastMessageText: previewText,
+      lastMessageText: '🔒 Encrypted message',
+      lastMessageEncrypted: compactLastMessage.slice(0, 1600),
       lastMessageAt: serverTimestamp(),
       lastMessageBy: params.senderUid,
       unreadCounts: {
         ...params.conversation.unreadCounts,
         [params.senderUid]: 0,
-        ...(recipientUid ? { [recipientUid]: prevUnread + 1 } : {}),
+        [recipientUid]: prevUnread + 1,
       },
       updatedAt: serverTimestamp(),
     });
 
-    if (recipientUid && params.messageType !== 'call_event') {
+    if (params.messageType !== 'call_event') {
       await addDoc(collection(db, 'notifications'), {
         recipientId: recipientUid,
         senderId: params.senderUid,
@@ -557,7 +726,7 @@ export async function sendDirectMessage(params: {
           params.messageType === 'speaking_invite'
             ? 'Speaking Partner Invite'
             : `Message from ${params.senderName}`,
-        body: previewText.slice(0, 220) || 'Sent a new message',
+        body: '🔒 New end-to-end encrypted message',
         targetId: params.conversation.id,
         read: false,
         createdAt: serverTimestamp(),
@@ -658,29 +827,44 @@ export async function uploadValidatedChatAttachment(params: {
     throw new Error(checkData.error || 'Attachment failed safety validation.');
   }
 
+  // Verify recipient key exists before storing encrypted attachment blob
+  const recipientUid = conversation.participantIds.find((id) => id !== uploaderUid) || '';
+  const recipientKey = await getUserE2eePublicKey(recipientUid);
+  if (!recipientKey?.publicKeySpki) {
+    throw new Error('Recipient encryption key unavailable; ask them to sign into Fluentra once.');
+  }
+
+  const rawBytes = base64ToBytes(base64);
+  const encAttach = await encryptAttachmentBytes(rawBytes);
+
   const attachRef = await addDoc(collection(db, 'connectAttachments'), {
     conversationId: conversation.id,
     uploaderId: uploaderUid,
     participantIds: conversation.participantIds,
-    fileName: checkData.fileName || sanitizeText(file.name, 140),
+    fileName: 'encrypted_attachment',
     mimeType: checkData.mimeType || mimeType,
-    sizeBytes: checkData.sizeBytes || file.size,
-    dataBase64: base64,
+    sizeBytes: encAttach.encryptedByteLength,
+    dataBase64: encAttach.encryptedBase64,
+    isEncrypted: true,
+    fileIv: encAttach.fileIvB64,
     createdAt: serverTimestamp(),
   });
 
+  const realFileName = checkData.fileName || sanitizeText(file.name, 140);
   await sendDirectMessage({
     conversation,
     senderUid: uploaderUid,
     senderName: params.uploaderName,
     senderAvatarUrl: params.uploaderAvatarUrl,
-    text: params.caption || (isImage ? 'Shared an image' : `Shared file: ${checkData.fileName || file.name}`),
+    text: params.caption || (isImage ? 'Shared an image' : `Shared file: ${realFileName}`),
     messageType: isImage ? 'image' : 'file',
     attachmentMeta: {
       attachmentId: attachRef.id,
-      attachmentName: checkData.fileName || sanitizeText(file.name, 140),
+      attachmentName: realFileName,
       attachmentMime: checkData.mimeType || mimeType,
       attachmentSize: checkData.sizeBytes || file.size,
+      fileKeyB64: encAttach.fileKeyB64,
+      fileIvB64: encAttach.fileIvB64,
     },
   });
 }
@@ -866,10 +1050,13 @@ export function subscribeConversations(uid: string, cb: (convs: ConversationReco
 
 export function subscribeConversationMessages(
   conversationId: string,
-  cb: (msgs: DirectMessageRecord[]) => void
+  currentUid: string,
+  cb: (msgs: DirectMessageRecord[]) => void,
+  onError?: (msg: string) => void
 ): () => void {
   const q = query(
     collection(db, 'conversations', conversationId, 'messages'),
+    where('participantIds', 'array-contains', currentUid),
     orderBy('createdAt', 'asc'),
     limit(80)
   );
@@ -878,7 +1065,10 @@ export function subscribeConversationMessages(
     (snap) => {
       cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DirectMessageRecord, 'id'>) })));
     },
-    (err) => console.error('Messages listener error:', err)
+    (err) => {
+      console.error('Messages listener error:', err);
+      onError?.(err instanceof Error ? err.message : 'Unable to load encrypted messages.');
+    }
   );
 }
 
@@ -951,6 +1141,9 @@ export async function createCallSession(params: {
   topic?: string;
   cefrLevel?: CefrLevel;
   maxParticipants?: number;
+  waitingRoomEnabled?: boolean;
+  hostRole?: 'student' | 'teacher' | 'admin';
+  isAiLearningRoom?: boolean;
 }): Promise<ActiveCallConnection> {
   const resp = await authFetch('/api/connect/calls/create', {
     method: 'POST',
@@ -964,6 +1157,7 @@ export async function createCallSession(params: {
     inviteCode: string;
     inviteExpiresAtMs: number;
     maxParticipants: number;
+    waitingRoomEnabled?: boolean;
     livekitConfigured: boolean;
     livekitToken: string | null;
     livekitUrl: string | null;
@@ -982,6 +1176,45 @@ export async function createCallSession(params: {
     inviteCode: data.inviteCode,
     inviteExpiresAtMs: data.inviteExpiresAtMs,
     maxParticipants: data.maxParticipants,
+    waitingRoomEnabled: Boolean(data.waitingRoomEnabled ?? params.waitingRoomEnabled),
+    isAiLearningRoom: Boolean(params.isAiLearningRoom),
+    livekitConfigured: data.livekitConfigured,
+    livekitToken: data.livekitToken,
+    livekitUrl: data.livekitUrl,
+  };
+}
+
+export async function fetchBreakoutRoomToken(params: {
+  sessionId: string;
+  breakoutId?: string | null;
+  displayName: string;
+}): Promise<{
+  roomName: string;
+  livekitConfigured: boolean;
+  livekitToken: string | null;
+  livekitUrl: string | null;
+}> {
+  const resp = await authFetch('/api/connect/calls/room-token', {
+    method: 'POST',
+    body: JSON.stringify({
+      sessionId: params.sessionId,
+      breakoutId: params.breakoutId || '',
+      displayName: params.displayName,
+    }),
+  });
+  const data = (await resp.json()) as {
+    ok?: boolean;
+    error?: string;
+    roomName: string;
+    livekitConfigured: boolean;
+    livekitToken: string | null;
+    livekitUrl: string | null;
+  };
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Unable to switch room.');
+  }
+  return {
+    roomName: data.roomName,
     livekitConfigured: data.livekitConfigured,
     livekitToken: data.livekitToken,
     livekitUrl: data.livekitUrl,

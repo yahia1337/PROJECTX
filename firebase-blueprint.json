@@ -655,6 +655,7 @@
         "participantIds": { "type": "array", "items": { "type": "string" } },
         "participantsMap": { "type": "object" },
         "lastMessageText": { "type": "string", "maxLength": 300 },
+        "lastMessageEncrypted": { "type": "string", "maxLength": 1600 },
         "lastMessageAt": { "type": "string", "format": "date-time" },
         "lastMessageBy": { "type": "string", "maxLength": 128 },
         "unreadCounts": { "type": "object" },
@@ -664,9 +665,24 @@
       },
       "required": ["type", "participantIds", "createdAt", "updatedAt"]
     },
+    "E2eeKey": {
+      "title": "E2eeKey",
+      "description": "Per-user ECDH P-256 public identity key and optional encrypted key backup for End-to-End Encrypted messaging.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "algorithm": { "type": "string", "enum": ["ECDH-P256"] },
+        "publicKeySpki": { "type": "string", "minLength": 40, "maxLength": 256 },
+        "keyFingerprint": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "encryptedKeyBackup": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "algorithm", "publicKeySpki", "keyFingerprint", "createdAt", "updatedAt"]
+    },
     "ConnectMessage": {
       "title": "ConnectMessage",
-      "description": "Private direct message inside a conversation.",
+      "description": "Private End-to-End Encrypted direct message inside a conversation.",
       "type": "object",
       "properties": {
         "senderId": { "type": "string", "maxLength": 128 },
@@ -674,6 +690,12 @@
         "participantIds": { "type": "array", "items": { "type": "string" } },
         "text": { "type": "string", "maxLength": 2000 },
         "messageType": { "type": "string", "enum": ["text", "image", "file", "call_event", "speaking_invite"] },
+        "e2eeVersion": { "type": "integer", "minimum": 1, "maximum": 1 },
+        "ciphertext": { "type": "string", "maxLength": 8000 },
+        "iv": { "type": "string", "maxLength": 64 },
+        "senderPubKey": { "type": "string", "maxLength": 256 },
+        "recipientPubKey": { "type": "string", "maxLength": 256 },
+        "recipientKeyId": { "type": "string", "maxLength": 64 },
         "attachmentId": { "type": "string", "maxLength": 128 },
         "attachmentName": { "type": "string", "maxLength": 140 },
         "attachmentMime": { "type": "string", "maxLength": 80 },
@@ -688,7 +710,7 @@
     },
     "ConnectAttachment": {
       "title": "ConnectAttachment",
-      "description": "Participant-scoped validated file/image payload for private chat.",
+      "description": "Participant-scoped validated (and E2EE encrypted) file/image payload for private chat.",
       "type": "object",
       "properties": {
         "conversationId": { "type": "string", "maxLength": 128 },
@@ -697,7 +719,9 @@
         "fileName": { "type": "string", "maxLength": 140 },
         "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain"] },
         "sizeBytes": { "type": "integer" },
-        "dataBase64": { "type": "string", "maxLength": 700000 },
+        "dataBase64": { "type": "string", "maxLength": 720000 },
+        "isEncrypted": { "type": "boolean" },
+        "fileIv": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["conversationId", "uploaderId", "participantIds", "fileName", "mimeType", "sizeBytes", "dataBase64", "createdAt"]
@@ -971,17 +995,21 @@
       "schema": { "$ref": "Friendship" },
       "description": "Confirmed student friendships."
     },
+    "/e2eeKeys/{uid}": {
+      "schema": { "$ref": "E2eeKey" },
+      "description": "Public ECDH identity keys (and optional encrypted key backup) for E2EE direct messaging."
+    },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "Conversation" },
       "description": "Private 1-to-1 conversations."
     },
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "ConnectMessage" },
-      "description": "Private conversation messages."
+      "description": "Private E2EE conversation messages."
     },
     "/connectAttachments/{attachmentId}": {
       "schema": { "$ref": "ConnectAttachment" },
-      "description": "Participant-scoped chat attachments."
+      "description": "Participant-scoped encrypted chat attachments."
     },
     "/callSessions/{sessionId}": {
       "schema": { "$ref": "CallSession" },

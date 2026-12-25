@@ -18,13 +18,91 @@ export type CallLifecyclePhase =
   | 'ended'
   | 'failed';
 export type ConnectTab =
-  | 'discover'
-  | 'friends'
-  | 'requests'
-  | 'messages'
+  | 'engine'
   | 'calls'
   | 'partners'
+  | 'discover'
+  | 'friends'
+  | 'groups'
+  | 'requests'
+  | 'messages'
+  | 'analytics'
   | 'notifications';
+
+export type ZoomViewMode = 'gallery' | 'speaker';
+export type MeetingParticipantRole = 'student' | 'teacher' | 'admin';
+
+export interface BreakoutRoomItem {
+  id: string;
+  name: string;
+  topic?: string;
+  participantUids: string[];
+}
+
+export interface WaitingRoomEntry {
+  uid: string;
+  displayName: string;
+  requestedAtMs: number;
+}
+
+export interface MeetingPollOption {
+  id: string;
+  text: string;
+  voterUids: string[];
+}
+
+export interface MeetingPoll {
+  id: string;
+  question: string;
+  options: MeetingPollOption[];
+  createdByUid: string;
+  createdByName: string;
+  closed: boolean;
+  createdAtMs: number;
+}
+
+export interface LiveCaptionEntry {
+  id: string;
+  uid: string;
+  displayName: string;
+  text: string;
+  isFinal: boolean;
+  ts: number;
+}
+
+export interface FloatingReactionItem {
+  id: string;
+  uid: string;
+  displayName: string;
+  emoji: string;
+  ts: number;
+}
+
+export interface MeetingRoomSnapshot {
+  sessionId: string;
+  hostUid: string;
+  locked: boolean;
+  waitingRoomEnabled: boolean;
+  muteAllLocked: boolean;
+  spotlightUid: string | null;
+  waitingUsers: WaitingRoomEntry[];
+  admittedUids: string[];
+  joinedUids: string[];
+  breakoutActive: boolean;
+  breakoutRooms: BreakoutRoomItem[];
+  activePoll: MeetingPoll | null;
+  roleByUid: Record<string, MeetingParticipantRole>;
+  lastBroadcast: { message: string; senderName: string; ts: number } | null;
+}
+
+export interface SavedStudyGroup {
+  id: string;
+  name: string;
+  topic: string;
+  memberUids: string[];
+  callType: CallType;
+  createdAtMs: number;
+}
 
 export const LEARNING_INTERESTS = [
   'Daily Conversation',
@@ -164,6 +242,7 @@ export interface ConversationRecord {
   participantIds: string[];
   participantsMap?: Record<string, FriendProfileSnapshot>;
   lastMessageText?: string;
+  lastMessageEncrypted?: string;
   lastMessageAt?: unknown;
   lastMessageBy?: string;
   unreadCounts?: Record<string, number>;
@@ -179,6 +258,12 @@ export interface DirectMessageRecord {
   participantIds: string[];
   text: string;
   messageType: MessageType;
+  e2eeVersion?: 1;
+  ciphertext?: string;
+  iv?: string;
+  senderPubKey?: string;
+  recipientPubKey?: string;
+  recipientKeyId?: string;
   attachmentId?: string;
   attachmentName?: string;
   attachmentMime?: string;
@@ -198,6 +283,8 @@ export interface ConnectAttachmentDoc {
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf' | 'text/plain';
   sizeBytes: number;
   dataBase64: string;
+  isEncrypted?: boolean;
+  fileIv?: string;
   createdAt?: unknown;
 }
 
@@ -281,6 +368,8 @@ export interface ActiveCallConnection {
   inviteCode?: string;
   inviteExpiresAtMs?: number;
   maxParticipants: number;
+  waitingRoomEnabled?: boolean;
+  isAiLearningRoom?: boolean;
   livekitConfigured: boolean;
   livekitToken: string | null;
   livekitUrl: string | null;

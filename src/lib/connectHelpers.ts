@@ -29,3 +29,16 @@ export function formatDefaultUsername(displayName: string, uid: string): string 
 export function isValidUsernameFormat(raw: string): boolean {
   return USERNAME_RE.test(raw.trim());
 }
+
+export function computeWebRtcRoomCode(roomName: string): string {
+  const clean = roomName.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  if (clean.length <= 20) return clean;
+  // Deterministic FNV-1a 32-bit hash + trailing 13 chars ensures breakout rooms never collide under 20-char server cap
+  let hash = 2166136261;
+  for (let i = 0; i < roomName.length; i += 1) {
+    hash ^= roomName.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const hashTag = (hash >>> 0).toString(36).toUpperCase().padStart(7, '0').slice(0, 7);
+  return `${hashTag}${clean.slice(-13)}`.slice(0, 20);
+}

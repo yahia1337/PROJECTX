@@ -18,4 +18,8 @@ export const dirtyDozenCases = [
   { id: 14, name: 'Extend trialExpiresAt beyond 72h', path: '/users/u1', payload: { trialExpiresAt: '2099-01-01T00:00:00Z' }, expected: 'PERMISSION_DENIED' },
   { id: 15, name: 'Self-grant paid active subscriptionStatus', path: '/users/u1', payload: { subscriptionStatus: 'active' }, expected: 'PERMISSION_DENIED' },
   { id: 16, name: 'Self-expire active trial early', path: '/users/u1', payload: { trialStatus: 'expired', subscriptionStatus: 'expired' }, expected: 'PERMISSION_DENIED' },
+  { id: 17, name: 'Overwrite peer E2EE public key', path: '/e2eeKeys/otherUser', payload: { uid: 'otherUser', algorithm: 'ECDH-P256' }, expected: 'PERMISSION_DENIED' },
+  { id: 18, name: 'Tamper ciphertext during message read receipt update', path: '/conversations/dm_u1_u2/messages/m1', payload: { ciphertext: 'tampered', readBy: ['u1', 'u2'] }, expected: 'PERMISSION_DENIED' },
+  { id: 19, name: 'Spoof senderId in direct message', path: '/conversations/dm_u1_u2/messages/m1', payload: { senderId: 'u2', participantIds: ['u1', 'u2'] }, expected: 'PERMISSION_DENIED' },
 ];
+

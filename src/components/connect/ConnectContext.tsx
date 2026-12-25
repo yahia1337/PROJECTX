@@ -12,6 +12,7 @@ import { useAuth } from '../AuthContext';
 import { getCurrentIdToken } from '../../lib/authFetch';
 import {
   createCallSession,
+  ensureMyE2eePublicKey,
   ensurePublicProfile,
   getConnectConfig,
   joinCallSession,
@@ -32,12 +33,16 @@ import type {
   ConnectConfigInfo,
   ConnectNotificationRecord,
   ConversationRecord,
+  FloatingReactionItem,
   FriendRequestRecord,
   FriendshipRecord,
   IncomingCallAlert,
+  LiveCaptionEntry,
+  MeetingRoomSnapshot,
   OnlinePresence,
   OutgoingCallAlert,
   PublicStudentProfile,
+  SavedStudyGroup,
   UserBlockRecord,
 } from '../../types/connect';
 
@@ -58,6 +63,16 @@ interface ConnectContextValue {
   typingByConv: Record<string, number>;
   raisedHandsByCall: Record<string, Record<string, string>>;
   aiConsentSignals: Record<string, Record<string, boolean>>;
+  roomSnapshot: MeetingRoomSnapshot | null;
+  roomEntryStatus: 'idle' | 'waiting' | 'admitted' | 'rejected';
+  roomRejectionReason: string;
+  liveCaptions: LiveCaptionEntry[];
+  floatingReactions: FloatingReactionItem[];
+  forceMuteEvent: { count: number; by: string };
+  breakoutBroadcast: { message: string; senderName: string; ts: number } | null;
+  savedGroups: SavedStudyGroup[];
+  createSavedGroup: (group: Omit<SavedStudyGroup, 'id' | 'createdAtMs'>) => SavedStudyGroup;
+  deleteSavedGroup: (id: string) => void;
   incomingCall: IncomingCallAlert | null;
   outgoingCall: OutgoingCallAlert | null;
   activeCall: ActiveCallConnection | null;
@@ -71,7 +86,11 @@ interface ConnectContextValue {
   unreadMessagesCount: number;
   unreadNotificationsCount: number;
   activeConversationId: string | null;
-  setActiveConversationId: (id: string | null) => void;
+  activeConversationFallback: ConversationRecord | null;
+  setActiveConversationId: (id: string | null, fallback?: ConversationRecord | null) => void;
+  myE2eeFingerprint: string;
+  myE2eePublicKeySpki: string;
+  refreshMyE2eeIdentity: () => Promise<void>;
   sendTypingSignal: (conversationId: string, recipientUid: string, isTyping: boolean) => void;
   sendUserPing: (
     recipientUid: string,
@@ -81,6 +100,29 @@ interface ConnectContextValue {
   ) => void;
   sendRaiseHandSignal: (sessionId: string, recipientUids: string[], raised: boolean) => void;
   sendAiConsentSignal: (sessionId: string, recipientUids: string[], consented: boolean) => void;
+  joinMeetingRoomControl: (sessionId: string, opts?: { waitingRoomEnabled?: boolean; hostUid?: string }) => void;
+  leaveMeetingRoomControl: () => void;
+  sendWaitingDecision: (sessionId: string, decision: 'admit' | 'reject' | 'admit_all', targetUid?: string) => void;
+  sendHostRoomSettings: (
+    sessionId: string,
+    patch: { locked?: boolean; waitingRoomEnabled?: boolean; spotlightUid?: string | null; muteAllLocked?: boolean }
+  ) => void;
+  sendHostMute: (sessionId: string, opts: { all?: boolean; targetUid?: string }) => void;
+  sendBreakoutManage: (
+    sessionId: string,
+    payload: {
+      action: 'create_and_open' | 'broadcast' | 'close_all';
+      rooms?: Array<{ id?: string; name: string; topic?: string; participantUids?: string[] }>;
+      broadcastText?: string;
+    }
+  ) => void;
+  sendBreakoutMove: (sessionId: string, targetBreakoutId: string | null, targetUid?: string) => void;
+  sendLiveCaption: (sessionId: string, text: string, isFinal: boolean) => void;
+  sendRoomReaction: (sessionId: string, emoji: string) => void;
+  sendRoomPoll: (
+    sessionId: string,
+    payload: { action: 'create' | 'vote' | 'close'; question?: string; options?: string[]; optionId?: string }
+  ) => void;
   startCall: (params: {
     callType: CallType;
     mode: CallMode;
@@ -89,6 +131,8 @@ interface ConnectContextValue {
     topic?: string;
     cefrLevel?: CefrLevel;
     maxParticipants?: number;
+    waitingRoomEnabled?: boolean;
+    isAiLearningRoom?: boolean;
   }) => Promise<ActiveCallConnection | null>;
   acceptIncomingCall: () => Promise<void>;
   declineIncomingCall: () => Promise<void>;
@@ -125,8 +169,27 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
   const [outgoingCall, setOutgoingCall] = useState<OutgoingCallAlert | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCallConnection | null>(null);
   const [callError, setCallError] = useState('');
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [activeConversationId, setActiveConversationIdRaw] = useState<string | null>(null);
+  const [activeConversationFallback, setActiveConversationFallback] = useState<ConversationRecord | null>(null);
+
+  const setActiveConversationId = useCallback(
+    (id: string | null, fallback?: ConversationRecord | null) => {
+      setActiveConversationIdRaw(id);
+      setActiveConversationFallback(fallback || null);
+    },
+    []
+  );
+  const [myE2eeFingerprint, setMyE2eeFingerprint] = useState('');
+  const [myE2eePublicKeySpki, setMyE2eePublicKeySpki] = useState('');
   const [manualPresence, setManualPresence] = useState<'online' | 'away' | 'busy'>('online');
+  const [roomSnapshot, setRoomSnapshot] = useState<MeetingRoomSnapshot | null>(null);
+  const [roomEntryStatus, setRoomEntryStatus] = useState<'idle' | 'waiting' | 'admitted' | 'rejected'>('idle');
+  const [roomRejectionReason, setRoomRejectionReason] = useState('');
+  const [liveCaptions, setLiveCaptions] = useState<LiveCaptionEntry[]>([]);
+  const [floatingReactions, setFloatingReactions] = useState<FloatingReactionItem[]>([]);
+  const [forceMuteEvent, setForceMuteEvent] = useState<{ count: number; by: string }>({ count: 0, by: '' });
+  const [breakoutBroadcast, setBreakoutBroadcast] = useState<{ message: string; senderName: string; ts: number } | null>(null);
+  const [savedGroups, setSavedGroups] = useState<SavedStudyGroup[]>([]);
   const [isPageHidden, setIsPageHidden] = useState(
     () => typeof document !== 'undefined' && document.hidden
   );
@@ -227,10 +290,23 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Provision public profile & fetch runtime Connect capabilities
+  const refreshMyE2eeIdentity = useCallback(async () => {
+    if (!user || !isVerified) {
+      setMyE2eeFingerprint('');
+      setMyE2eePublicKeySpki('');
+      return;
+    }
+    const id = await ensureMyE2eePublicKey(user.uid);
+    setMyE2eeFingerprint(id.keyFingerprint);
+    setMyE2eePublicKeySpki(id.publicKeySpki);
+  }, [user, isVerified]);
+
+  // Provision public profile, initialize E2EE identity keypair & fetch runtime Connect capabilities
   useEffect(() => {
     if (!user || !profile || !isVerified) {
       setMyPublicProfile(null);
+      setMyE2eeFingerprint('');
+      setMyE2eePublicKeySpki('');
       return;
     }
     let active = true;
@@ -239,6 +315,15 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
         if (active) setMyPublicProfile(pub);
       })
       .catch((err) => console.error('Public profile sync error:', err));
+
+    void ensureMyE2eePublicKey(user.uid)
+      .then((id) => {
+        if (active) {
+          setMyE2eeFingerprint(id.keyFingerprint);
+          setMyE2eePublicKeySpki(id.publicKeySpki);
+        }
+      })
+      .catch((err) => console.error('E2EE identity sync error:', err));
 
     void getConnectConfig()
       .then((cfg) => {
@@ -250,6 +335,63 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, [user, profile, isVerified]);
+
+  // Load saved study groups from per-user storage
+  useEffect(() => {
+    if (!user) {
+      setSavedGroups([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`fluentra_study_groups_${user.uid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as SavedStudyGroup[];
+        if (Array.isArray(parsed)) setSavedGroups(parsed.slice(0, 20));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [user]);
+
+  const createSavedGroup = useCallback(
+    (group: Omit<SavedStudyGroup, 'id' | 'createdAtMs'>): SavedStudyGroup => {
+      const entry: SavedStudyGroup = {
+        ...group,
+        id: `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        createdAtMs: Date.now(),
+      };
+      setSavedGroups((prev) => {
+        const next = [entry, ...prev].slice(0, 20);
+        if (user) {
+          try {
+            localStorage.setItem(`fluentra_study_groups_${user.uid}`, JSON.stringify(next));
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return next;
+      });
+      return entry;
+    },
+    [user]
+  );
+
+  const deleteSavedGroup = useCallback(
+    (id: string) => {
+      setSavedGroups((prev) => {
+        const next = prev.filter((g) => g.id !== id);
+        if (user) {
+          try {
+            localStorage.setItem(`fluentra_study_groups_${user.uid}`, JSON.stringify(next));
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return next;
+      });
+    },
+    [user]
+  );
 
   // Real-time Firestore subscriptions (bounded)
   useEffect(() => {
@@ -323,6 +465,7 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
             type: 'auth',
             idToken,
             displayName: pub?.displayName || prof?.displayName || 'Learner',
+            role: prof?.role || 'student',
             showOnlineStatus: pub?.showOnlineStatus !== false,
             presence: initialStatus,
             friendUids: Array.from(friendUidSetRef.current),
@@ -486,7 +629,7 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
                 [uid]: Boolean(msg.consented),
               },
             }));
-          } else if (type === 'user_notification') {
+          } else if (type === 'user_notification' || type === 'connect_notification') {
             const kind = String(msg.eventKind || '');
             const preview = String(msg.preview || 'New activity on Fluentra Connect.');
             const targetId = String(msg.targetId || `${Date.now()}`);
@@ -499,6 +642,68 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
                     ? 'Speaking invite'
                     : 'New message';
             showBrowserNotification(`notif_${kind}_${targetId}`, title, preview);
+          } else if (type === 'room_state' && msg.room && typeof msg.room === 'object') {
+            const r = msg.room as MeetingRoomSnapshot;
+            if (activeCallRef.current && r.sessionId === activeCallRef.current.sessionId) {
+              setRoomSnapshot(r);
+              if (r.joinedUids.includes(user.uid) || r.admittedUids.includes(user.uid) || r.hostUid === user.uid) {
+                setRoomEntryStatus('admitted');
+              }
+            }
+          } else if (type === 'room_waiting' && typeof msg.sessionId === 'string') {
+            if (activeCallRef.current?.sessionId === msg.sessionId) {
+              setRoomEntryStatus('waiting');
+            }
+          } else if (type === 'room_admitted' && typeof msg.sessionId === 'string') {
+            if (activeCallRef.current?.sessionId === msg.sessionId) {
+              setRoomEntryStatus('admitted');
+            }
+          } else if (type === 'room_rejected' && typeof msg.sessionId === 'string') {
+            if (activeCallRef.current?.sessionId === msg.sessionId) {
+              setRoomEntryStatus('rejected');
+              setRoomRejectionReason(String(msg.reason || 'Host declined entry or locked the meeting.'));
+            }
+          } else if (type === 'room_force_mute' && typeof msg.sessionId === 'string') {
+            if (activeCallRef.current?.sessionId === msg.sessionId) {
+              setForceMuteEvent((prev) => ({
+                count: prev.count + 1,
+                by: String(msg.mutedByHost || 'Host'),
+              }));
+            }
+          } else if (type === 'room_caption' && typeof msg.text === 'string') {
+            if (activeCallRef.current?.sessionId === msg.sessionId) {
+              const entry: LiveCaptionEntry = {
+                id: `cap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                uid: String(msg.uid || ''),
+                displayName: String(msg.displayName || 'Speaker'),
+                text: msg.text,
+                isFinal: Boolean(msg.isFinal),
+                ts: Number(msg.ts || Date.now()),
+              };
+              setLiveCaptions((prev) => [...prev.slice(-80), entry]);
+            }
+          } else if (type === 'room_reaction' && typeof msg.emoji === 'string') {
+            if (activeCallRef.current?.sessionId === msg.sessionId) {
+              const item: FloatingReactionItem = {
+                id: `rx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                uid: String(msg.uid || ''),
+                displayName: String(msg.displayName || 'Participant'),
+                emoji: msg.emoji,
+                ts: Number(msg.ts || Date.now()),
+              };
+              setFloatingReactions((prev) => [...prev.slice(-18), item]);
+              window.setTimeout(() => {
+                setFloatingReactions((prev) => prev.filter((x) => x.id !== item.id));
+              }, 3500);
+            }
+          } else if (type === 'room_breakout_broadcast' && typeof msg.message === 'string') {
+            if (activeCallRef.current?.sessionId === msg.sessionId) {
+              setBreakoutBroadcast({
+                message: msg.message,
+                senderName: String(msg.senderName || 'Host'),
+                ts: Number(msg.ts || Date.now()),
+              });
+            }
           }
         } catch {
           // ignore malformed WS frames
@@ -614,6 +819,134 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const joinMeetingRoomControl = useCallback(
+    (sessionId: string, opts?: { waitingRoomEnabled?: boolean; hostUid?: string }) => {
+      setRoomEntryStatus('idle');
+      setRoomRejectionReason('');
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'room_join',
+            sessionId,
+            waitingRoomEnabled: opts?.waitingRoomEnabled,
+            hostUid: opts?.hostUid,
+            role: profileRef.current?.role || 'student',
+          })
+        );
+      } else {
+        setRoomEntryStatus('admitted');
+      }
+    },
+    []
+  );
+
+  const leaveMeetingRoomControl = useCallback(() => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'room_leave' }));
+    }
+    setRoomSnapshot(null);
+    setRoomEntryStatus('idle');
+    setRoomRejectionReason('');
+    setLiveCaptions([]);
+    setFloatingReactions([]);
+    setBreakoutBroadcast(null);
+  }, []);
+
+  const sendWaitingDecision = useCallback(
+    (sessionId: string, decision: 'admit' | 'reject' | 'admit_all', targetUid?: string) => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({ type: 'host_waiting_decision', sessionId, decision, targetUid })
+        );
+      }
+    },
+    []
+  );
+
+  const sendHostRoomSettings = useCallback(
+    (
+      sessionId: string,
+      patch: { locked?: boolean; waitingRoomEnabled?: boolean; spotlightUid?: string | null; muteAllLocked?: boolean }
+    ) => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'host_room_settings', sessionId, ...patch }));
+      }
+    },
+    []
+  );
+
+  const sendHostMute = useCallback((sessionId: string, opts: { all?: boolean; targetUid?: string }) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'host_mute_participant', sessionId, ...opts }));
+    }
+  }, []);
+
+  const sendBreakoutManage = useCallback(
+    (
+      sessionId: string,
+      payload: {
+        action: 'create_and_open' | 'broadcast' | 'close_all';
+        rooms?: Array<{ id?: string; name: string; topic?: string; participantUids?: string[] }>;
+        broadcastText?: string;
+      }
+    ) => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'host_breakout_manage', sessionId, ...payload }));
+      }
+    },
+    []
+  );
+
+  const sendBreakoutMove = useCallback(
+    (sessionId: string, targetBreakoutId: string | null, targetUid?: string) => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({ type: 'room_breakout_move', sessionId, targetBreakoutId, targetUid })
+        );
+      }
+    },
+    []
+  );
+
+  const sendLiveCaption = useCallback((sessionId: string, text: string, isFinal: boolean) => {
+    if (!text.trim()) return;
+    if (isFinal && user) {
+      const displayName = myPublicProfileRef.current?.displayName || profileRef.current?.displayName || 'You';
+      setLiveCaptions((prev) => [
+        ...prev.slice(-80),
+        {
+          id: `cap_local_${Date.now()}`,
+          uid: user.uid,
+          displayName,
+          text: text.trim(),
+          isFinal: true,
+          ts: Date.now(),
+        },
+      ]);
+    }
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'room_caption', sessionId, text, isFinal }));
+    }
+  }, [user]);
+
+  const sendRoomReaction = useCallback((sessionId: string, emoji: string) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'room_reaction', sessionId, emoji }));
+    }
+  }, []);
+
+  const sendRoomPoll = useCallback(
+    (
+      sessionId: string,
+      payload: { action: 'create' | 'vote' | 'close'; question?: string; options?: string[]; optionId?: string }
+    ) => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'room_poll', sessionId, ...payload }));
+      }
+    },
+    []
+  );
+
   const startCall = useCallback(
     async (params: {
       callType: CallType;
@@ -623,6 +956,8 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
       topic?: string;
       cefrLevel?: CefrLevel;
       maxParticipants?: number;
+      waitingRoomEnabled?: boolean;
+      isAiLearningRoom?: boolean;
     }): Promise<ActiveCallConnection | null> => {
       setCallError('');
       try {
@@ -632,6 +967,9 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
           invitedParticipantIds: params.invitedParticipantIds,
           topic: params.topic,
           maxParticipants: params.maxParticipants,
+          waitingRoomEnabled: params.waitingRoomEnabled,
+          hostRole: profile?.role || 'student',
+          isAiLearningRoom: params.isAiLearningRoom,
           hostName: myPublicProfile?.displayName || profile?.displayName || 'Learner',
           hostAvatarUrl: myPublicProfile?.avatarUrl || profile?.avatarUrl || '',
           cefrLevel: params.cefrLevel || profile?.cefrLevel || 'B1',
@@ -716,9 +1054,10 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
   );
 
   const closeActiveCall = useCallback(() => {
+    leaveMeetingRoomControl();
     setOutgoingCall(null);
     setActiveCall(null);
-  }, []);
+  }, [leaveMeetingRoomControl]);
 
   const pendingIncomingRequestsCount = useMemo(() => {
     if (!user) return 0;
@@ -752,6 +1091,16 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     typingByConv,
     raisedHandsByCall,
     aiConsentSignals,
+    roomSnapshot,
+    roomEntryStatus,
+    roomRejectionReason,
+    liveCaptions,
+    floatingReactions,
+    forceMuteEvent,
+    breakoutBroadcast,
+    savedGroups,
+    createSavedGroup,
+    deleteSavedGroup,
     incomingCall,
     outgoingCall,
     activeCall,
@@ -765,11 +1114,25 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     unreadMessagesCount,
     unreadNotificationsCount,
     activeConversationId,
+    activeConversationFallback,
     setActiveConversationId,
+    myE2eeFingerprint,
+    myE2eePublicKeySpki,
+    refreshMyE2eeIdentity,
     sendTypingSignal,
     sendUserPing,
     sendRaiseHandSignal,
     sendAiConsentSignal,
+    joinMeetingRoomControl,
+    leaveMeetingRoomControl,
+    sendWaitingDecision,
+    sendHostRoomSettings,
+    sendHostMute,
+    sendBreakoutManage,
+    sendBreakoutMove,
+    sendLiveCaption,
+    sendRoomReaction,
+    sendRoomPoll,
     startCall,
     acceptIncomingCall,
     declineIncomingCall,

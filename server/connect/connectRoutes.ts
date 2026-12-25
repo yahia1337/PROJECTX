@@ -1,7 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Express, Request, RequestHandler, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
-import { broadcastToUsers, getUserPresenceStatus } from './connectWs.ts';
+import {
+  broadcastToUsers,
+  clearMeetingRoom,
+  getUserPresenceStatus,
+  isMeetingLockedForUser,
+  isUserAdmittedInMeeting,
+  registerMeetingRoomHost,
+} from './connectWs.ts';
 import {
   endLiveKitRoom,
   getLiveKitRuntimeConfig,
@@ -467,6 +474,8 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
         topic?: unknown;
         cefrLevel?: unknown;
         maxParticipants?: unknown;
+        waitingRoomEnabled?: unknown;
+        hostRole?: unknown;
       };
 
       const callType = body.callType === 'audio' ? 'audio' : 'video';
@@ -655,6 +664,10 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
         });
       }
 
+      const waitingRoomEnabled = Boolean(body.waitingRoomEnabled);
+      const hostRole = body.hostRole === 'teacher' || body.hostRole === 'admin' ? body.hostRole : 'student';
+      registerMeetingRoomHost(sessionId, authUser.uid, { waitingRoomEnabled, role: hostRole });
+
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         ok: true,
@@ -663,6 +676,7 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
         inviteCode,
         inviteExpiresAtMs,
         maxParticipants,
+        waitingRoomEnabled,
         livekitConfigured: Boolean(livekit),
         livekitToken: livekit?.token ?? null,
         livekitUrl: livekit?.wsUrl ?? null,
@@ -718,6 +732,11 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
 
       if (!SAFE_ID_RE.test(sessionId)) {
         res.status(400).json({ error: 'Valid call session ID required.' });
+        return;
+      }
+
+      if (isMeetingLockedForUser(sessionId, authUser.uid)) {
+        res.status(423).json({ error: 'This meeting has been locked by the host.' });
         return;
       }
 
@@ -1055,6 +1074,7 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
 
       // end_all
       await endLiveKitRoom(roomName);
+      clearMeetingRoom(sessionId);
       if (!isIsolatedTestMode()) {
         await commitFsDocPatch(
           firebaseProjectId,
@@ -1070,6 +1090,91 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
         { type: 'call_ended', sessionId, reason: 'Host ended the call for everyone.' }
       );
       res.json({ ok: true });
+    }
+  );
+
+  // 6b. Mint LiveKit Token for Main Room or Breakout Sub-Room
+  app.post(
+    '/api/connect/calls/room-token',
+    rateLimiter,
+    requireFirebaseAuth,
+    async (req: ConnectAuthRequest, res: Response) => {
+      const authUser = req.authUser;
+      const idToken = req.authToken;
+      if (!authUser || !idToken || !authUser.emailVerified) {
+        res.status(401).json({ error: 'Verified account required.' });
+        return;
+      }
+
+      const body = req.body as {
+        sessionId?: unknown;
+        breakoutId?: unknown;
+        displayName?: unknown;
+      };
+      const sessionId = sanitizeText(body.sessionId, 128);
+      const breakoutId = sanitizeText(body.breakoutId, 32).replace(/[^a-zA-Z0-9_-]/g, '');
+      const displayName = sanitizeText(body.displayName, 80) || 'Learner';
+      if (!SAFE_ID_RE.test(sessionId)) {
+        res.status(400).json({ error: 'Valid sessionId required.' });
+        return;
+      }
+      if (!isUserAdmittedInMeeting(sessionId, authUser.uid)) {
+        res.status(403).json({ error: 'You must be admitted to this meeting first.' });
+        return;
+      }
+
+      let baseRoomName = `fluentra_call_${sessionId}`;
+      let isHost = false;
+      if (!isIsolatedTestMode()) {
+        const session = await fetchFsDoc(
+          firebaseProjectId,
+          firebaseDatabaseId,
+          `callSessions/${sessionId}`,
+          idToken
+        );
+        if (!session) {
+          res.status(404).json({ error: 'Call session not found.' });
+          return;
+        }
+        const status = String(session.status || '');
+        if (status === 'ended' || status === 'declined' || status === 'missed') {
+          res.status(410).json({ error: 'Call has ended.' });
+          return;
+        }
+        const invited = Array.isArray(session.invitedParticipantIds) ? (session.invitedParticipantIds as string[]) : [];
+        const active = Array.isArray(session.activeParticipantIds) ? (session.activeParticipantIds as string[]) : [];
+        isHost = session.hostId === authUser.uid;
+        if (!isHost && !invited.includes(authUser.uid) && !active.includes(authUser.uid)) {
+          res.status(403).json({ error: 'Not authorized for this session.' });
+          return;
+        }
+        baseRoomName = String(session.roomName || baseRoomName);
+      }
+
+      const cleanBo = breakoutId ? (breakoutId.startsWith('bo_') ? breakoutId : `bo_${breakoutId}`) : '';
+      const targetRoomName = cleanBo ? `${baseRoomName}__${cleanBo}` : baseRoomName;
+      const lk = getLiveKitRuntimeConfig();
+      let livekit: { token: string; wsUrl: string; expiresAtMs: number } | null = null;
+      if (isLiveKitConfigured(lk)) {
+        livekit = await mintLiveKitParticipantToken({
+          roomName: targetRoomName,
+          identity: authUser.uid,
+          displayName,
+          isHost,
+          ttlSeconds: 1800,
+          metadata: { role: isHost ? 'host' : 'participant', ...(breakoutId ? { breakoutId } : {}) },
+          configOverride: lk,
+        });
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        roomName: targetRoomName,
+        livekitConfigured: Boolean(livekit),
+        livekitToken: livekit?.token ?? null,
+        livekitUrl: livekit?.wsUrl ?? null,
+      });
     }
   );
 

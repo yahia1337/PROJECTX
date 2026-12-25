@@ -16,6 +16,9 @@ import {
   VideoPresets,
 } from 'livekit-client';
 import { getCurrentIdToken } from './authFetch';
+import { computeWebRtcRoomCode } from './connectHelpers';
+
+export { computeWebRtcRoomCode };
 
 export type ScreenShareState =
   | 'idle'
@@ -32,6 +35,7 @@ export interface CallParticipantTile {
   name: string;
   isLocal: boolean;
   isSpeaking: boolean;
+  audioLevel?: number;
   audioEnabled: boolean;
   videoEnabled: boolean;
   screenSharing: boolean;
@@ -243,6 +247,14 @@ export class FluentraCallEngine {
   private remotePeerName = 'Speaking Partner';
   private remoteScreenActive = false;
 
+  private localAudioLevel = 0;
+  private remoteAudioLevel = 0;
+  private audioCtx: AudioContext | null = null;
+  private localAnalyser: AnalyserNode | null = null;
+  private remoteAnalyser: AnalyserNode | null = null;
+  private audioMeterTimer: number | null = null;
+  private lastCallType: 'audio' | 'video' = 'video';
+
   constructor(callbacks: CallEngineCallbacks) {
     this.callbacks = callbacks;
   }
@@ -256,6 +268,87 @@ export class FluentraCallEngine {
     return this.screenShareState;
   }
 
+  private startP2PAudioMeter(): void {
+    if (this.audioMeterTimer !== null || typeof window === 'undefined') return;
+    this.audioMeterTimer = window.setInterval(() => {
+      let changed = false;
+      if (this.localAnalyser && !this.micMuted) {
+        const data = new Uint8Array(this.localAnalyser.fftSize);
+        this.localAnalyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 1) {
+          const v = (data[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        const level = Math.min(1, rms * 5.5);
+        if (Math.abs(level - this.localAudioLevel) > 0.08) {
+          this.localAudioLevel = level;
+          changed = true;
+        }
+      } else if (this.localAudioLevel > 0) {
+        this.localAudioLevel = 0;
+        changed = true;
+      }
+
+      if (this.remoteAnalyser) {
+        const data = new Uint8Array(this.remoteAnalyser.fftSize);
+        this.remoteAnalyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 1) {
+          const v = (data[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        const level = Math.min(1, rms * 5.5);
+        if (Math.abs(level - this.remoteAudioLevel) > 0.08) {
+          this.remoteAudioLevel = level;
+          changed = true;
+        }
+      }
+
+      if (changed && this.mode === 'p2p_fallback') {
+        this.emitP2PTiles();
+      }
+    }, 180);
+  }
+
+  private attachAudioAnalyser(stream: MediaStream, target: 'local' | 'remote'): void {
+    if (typeof window === 'undefined' || stream.getAudioTracks().length === 0) return;
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      if (!this.audioCtx) this.audioCtx = new Ctx();
+      if (this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume().catch(() => null);
+      }
+      const src = this.audioCtx.createMediaStreamSource(stream);
+      const analyser = this.audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      if (target === 'local') this.localAnalyser = analyser;
+      else this.remoteAnalyser = analyser;
+      this.startP2PAudioMeter();
+    } catch {
+      // ignore AudioContext restriction errors
+    }
+  }
+
+  private stopAudioMeter(): void {
+    if (this.audioMeterTimer !== null) {
+      window.clearInterval(this.audioMeterTimer);
+      this.audioMeterTimer = null;
+    }
+    this.localAnalyser = null;
+    this.remoteAnalyser = null;
+    this.localAudioLevel = 0;
+    this.remoteAudioLevel = 0;
+    if (this.audioCtx) {
+      void this.audioCtx.close().catch(() => null);
+      this.audioCtx = null;
+    }
+  }
+
   public async connect(params: {
     livekitConfigured: boolean;
     livekitUrl: string | null;
@@ -264,10 +357,14 @@ export class FluentraCallEngine {
     callType: 'audio' | 'video';
     localUid: string;
     localName: string;
+    initialMicMuted?: boolean;
+    initialCamMuted?: boolean;
   }): Promise<void> {
     this.localUid = params.localUid;
     this.localName = params.localName;
-    this.camMuted = params.callType === 'audio';
+    this.lastCallType = params.callType;
+    this.micMuted = Boolean(params.initialMicMuted);
+    this.camMuted = params.initialCamMuted ?? (params.callType === 'audio');
     this.screenSharing = false;
     this.setScreenState('idle');
 
@@ -278,6 +375,28 @@ export class FluentraCallEngine {
       this.mode = 'p2p_fallback';
       await this.connectP2PFallback(params.roomName, params.callType);
     }
+  }
+
+  public async switchRoomMedia(params: {
+    livekitConfigured: boolean;
+    livekitUrl: string | null;
+    livekitToken: string | null;
+    roomName: string;
+  }): Promise<void> {
+    const keepMicMuted = this.micMuted;
+    const keepCamMuted = this.camMuted;
+    const keepType = this.lastCallType;
+    const keepUid = this.localUid;
+    const keepName = this.localName;
+    await this.disconnect();
+    await this.connect({
+      ...params,
+      callType: keepType,
+      localUid: keepUid,
+      localName: keepName,
+      initialMicMuted: keepMicMuted,
+      initialCamMuted: keepCamMuted,
+    });
   }
 
   private unbindLkScreenEnded(): void {
@@ -398,18 +517,22 @@ export class FluentraCallEngine {
     }
 
     try {
-      this.localAudioTrack = await createLocalAudioTrack({
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      });
-      await room.localParticipant.publishTrack(this.localAudioTrack);
+      if (!this.micMuted) {
+        this.localAudioTrack = await createLocalAudioTrack({
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        });
+        await room.localParticipant.publishTrack(this.localAudioTrack);
+      } else {
+        await room.localParticipant.setMicrophoneEnabled(false);
+      }
     } catch {
       this.micMuted = true;
       this.callbacks.onError('Microphone permission denied — joined in listen-only audio.');
     }
 
-    if (callType === 'video') {
+    if (callType === 'video' && !this.camMuted) {
       try {
         this.localVideoTrack = await createLocalVideoTrack({
           resolution: VideoPresets.h720.resolution,
@@ -597,10 +720,21 @@ export class FluentraCallEngine {
         audio: { echoCancellation: true, noiseSuppression: true },
         video: callType === 'video' ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false,
       });
+      this.p2pLocalStream.getAudioTracks().forEach((t) => {
+        t.enabled = !this.micMuted;
+      });
+      this.p2pLocalStream.getVideoTracks().forEach((t) => {
+        t.enabled = !this.camMuted;
+      });
+      this.attachAudioAnalyser(this.p2pLocalStream, 'local');
     } catch {
       try {
         this.p2pLocalStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         this.camMuted = true;
+        this.p2pLocalStream.getAudioTracks().forEach((t) => {
+          t.enabled = !this.micMuted;
+        });
+        this.attachAudioAnalyser(this.p2pLocalStream, 'local');
       } catch {
         this.p2pLocalStream = new MediaStream();
         this.micMuted = true;
@@ -616,8 +750,7 @@ export class FluentraCallEngine {
     const ws = new WebSocket(`${proto}//${window.location.host}/api/webrtc-signal`);
     this.p2pWs = ws;
 
-    // Use the trailing random suffix so distinct sessions never collide under the 20-char room cap
-    const cleanCode = roomName.replace(/[^a-zA-Z0-9]/g, '').slice(-20).toUpperCase();
+    const cleanCode = computeWebRtcRoomCode(roomName);
 
     const createPc = () => {
       if (this.p2pPc) return this.p2pPc;
@@ -671,6 +804,7 @@ export class FluentraCallEngine {
           if (!this.p2pRemoteAudioStream.getTrackById(track.id)) {
             this.p2pRemoteAudioStream.addTrack(track);
           }
+          this.attachAudioAnalyser(this.p2pRemoteAudioStream, 'remote');
           this.ensureP2PRemoteAudioPlaying();
         } else if (track.kind === 'video') {
           this.p2pRemoteVideoTracks = this.p2pRemoteVideoTracks.filter(
@@ -866,7 +1000,8 @@ export class FluentraCallEngine {
         identity: this.localUid,
         name: this.localName,
         isLocal: true,
-        isSpeaking: false,
+        isSpeaking: !this.micMuted && this.localAudioLevel > 0.14,
+        audioLevel: !this.micMuted ? this.localAudioLevel : 0,
         audioEnabled: !this.micMuted,
         videoEnabled: hasLocalCam,
         screenSharing: this.screenSharing && Boolean(this.p2pLocalScreenEl),
@@ -894,12 +1029,14 @@ export class FluentraCallEngine {
         true // keep video muted for reliable autoplay; remote/shared audio plays via p2pRemoteAudioEl
       );
 
+      const remoteAudOn = Boolean(this.p2pRemoteAudioStream?.getAudioTracks().some((t) => t.enabled));
       tiles.push({
         identity: 'remote_peer',
         name: this.remotePeerName,
         isLocal: false,
-        isSpeaking: false,
-        audioEnabled: Boolean(this.p2pRemoteAudioStream?.getAudioTracks().some((t) => t.enabled)),
+        isSpeaking: remoteAudOn && this.remoteAudioLevel > 0.14,
+        audioLevel: remoteAudOn ? this.remoteAudioLevel : 0,
+        audioEnabled: remoteAudOn,
         videoEnabled: Boolean(this.p2pRemoteCamStream?.getVideoTracks().some((t) => t.enabled)),
         screenSharing: this.remoteScreenActive && Boolean(this.p2pRemoteScreenEl),
         quality: 'good',
@@ -911,8 +1048,8 @@ export class FluentraCallEngine {
     this.callbacks.onTilesChange(tiles);
   }
 
-  public async toggleMic(): Promise<boolean> {
-    this.micMuted = !this.micMuted;
+  public async setMicMuted(muted: boolean): Promise<boolean> {
+    this.micMuted = muted;
     if (this.mode === 'livekit' && this.room) {
       await this.room.localParticipant.setMicrophoneEnabled(!this.micMuted);
       this.emitLiveKitTiles();
@@ -925,6 +1062,25 @@ export class FluentraCallEngine {
     return !this.micMuted;
   }
 
+  public async setAudioProcessing(opts: { noiseSuppression: boolean; echoCancellation: boolean }): Promise<void> {
+    const tracks: MediaStreamTrack[] = [];
+    if (this.localAudioTrack?.mediaStreamTrack) tracks.push(this.localAudioTrack.mediaStreamTrack);
+    if (this.p2pLocalStream) tracks.push(...this.p2pLocalStream.getAudioTracks());
+    for (const t of tracks) {
+      await t
+        .applyConstraints({
+          noiseSuppression: opts.noiseSuppression,
+          echoCancellation: opts.echoCancellation,
+          autoGainControl: true,
+        })
+        .catch(() => null);
+    }
+  }
+
+  public async toggleMic(): Promise<boolean> {
+    return this.setMicMuted(!this.micMuted);
+  }
+
   public async toggleCamera(): Promise<boolean> {
     this.camMuted = !this.camMuted;
     if (this.mode === 'livekit' && this.room) {
@@ -934,7 +1090,7 @@ export class FluentraCallEngine {
       const vTracks = this.p2pLocalStream.getVideoTracks();
       if (!this.camMuted && vTracks.length === 0) {
         try {
-          const cam = await navigator.mediaDevices.getUserMedia({ video: true });
+          const cam = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } } });
           const track = cam.getVideoTracks()[0];
           if (track) {
             this.p2pLocalStream.addTrack(track);
@@ -1201,6 +1357,7 @@ export class FluentraCallEngine {
   }
 
   public async disconnect(): Promise<void> {
+    this.stopAudioMeter();
     this.unbindLkScreenEnded();
 
     if (this.screenSharing) {
