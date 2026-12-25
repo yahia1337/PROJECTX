@@ -66,6 +66,19 @@ function formatAuthError(err: unknown): string {
   if (raw.includes('auth/too-many-requests')) {
     return 'Too many attempts. Please wait a minute and try again.';
   }
+  if (
+    raw.includes('auth/missing-initial-state') ||
+    raw.toLowerCase().includes('missing initial state') ||
+    raw.toLowerCase().includes('sessionstorage')
+  ) {
+    return 'Your browser blocked temporary Google sign-in storage while switching accounts. Try opening Fluentra directly in Chrome or Safari (outside in-app browsers), allow cookies/storage for this site, or sign in with Email & Password below.';
+  }
+  if (raw.includes('auth/web-storage-unsupported')) {
+    return 'Browser storage is disabled or blocked (such as strict Private/Incognito mode). Enable cookies/storage for this site or use a standard browser window to sign in.';
+  }
+  if (raw.includes('auth/network-request-failed')) {
+    return 'Network error during sign-in. Please check your internet connection and try again.';
+  }
   return 'Unable to complete sign-in right now. Please check your details and try again.';
 }
 

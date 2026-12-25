@@ -445,6 +445,26 @@ const FIREBASE_WEB_API_KEY = loadFirebaseWebApiKey();
 const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
 const FIREBASE_DATABASE_ID = loadFirebaseDatabaseId();
 
+function loadFirebaseAuthProxyHost(): string {
+  const candidates: string[] = [];
+  if (FIREBASE_PROJECT_ID) {
+    candidates.push(`${FIREBASE_PROJECT_ID}.firebaseapp.com`);
+  }
+  try {
+    const raw = readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { authDomain?: string };
+    if (typeof parsed.authDomain === 'string' && parsed.authDomain.trim()) {
+      candidates.unshift(parsed.authDomain.trim());
+    }
+  } catch {
+    // ignore missing config file
+  }
+  const valid = candidates.find((h) => /^[a-z0-9-]+\.firebaseapp\.com$/i.test(h));
+  return valid ? valid.toLowerCase() : '';
+}
+
+const FIREBASE_AUTH_PROXY_HOST = loadFirebaseAuthProxyHost();
+
 // Salted ephemeral client hash so raw IP addresses are never stored in monitoring logs
 const CLIENT_HASH_SALT = randomBytes(16).toString('hex');
 const serverStartTimeMs = Date.now();
@@ -5260,6 +5280,255 @@ function attachWebRtcSignalingWebSocket(httpServer: ReturnType<typeof createServ
     ws.on('error', leaveCurrentRoom);
   });
 }
+
+const FIREBASE_PROXY_ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST', 'OPTIONS']);
+const FIREBASE_PROXY_MAX_BODY_BYTES = 1 * 1024 * 1024;
+const FIREBASE_PROXY_REQ_HEADERS = [
+  'user-agent',
+  'accept',
+  'accept-language',
+  'content-type',
+  'cookie',
+  'origin',
+  'referer',
+  'x-requested-with',
+  'x-client-version',
+  'x-firebase-locale',
+  'x-firebase-gmpid',
+  'access-control-request-method',
+  'access-control-request-headers',
+  'if-none-match',
+  'if-modified-since',
+];
+const FIREBASE_PROXY_SKIP_RES_HEADERS = new Set([
+  'transfer-encoding',
+  'content-encoding',
+  'content-length',
+  'connection',
+  'keep-alive',
+  'host',
+  'set-cookie',
+  'location',
+]);
+
+export function validateFirebaseAuthProxyTarget(
+  rawUrl: string,
+  proxyHost: string
+): URL | null {
+  if (!proxyHost || !/^[a-z0-9-]+\.firebaseapp\.com$/i.test(proxyHost)) return null;
+  if (!rawUrl || !rawUrl.startsWith('/')) return null;
+
+  const qIdx = rawUrl.indexOf('?');
+  const rawPath = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+  if (!rawPath.startsWith('/__/auth/') && !rawPath.startsWith('/__/firebase/')) return null;
+
+  // Decode up to 2 passes to catch double-encoded traversal attempts (%252e%252e, %252f, %255c)
+  let checkPath = rawPath;
+  for (let i = 0; i < 2; i += 1) {
+    let next = '';
+    try {
+      next = decodeURIComponent(checkPath);
+    } catch {
+      return null;
+    }
+    if (
+      next.includes('..') ||
+      next.includes('\\') ||
+      next.includes('\0') ||
+      next.includes('//') ||
+      next.includes('@') ||
+      (!next.startsWith('/__/auth/') && !next.startsWith('/__/firebase/'))
+    ) {
+      return null;
+    }
+    if (next === checkPath) break;
+    checkPath = next;
+  }
+
+  try {
+    const expectedOrigin = `https://${proxyHost.toLowerCase()}`;
+    const target = new URL(rawUrl, expectedOrigin);
+    if (target.origin !== expectedOrigin) return null;
+    if (!target.pathname.startsWith('/__/auth/') && !target.pathname.startsWith('/__/firebase/')) {
+      return null;
+    }
+    return target;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeProxySetCookie(rawCookie: string): string {
+  // Strip Domain attribute so upstream firebaseapp.com cookies become first-party host-only cookies
+  return rawCookie.replace(/;\s*domain=[^;]*/gi, '').trim();
+}
+
+export function rewriteFirebaseAuthLocation(
+  location: string,
+  proxyHost: string,
+  reqOrigin: string
+): string {
+  if (!location || !proxyHost || !reqOrigin) return location;
+  try {
+    const parsed = new URL(location);
+    if (
+      parsed.hostname.toLowerCase() === proxyHost.toLowerCase() &&
+      (parsed.pathname.startsWith('/__/auth/') || parsed.pathname.startsWith('/__/firebase/'))
+    ) {
+      return `${reqOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return location;
+  } catch {
+    // Relative redirect stays on current origin
+    return location;
+  }
+}
+
+function readRawRequestBody(req: Request, maxBytes: number): Promise<Buffer | 'too_large'> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    req.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        settled = true;
+        resolve('too_large');
+        req.destroy();
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
+// Same-origin Firebase Auth handler proxy (enables first-party authDomain on Render/custom domains
+// once VITE_FIREBASE_AUTH_DOMAIN is set and https://<domain>/__/auth/handler is authorized in Google Cloud Console)
+app.use(['/__/auth', '/__/firebase'], async (req: Request, res: Response) => {
+  if (!FIREBASE_AUTH_PROXY_HOST) {
+    res.status(503).json({ error: 'Firebase auth proxy is not configured.' });
+    return;
+  }
+  if (!FIREBASE_PROXY_ALLOWED_METHODS.has(req.method)) {
+    res.setHeader('Allow', Array.from(FIREBASE_PROXY_ALLOWED_METHODS).join(', '));
+    res.status(405).json({ error: 'Method not allowed.' });
+    return;
+  }
+
+  const rawUrl = req.originalUrl || req.url || '';
+  const target = validateFirebaseAuthProxyTarget(rawUrl, FIREBASE_AUTH_PROXY_HOST);
+  if (!target) {
+    res.status(400).json({ error: 'Invalid auth path.' });
+    return;
+  }
+
+  let bodyBuf: Buffer | undefined;
+  if (req.method === 'POST') {
+    const declaredLen = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(declaredLen) && declaredLen > FIREBASE_PROXY_MAX_BODY_BYTES) {
+      res.status(413).json({ error: 'Request payload is too large.' });
+      return;
+    }
+    try {
+      const read = await readRawRequestBody(req, FIREBASE_PROXY_MAX_BODY_BYTES);
+      if (read === 'too_large') {
+        res.status(413).json({ error: 'Request payload is too large.' });
+        return;
+      }
+      bodyBuf = read;
+    } catch {
+      res.status(400).json({ error: 'Unable to read request body.' });
+      return;
+    }
+  }
+
+  const upstreamHeaders: Record<string, string> = {};
+  for (const name of FIREBASE_PROXY_REQ_HEADERS) {
+    const val = req.headers[name];
+    if (typeof val === 'string' && val.length > 0) {
+      upstreamHeaders[name] = val;
+    } else if (Array.isArray(val) && val.length > 0) {
+      upstreamHeaders[name] = val.join(', ');
+    }
+  }
+  if (!upstreamHeaders['user-agent']) {
+    upstreamHeaders['user-agent'] = 'FluentraAuthProxy/1.0';
+  }
+  if (!upstreamHeaders.accept) {
+    upstreamHeaders.accept = '*/*';
+  }
+
+  try {
+    const upstream = await fetch(target.toString(), {
+      method: req.method,
+      redirect: 'manual',
+      headers: upstreamHeaders,
+      ...(bodyBuf && bodyBuf.length > 0 ? { body: new Uint8Array(bodyBuf) } : {}),
+    });
+
+    // Clear app-level CSP so Firebase's own hosted handler/iframe scripts and policies apply cleanly
+    res.removeHeader('Content-Security-Policy');
+    res.status(upstream.status);
+
+    upstream.headers.forEach((value, key) => {
+      if (FIREBASE_PROXY_SKIP_RES_HEADERS.has(key.toLowerCase())) return;
+      res.setHeader(key, value);
+    });
+
+    const location = upstream.headers.get('location');
+    if (location) {
+      const proto =
+        String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+          .split(',')[0]
+          .trim()
+          .toLowerCase() === 'http'
+          ? 'http'
+          : 'https';
+      const rawHost = String(req.headers.host || '')
+        .split(',')[0]
+        .trim();
+      const safeHost = /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(rawHost) ? rawHost : '';
+      const reqOrigin = safeHost ? `${proto}://${safeHost}` : '';
+      res.setHeader(
+        'Location',
+        rewriteFirebaseAuthLocation(location, FIREBASE_AUTH_PROXY_HOST, reqOrigin)
+      );
+    }
+
+    if (target.pathname.startsWith('/__/auth/handler')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+
+    const setCookies =
+      typeof (upstream.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie === 'function'
+        ? (upstream.headers as Headers & { getSetCookie: () => string[] }).getSetCookie()
+        : [];
+    if (setCookies.length > 0) {
+      res.setHeader('Set-Cookie', setCookies.map(sanitizeProxySetCookie));
+    }
+
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.end(buf);
+  } catch {
+    res.status(502).json({ error: 'Unable to reach Firebase authentication handler.' });
+  }
+});
 
 // Mount Vite in dev or static dist in production
 function attachGlobalErrorHandler() {

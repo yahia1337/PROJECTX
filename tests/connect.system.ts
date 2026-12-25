@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { AccessToken } from 'livekit-server-sdk';
@@ -29,7 +30,13 @@ process.env.NODE_ENV = 'test';
 process.env.FLUENTRA_ISOLATED_TEST = '1';
 process.env.FLUENTRA_NO_AUTOSTART = '1';
 
-const { createFluentraHttpServer, resetSecurityStateForTests } = await import('../server.ts');
+const {
+  createFluentraHttpServer,
+  resetSecurityStateForTests,
+  rewriteFirebaseAuthLocation,
+  sanitizeProxySetCookie,
+  validateFirebaseAuthProxyTarget,
+} = await import('../server.ts');
 
 function makeSyntheticJwt(uid: string, email: string, projectId: string): string {
   const nowSec = Math.floor(Date.now() / 1000);
@@ -477,6 +484,92 @@ async function runTests() {
         peerB.close();
         peerOtherRoom.close();
       }
+    });
+
+    await check('Firebase /__/auth proxy validates targets, strips cookie Domain, and rewrites only same-host redirects', () => {
+      const host = 'fluentra-457a1.firebaseapp.com';
+      const okUrl = validateFirebaseAuthProxyTarget('/__/auth/handler?apiKey=test&mode=select', host);
+      assert.equal(okUrl?.toString(), 'https://fluentra-457a1.firebaseapp.com/__/auth/handler?apiKey=test&mode=select');
+
+      // Block open-proxy, traversal, double-encoded traversal, backslash, protocol-relative, and @ tricks
+      assert.equal(validateFirebaseAuthProxyTarget('/__/auth', host), null);
+      assert.equal(validateFirebaseAuthProxyTarget('/__/auth/../secret', host), null);
+      assert.equal(validateFirebaseAuthProxyTarget('/__/auth/..%2Fsecret', host), null);
+      assert.equal(validateFirebaseAuthProxyTarget('/__/auth/%252e%252e%252fsecret', host), null);
+      assert.equal(validateFirebaseAuthProxyTarget('/__/auth/..\\secret', host), null);
+      assert.equal(validateFirebaseAuthProxyTarget('/__/auth//evil.com/x', host), null);
+      assert.equal(validateFirebaseAuthProxyTarget('/__/auth/@evil.com/x', host), null);
+      assert.equal(validateFirebaseAuthProxyTarget('https://evil.com/__/auth/handler', host), null);
+      assert.equal(validateFirebaseAuthProxyTarget('/__/auth/handler', 'evil.com'), null);
+
+      // Strip Domain attribute so cookies become first-party host-only
+      assert.equal(
+        sanitizeProxySetCookie('__session=abc123; Path=/; Domain=fluentra-457a1.firebaseapp.com; Secure; HttpOnly; SameSite=Lax'),
+        '__session=abc123; Path=/; Secure; HttpOnly; SameSite=Lax'
+      );
+
+      // Rewrite only matching firebaseapp.com /__/auth/* redirects; preserve external Google OAuth redirects
+      assert.equal(
+        rewriteFirebaseAuthLocation(
+          'https://fluentra-457a1.firebaseapp.com/__/auth/handler?state=xyz',
+          host,
+          'https://projectx-3-vwsb.onrender.com'
+        ),
+        'https://projectx-3-vwsb.onrender.com/__/auth/handler?state=xyz'
+      );
+      assert.equal(
+        rewriteFirebaseAuthLocation(
+          'https://accounts.google.com/o/oauth2/v2/auth?client_id=123',
+          host,
+          'https://projectx-3-vwsb.onrender.com'
+        ),
+        'https://accounts.google.com/o/oauth2/v2/auth?client_id=123'
+      );
+    });
+
+    await check('Firebase /__/auth HTTP proxy allows GET/POST/OPTIONS, blocks TRACE/DELETE (405) and traversal (400), and caps POST body (413)', async () => {
+      const traceStatus = await new Promise<number>((resolve, reject) => {
+        const req = http.request(`${baseUrl}/__/auth/handler`, { method: 'TRACE' }, (res) => {
+          res.resume();
+          resolve(res.statusCode || 0);
+        });
+        req.on('error', reject);
+        req.end();
+      });
+      assert.equal(traceStatus, 405);
+
+      const badMethod = await fetch(`${baseUrl}/__/auth/handler`, { method: 'DELETE' });
+      assert.equal(badMethod.status, 405);
+      assert.ok(badMethod.headers.get('allow')?.includes('POST'));
+
+      const traversal = await fetch(`${baseUrl}/__/auth/..%2Fsecret`);
+      assert.equal(traversal.status, 400);
+      const doubleEncoded = await fetch(`${baseUrl}/__/auth/%252e%252e%252fsecret`);
+      assert.equal(doubleEncoded.status, 400);
+      const invalidSubpath = await fetch(`${baseUrl}/__/auth`);
+      assert.equal(invalidSubpath.status, 400);
+      const protoRelative = await fetch(`${baseUrl}/__/auth//evil.com`);
+      assert.equal(protoRelative.status, 400);
+
+      const bigPost = await fetch(`${baseUrl}/__/auth/handler`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'x=' + 'a'.repeat(1024 * 1024 + 64),
+      });
+      assert.equal(bigPost.status, 413);
+
+      // Verify GET, POST, and OPTIONS are forwarded (never rejected with 405)
+      const getResp = await fetch(`${baseUrl}/__/auth/handler?audit_check=1`);
+      assert.notEqual(getResp.status, 405);
+      assert.equal(getResp.headers.get('cache-control'), 'no-store');
+      const postResp = await fetch(`${baseUrl}/__/auth/handler`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'state=test',
+      });
+      assert.notEqual(postResp.status, 405);
+      const optResp = await fetch(`${baseUrl}/__/auth/handler`, { method: 'OPTIONS' });
+      assert.notEqual(optResp.status, 405);
     });
   } finally {
     resetConnectCallRegistryForTests();
