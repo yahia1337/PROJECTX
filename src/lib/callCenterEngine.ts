@@ -792,20 +792,29 @@ export class TelephonyRingtoneEngine {
   private isRinging = false;
   private timerId: number | null = null;
 
+  public unlock(): void {
+    try {
+      const AudioContextClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (!this.audioCtx || this.audioCtx.state === 'closed') {
+        this.audioCtx = new AudioContextClass();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume().catch(() => {});
+      }
+    } catch {
+      // ignore unlock errors
+    }
+  }
+
   public startRinging(): void {
     if (this.isRinging) return;
     this.isRinging = true;
 
-    try {
-      const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioContextClass) return;
-      this.audioCtx = new AudioContextClass();
-      if (this.audioCtx.state === 'suspended') {
-        void this.audioCtx.resume();
-      }
-    } catch {
-      return;
-    }
+    this.unlock();
+    if (!this.audioCtx) return;
 
     const ringCycle = () => {
       if (!this.isRinging || !this.audioCtx) return;

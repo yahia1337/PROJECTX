@@ -40,6 +40,31 @@ export interface CallCenterServiceConfig {
 
 export const MAX_DAILY_CALLS = 15;
 
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function readInteractionText(interaction: any): string {
+  if (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) {
+    return interaction.output_text.trim();
+  }
+  const fallback = interaction?.outputs?.[0]?.text;
+  if (typeof fallback === 'string' && fallback.trim()) {
+    return fallback.trim();
+  }
+  return '{}';
+}
+
 // In-memory server-authoritative shift state cache by `${uid}_${dateStr}`
 const shiftCache = new Map<string, CallCenterShiftState>();
 // Active calls by callId
@@ -366,27 +391,32 @@ export function registerCallCenterRoutes(
           speakerName = customer.secondSpeaker.name;
           speakerVoice = customer.secondSpeaker.voice;
         } else {
-          const interaction = await cfg.aiClient.interactions.create({
-            model: cfg.assertAllowedModel('gemini-helium'),
-            input: promptInput,
-            system_instruction: systemInstruction,
-            store: false,
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: {
-                type: 'object',
-                properties: {
-                  reply: { type: 'string' },
-                  currentMood: { type: 'string' },
-                  isDeescalated: { type: 'boolean' },
+          const interaction = await withTimeout(
+            cfg.aiClient.interactions.create({
+              model: cfg.assertAllowedModel('gemini-helium'),
+              input: promptInput,
+              system_instruction: systemInstruction,
+              store: false,
+              generation_config: { thinking_level: 'minimal' },
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: {
+                  type: 'object',
+                  properties: {
+                    reply: { type: 'string' },
+                    currentMood: { type: 'string' },
+                    isDeescalated: { type: 'boolean' },
+                  },
+                  required: ['reply'],
                 },
-                required: ['reply'],
               },
-            },
-          });
+            }),
+            12_000,
+            'Call center turn'
+          );
 
-          const rawOutput = interaction.outputs?.[0]?.text || '{}';
+          const rawOutput = readInteractionText(interaction);
           const parsed = JSON.parse(rawOutput) as { reply?: string; currentMood?: string };
           customerReply =
             parsed.reply?.trim() ||
@@ -507,84 +537,138 @@ Also provide:
 - customerOutcome ("resolved_satisfied", "deescalated_cooperative", "partially_resolved", or "escalated_supervisor")`;
 
       try {
-        const evalInteraction = await cfg.aiClient.interactions.create({
-          model: cfg.assertAllowedModel('gemini-helium'),
-          input: evaluationPrompt,
-          system_instruction:
-            'You are an authoritative, encouraging Customer Care QA Examiner. Output strictly valid JSON.',
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                overallScore: { type: 'number' },
-                cefrLevel: { type: 'string' },
-                readinessRating: { type: 'string' },
-                metrics: {
-                  type: 'object',
-                  properties: {
-                    fluency: { type: 'number' },
-                    grammar: { type: 'number' },
-                    pronunciation: { type: 'number' },
-                    vocabulary: { type: 'number' },
-                    activeListening: { type: 'number' },
-                    empathy: { type: 'number' },
-                    professionalism: { type: 'number' },
-                    problemSolving: { type: 'number' },
-                    conflictResolution: { type: 'number' },
-                    callEfficiency: { type: 'number' },
-                  },
-                  required: [
-                    'fluency',
-                    'grammar',
-                    'pronunciation',
-                    'vocabulary',
-                    'activeListening',
-                    'empathy',
-                    'professionalism',
-                    'problemSolving',
-                    'conflictResolution',
-                    'callEfficiency',
-                  ],
-                },
-                summary: { type: 'string' },
-                strengths: { type: 'array', items: { type: 'string' } },
-                areasToImprove: { type: 'array', items: { type: 'string' } },
-                mistakesAndCorrections: {
-                  type: 'array',
-                  items: {
+        const evalInteraction = await withTimeout(
+          cfg.aiClient.interactions.create({
+            model: cfg.assertAllowedModel('gemini-helium'),
+            input: evaluationPrompt,
+            system_instruction:
+              'You are an authoritative, encouraging Customer Care QA Examiner. Output strictly valid JSON.',
+            store: false,
+            generation_config: { thinking_level: 'low' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  overallScore: { type: 'number' },
+                  cefrLevel: { type: 'string' },
+                  readinessRating: { type: 'string' },
+                  metrics: {
                     type: 'object',
                     properties: {
-                      originalPhrase: { type: 'string' },
-                      betterAlternative: { type: 'string' },
-                      why: { type: 'string' },
+                      fluency: { type: 'number' },
+                      grammar: { type: 'number' },
+                      pronunciation: { type: 'number' },
+                      vocabulary: { type: 'number' },
+                      activeListening: { type: 'number' },
+                      empathy: { type: 'number' },
+                      professionalism: { type: 'number' },
+                      problemSolving: { type: 'number' },
+                      conflictResolution: { type: 'number' },
+                      callEfficiency: { type: 'number' },
                     },
-                    required: ['originalPhrase', 'betterAlternative', 'why'],
+                    required: [
+                      'fluency',
+                      'grammar',
+                      'pronunciation',
+                      'vocabulary',
+                      'activeListening',
+                      'empathy',
+                      'professionalism',
+                      'problemSolving',
+                      'conflictResolution',
+                      'callEfficiency',
+                    ],
                   },
-                },
-                professionalPhrasesRecommended: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      situation: { type: 'string' },
-                      recommendedPhrase: { type: 'string' },
+                  summary: { type: 'string' },
+                  strengths: { type: 'array', items: { type: 'string' } },
+                  areasToImprove: { type: 'array', items: { type: 'string' } },
+                  mistakesAndCorrections: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        originalPhrase: { type: 'string' },
+                        betterAlternative: { type: 'string' },
+                        why: { type: 'string' },
+                      },
+                      required: ['originalPhrase', 'betterAlternative', 'why'],
                     },
-                    required: ['situation', 'recommendedPhrase'],
                   },
+                  professionalPhrasesRecommended: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        situation: { type: 'string' },
+                        recommendedPhrase: { type: 'string' },
+                      },
+                      required: ['situation', 'recommendedPhrase'],
+                    },
+                  },
+                  customerOutcome: { type: 'string' },
                 },
-                customerOutcome: { type: 'string' },
+                required: [
+                  'overallScore',
+                  'cefrLevel',
+                  'readinessRating',
+                  'metrics',
+                  'summary',
+                  'strengths',
+                  'areasToImprove',
+                  'customerOutcome',
+                ],
               },
-              required: ['overallScore', 'metrics', 'summary', 'strengths', 'areasToImprove'],
             },
-          },
-        });
+          }),
+          18_000,
+          'Call center evaluation'
+        );
 
-        const rawJson = evalInteraction.outputs?.[0]?.text || '{}';
-        const evaluation = JSON.parse(rawJson) as CallCenterEvaluation;
-        evaluation.overallScore = Math.max(0, Math.min(100, Math.round(evaluation.overallScore || 75)));
+        const rawJson = readInteractionText(evalInteraction);
+        const parsedEval = JSON.parse(rawJson) as Partial<CallCenterEvaluation>;
+        const allowedOutcomes = new Set<CallCenterEvaluation['customerOutcome']>([
+          'resolved_satisfied',
+          'deescalated_cooperative',
+          'partially_resolved',
+          'escalated_supervisor',
+        ]);
+        const safeOutcome =
+          typeof parsedEval.customerOutcome === 'string' &&
+          allowedOutcomes.has(parsedEval.customerOutcome as CallCenterEvaluation['customerOutcome'])
+            ? (parsedEval.customerOutcome as CallCenterEvaluation['customerOutcome'])
+            : 'deescalated_cooperative';
+        const evaluation: CallCenterEvaluation = {
+          overallScore: Math.max(0, Math.min(100, Math.round(Number(parsedEval.overallScore) || 75))),
+          cefrLevel: parsedEval.cefrLevel || customer.difficulty,
+          readinessRating: parsedEval.readinessRating || 'Developing Customer Care Professional',
+          metrics: parsedEval.metrics ?? {
+            fluency: 75,
+            grammar: 75,
+            pronunciation: 75,
+            vocabulary: 75,
+            activeListening: 75,
+            empathy: 75,
+            professionalism: 75,
+            problemSolving: 75,
+            conflictResolution: 75,
+            callEfficiency: 75,
+          },
+          summary:
+            typeof parsedEval.summary === 'string' && parsedEval.summary.trim()
+              ? parsedEval.summary
+              : 'Call review completed. Keep practicing clear empathy and concrete resolution timelines.',
+          strengths: Array.isArray(parsedEval.strengths) ? parsedEval.strengths : [],
+          areasToImprove: Array.isArray(parsedEval.areasToImprove) ? parsedEval.areasToImprove : [],
+          mistakesAndCorrections: Array.isArray(parsedEval.mistakesAndCorrections)
+            ? parsedEval.mistakesAndCorrections
+            : [],
+          professionalPhrasesRecommended: Array.isArray(parsedEval.professionalPhrasesRecommended)
+            ? parsedEval.professionalPhrasesRecommended
+            : [],
+          customerOutcome: safeOutcome,
+        };
 
         call.evaluation = evaluation;
         call.xpEarned = Math.max(30, Math.round(evaluation.overallScore * 1.5));

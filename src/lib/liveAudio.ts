@@ -203,8 +203,12 @@ export class LiveAudioEngine {
     });
     this.mediaStream = stream;
 
-    // Output context at 24kHz to match Gemini Live native audio output exactly
-    this.outputCtx = new AudioCtx({ sampleRate: OUTPUT_SAMPLE_RATE });
+    // Output context targeting 24kHz (falls back smoothly if mobile browser rejects forced sampleRate)
+    try {
+      this.outputCtx = new AudioCtx({ sampleRate: OUTPUT_SAMPLE_RATE });
+    } catch {
+      this.outputCtx = new AudioCtx();
+    }
     if (this.outputCtx.state === 'suspended') {
       await this.outputCtx.resume();
     }

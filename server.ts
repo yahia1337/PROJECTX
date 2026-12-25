@@ -74,6 +74,15 @@ const ALLOWED_VOICES = new Set([
   'Charon',
   'Fenrir',
 ]);
+
+function normalizeAllowedVoice(rawVoice: string, fallback: string): string {
+  const target = rawVoice.trim().toLowerCase();
+  if (!target) return fallback;
+  for (const allowed of ALLOWED_VOICES) {
+    if (allowed.toLowerCase() === target) return allowed;
+  }
+  return fallback;
+}
 const MAX_DAILY_SPEAKING_SECONDS = 900; // 15-minute default daily limit per student
 const MAX_CONCURRENT_LIVE_SESSIONS = 40;
 let activeLiveSessions = 0;
@@ -1711,22 +1720,35 @@ function createRateLimiter(scope: string, maxRequests: number, windowMs: number)
 
 function extractGeminiError(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED') || msg.includes('403')) {
+  const hasApiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const isApiKeyInvalid =
+    msg.includes('API_KEY_INVALID') ||
+    /api[_\s-]?key.*(not valid|invalid|expired|missing|required)/i.test(msg);
+
+  if (!hasApiKey) {
+    return {
+      status: 503,
+      message: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
+    };
+  }
+  if (isApiKeyInvalid) {
+    console.error('Gemini API key rejected:', msg.slice(0, 240));
     return {
       status: 403,
       message: 'Gemini API access denied. Please verify your API key in the Settings > Secrets panel.',
+    };
+  }
+  if (msg.includes('PERMISSION_DENIED') || msg.includes('403')) {
+    console.error('Gemini permission error:', msg.slice(0, 240));
+    return {
+      status: 403,
+      message: 'AI service access was denied for this request. Please try again or check your Gemini API configuration.',
     };
   }
   if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
     return {
       status: 429,
       message: 'AI usage limit reached. Please wait a moment and try again.',
-    };
-  }
-  if (!process.env.GEMINI_API_KEY) {
-    return {
-      status: 503,
-      message: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
     };
   }
   console.error('Gemini service error:', msg.slice(0, 240));
@@ -1737,7 +1759,7 @@ function extractGeminiError(err: unknown): { status: number; message: string } {
 }
 
 function ensureApiKey(res: Response): boolean {
-  if (!process.env.GEMINI_API_KEY) {
+  if (!process.env.GEMINI_API_KEY?.trim()) {
     res.status(503).json({
       error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
     });
@@ -2029,7 +2051,7 @@ app.get('/api/csrf-token', (req: Request, res: Response) => {
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     ok: true,
-    aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     securityActive: true,
   });
 });
@@ -2094,7 +2116,14 @@ registerCallCenterRoutes(
     assertAllowedModel,
     wrapUntrustedInput,
     sanitizePromptInput,
-    recordSecurityEvent,
+    recordSecurityEvent: (type, severity, ip, route, detail) =>
+      recordSecurityEvent(
+        type as SecurityEventCategory,
+        severity as SecuritySeverity,
+        ip,
+        route,
+        detail
+      ),
     getClientIp,
   },
   {
@@ -3008,7 +3037,7 @@ app.post('/api/coach/tts', aiStandardLimit, requireFirebaseAuth, requireActiveTr
   try {
     const text = sanitizePromptInput(req.body?.text, 800);
     const requestedVoice = sanitizeString(req.body?.voice, 20) || 'Kore';
-    const voice = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'Kore';
+    const voice = normalizeAllowedVoice(requestedVoice, 'Kore');
     const style = sanitizePromptInput(req.body?.style, 120) || 'Warm, natural, articulate English conversation coach';
 
     if (!text) {
@@ -4285,6 +4314,7 @@ function attachLiveCoachWebSocket(httpServer: ReturnType<typeof createServer>) {
       adaptiveFocusHint?: string;
       cameraEnabled?: boolean;
       interviewConfig?: InterviewConfigPayload;
+      callCenterCustomer?: CustomerProfile;
     } | null = null;
     let currentInputTurn = '';
     let currentOutputTurn = '';
@@ -4385,7 +4415,7 @@ function attachLiveCoachWebSocket(httpServer: ReturnType<typeof createServer>) {
       if (type === 'start') {
         if (liveSession || connecting) return;
         const allowTestMockLive = isIsolatedTestMode() && Boolean(activeTestHooks?.verifyToken);
-        if (!process.env.GEMINI_API_KEY && !allowTestMockLive) {
+        if (!process.env.GEMINI_API_KEY?.trim() && !allowTestMockLive) {
           sendJson({
             type: 'error',
             message: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
@@ -4532,7 +4562,7 @@ function attachLiveCoachWebSocket(httpServer: ReturnType<typeof createServer>) {
           ? (msg.callCenterCustomer as CustomerProfile)
           : undefined;
         const requestedVoice = sanitizeString(msg.voice, 24) || (callCenterCustomer?.voice ? callCenterCustomer.voice : 'callirrhoe');
-        const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'callirrhoe';
+        const voiceName = normalizeAllowedVoice(requestedVoice, 'callirrhoe');
 
         const cameraEnabled = Boolean(msg.cameraEnabled);
         const interviewConfig = sanitizeInterviewConfig(msg.interviewConfig) ?? undefined;
@@ -4719,9 +4749,11 @@ function attachLiveCoachWebSocket(httpServer: ReturnType<typeof createServer>) {
 
           // Open naturally in character so the very first second feels lively, witty & unscripted
           const openingLine = sanitizeString(msg.openingLine, 320);
-          const introPrompt = openingLine
-            ? `Jump right into the conversation in character as ${coachName} adapted to CEFR ${cefrLevel}. Riff playfully and naturally off this vibe (don't read it stiffly word-for-word): "${openingLine}" — add a tiny dash of human warmth, spontaneity, or light humor so it immediately feels alive and never boring.`
-            : `Jump right into the conversation naturally as ${coachName} adapted to CEFR ${cefrLevel} with immediate human warmth, light wit, and zero stiffness.`;
+          const introPrompt = callCenterCustomer
+            ? `The customer support agent just picked up your ringing phone call! Immediately speak out loud in character as ${callCenterCustomer.name} (${callCenterCustomer.archetypeLabel}, feeling ${callCenterCustomer.emotionalLabel}). Begin right away with your opening problem: "${callCenterCustomer.openingLine}". Sound like a real human caller on a telephone line — do not act like an AI coach.`
+            : openingLine
+              ? `Jump right into the conversation in character as ${coachName} adapted to CEFR ${cefrLevel}. Riff playfully and naturally off this vibe (don't read it stiffly word-for-word): "${openingLine}" — add a tiny dash of human warmth, spontaneity, or light humor so it immediately feels alive and never boring.`
+              : `Jump right into the conversation naturally as ${coachName} adapted to CEFR ${cefrLevel} with immediate human warmth, light wit, and zero stiffness.`;
           session.sendRealtimeInput({ text: introPrompt });
         } catch (err) {
           connecting = false;

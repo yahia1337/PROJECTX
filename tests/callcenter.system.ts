@@ -6,6 +6,7 @@ import {
   CUSTOMER_ARCHETYPES,
   PROBLEM_CATEGORIES,
   TelephonyRingtoneEngine,
+  type CallCenterCallRecord,
   type CustomerArchetype,
   type ProblemCategory,
 } from '../src/lib/callCenterEngine.ts';

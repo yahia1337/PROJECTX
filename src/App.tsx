@@ -68,6 +68,7 @@ function WorkspaceRouteSkeleton() {
 function FluentraApp() {
   const {
     user,
+    profile,
     authReady,
     platformConfig,
     isTeacher,
@@ -224,13 +225,16 @@ function FluentraApp() {
                   onClearInitialLesson={() => setPendingLessonId(null)}
                 />
               )}
-              {safeView === 'coach' && <SpeakingCoach onNavigateTab={handleNavigate} />}
+              {safeView === 'coach' && (
+                <SpeakingCoach onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)} />
+              )}
               {safeView === 'callcenter' && (
                 <CallCenterTerminal
+                  userId={user?.uid}
                   userCefrLevel={profile?.cefrLevel}
-                  userTimezone={profile?.timezone}
+                  userTimezone={profile?.timezone?.preferred || profile?.timezone?.detected}
                   userName={profile?.displayName}
-                  onNavigateTab={handleNavigate}
+                  onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)}
                 />
               )}
               {safeView === 'connect' && <ConnectHub />}
