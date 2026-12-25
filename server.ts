@@ -41,25 +41,75 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Shared Gemini client using Interactions API
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+// Server-only Gemini API key reader: trims whitespace & accidental wrapping quotes (common in Render/cloud env pastes)
+function sanitizeEnvSecret(raw: string | undefined): string {
+  if (!raw) return '';
+  let trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function getGeminiApiKey(): string {
+  const key = sanitizeEnvSecret(process.env.GEMINI_API_KEY);
+  if (!key) return '';
+  const upper = key.toUpperCase();
+  if (
+    upper === 'MY_GEMINI_API_KEY' ||
+    upper === 'YOUR_GEMINI_API_KEY' ||
+    upper === 'REPLACE_ME' ||
+    upper === 'CHANGEME'
+  ) {
+    return '';
+  }
+  return key;
+}
+
+function isGeminiConfigured(): boolean {
+  return getGeminiApiKey().length > 0;
+}
+
+let cachedGeminiKey = getGeminiApiKey();
+let ai = new GoogleGenAI({
+  apiKey: cachedGeminiKey,
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
-
 // Dedicated audio client (v1beta required for gemini-3.8-flash-lite-tts & gemini-3.5-transcribe)
-const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+let audioAi = new GoogleGenAI({
+  apiKey: cachedGeminiKey,
+  apiVersion: 'v1beta',
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+// Dedicated Live API client (v1beta required for BidiGenerateContent / gemini-4-live)
+let liveAi = new GoogleGenAI({
+  apiKey: cachedGeminiKey,
   apiVersion: 'v1beta',
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
-// Dedicated Live API client (v1beta required for BidiGenerateContent / gemini-4-live)
-const liveAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+function refreshGeminiClientsIfNeeded(): void {
+  const currentKey = getGeminiApiKey();
+  if (currentKey === cachedGeminiKey) return;
+  cachedGeminiKey = currentKey;
+  ai = new GoogleGenAI({
+    apiKey: cachedGeminiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  audioAi = new GoogleGenAI({
+    apiKey: cachedGeminiKey,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  liveAi = new GoogleGenAI({
+    apiKey: cachedGeminiKey,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
 
 const ALLOWED_CEFR = new Set(['A1', 'A2', 'B1', 'B2', 'C1']);
 const ALLOWED_STYLES = new Set(['relaxed', 'balanced', 'focused']);
@@ -978,12 +1028,13 @@ function isAllowedOrigin(req: Request | IncomingMessage, requireOriginInProd = f
   const normalizedOrigin = originUrl.origin.toLowerCase();
   if (EXTRA_ALLOWED_ORIGINS.has(normalizedOrigin)) return true;
 
-  const appUrl = process.env.APP_URL?.trim();
-  if (appUrl) {
+  const trustedEnvUrls = [process.env.APP_URL?.trim(), process.env.RENDER_EXTERNAL_URL?.trim()];
+  for (const envUrl of trustedEnvUrls) {
+    if (!envUrl) continue;
     try {
-      if (new URL(appUrl).origin.toLowerCase() === normalizedOrigin) return true;
+      if (new URL(envUrl).origin.toLowerCase() === normalizedOrigin) return true;
     } catch {
-      // ignore invalid APP_URL
+      // ignore invalid URL
     }
   }
 
@@ -1718,50 +1769,142 @@ function createRateLimiter(scope: string, maxRequests: number, windowMs: number)
   };
 }
 
-function extractGeminiError(err: unknown): { status: number; message: string } {
-  const msg = err instanceof Error ? err.message : String(err);
-  const hasApiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const isApiKeyInvalid =
-    msg.includes('API_KEY_INVALID') ||
-    /api[_\s-]?key.*(not valid|invalid|expired|missing|required)/i.test(msg);
+type GeminiErrorCode =
+  | 'AI_KEY_MISSING'
+  | 'AI_KEY_INVALID'
+  | 'AI_QUOTA_EXCEEDED'
+  | 'AI_AUTH_ERROR'
+  | 'AI_MODEL_UNAVAILABLE'
+  | 'AI_TIMEOUT'
+  | 'AI_NETWORK_ERROR'
+  | 'AI_MALFORMED_REQUEST'
+  | 'AI_SERVICE_UNAVAILABLE';
+
+function redactSecretFromLog(raw: string): string {
+  return raw
+    .replace(/AIza[0-9A-Za-z\-_]{12,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .slice(0, 260);
+}
+
+function extractGeminiError(err: unknown): { status: number; code: GeminiErrorCode; message: string } {
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const safeLogMsg = redactSecretFromLog(rawMsg);
+  const errName = err instanceof Error ? err.name : '';
+  const hasApiKey = isGeminiConfigured();
 
   if (!hasApiKey) {
+    console.error('[gemini] AI_KEY_MISSING: GEMINI_API_KEY is not configured on the server.');
     return {
       status: 503,
-      message: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
+      code: 'AI_KEY_MISSING',
+      message: 'AI Speaking Coach is temporarily unavailable due to a server configuration issue. Please try again later.',
     };
   }
+
+  const isApiKeyInvalid =
+    rawMsg.includes('API_KEY_INVALID') ||
+    /api[_\s-]?key.*(not valid|invalid|expired|missing|required|revoked|suspended)/i.test(rawMsg);
   if (isApiKeyInvalid) {
-    console.error('Gemini API key rejected:', msg.slice(0, 240));
+    console.error('[gemini] AI_KEY_INVALID:', safeLogMsg);
     return {
-      status: 403,
-      message: 'Gemini API access denied. Please verify your API key in the Settings > Secrets panel.',
+      status: 503,
+      code: 'AI_KEY_INVALID',
+      message: 'AI Speaking Coach is temporarily unavailable due to a service configuration issue. Please try again later.',
     };
   }
-  if (msg.includes('PERMISSION_DENIED') || msg.includes('403')) {
-    console.error('Gemini permission error:', msg.slice(0, 240));
-    return {
-      status: 403,
-      message: 'AI service access was denied for this request. Please try again or check your Gemini API configuration.',
-    };
-  }
-  if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
+
+  if (
+    rawMsg.includes('RESOURCE_EXHAUSTED') ||
+    /\b429\b/.test(rawMsg) ||
+    /quota|rate[_\s-]?limit|too many requests/i.test(rawMsg)
+  ) {
+    console.warn('[gemini] AI_QUOTA_EXCEEDED:', safeLogMsg);
     return {
       status: 429,
-      message: 'AI usage limit reached. Please wait a moment and try again.',
+      code: 'AI_QUOTA_EXCEEDED',
+      message: 'AI Speaking Coach is busy right now due to high demand. Please wait a moment and try again.',
     };
   }
-  console.error('Gemini service error:', msg.slice(0, 240));
+
+  if (
+    errName === 'AbortError' ||
+    /ETIMEDOUT|DEADLINE_EXCEEDED|timed?\s*out|timeout|504/i.test(rawMsg)
+  ) {
+    console.warn('[gemini] AI_TIMEOUT:', safeLogMsg);
+    return {
+      status: 504,
+      code: 'AI_TIMEOUT',
+      message: 'The AI coach took too long to respond. Please check your connection and try again.',
+    };
+  }
+
+  if (
+    /ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|network\s*error|socket hang up/i.test(
+      rawMsg
+    )
+  ) {
+    console.warn('[gemini] AI_NETWORK_ERROR:', safeLogMsg);
+    return {
+      status: 502,
+      code: 'AI_NETWORK_ERROR',
+      message: 'Could not reach the AI service right now. Please check your internet connection and try again.',
+    };
+  }
+
+  if (
+    rawMsg.includes('NOT_FOUND') ||
+    /\b404\b/.test(rawMsg) ||
+    /\bUNAVAILABLE\b|\b503\b|model.*(not found|unavailable|overloaded|not supported)|overloaded/i.test(
+      rawMsg
+    )
+  ) {
+    console.error('[gemini] AI_MODEL_UNAVAILABLE:', safeLogMsg);
+    return {
+      status: 503,
+      code: 'AI_MODEL_UNAVAILABLE',
+      message: 'The AI coach model is temporarily unavailable. Please try again in a moment.',
+    };
+  }
+
+  if (
+    rawMsg.includes('PERMISSION_DENIED') ||
+    rawMsg.includes('UNAUTHENTICATED') ||
+    /\b401\b/.test(rawMsg) ||
+    /\b403\b/.test(rawMsg)
+  ) {
+    console.error('[gemini] AI_AUTH_ERROR:', safeLogMsg);
+    return {
+      status: 403,
+      code: 'AI_AUTH_ERROR',
+      message: 'AI Speaking Coach could not authorize this request. Please try again shortly.',
+    };
+  }
+
+  if (rawMsg.includes('INVALID_ARGUMENT') || /\b400\b/.test(rawMsg)) {
+    console.warn('[gemini] AI_MALFORMED_REQUEST:', safeLogMsg);
+    return {
+      status: 400,
+      code: 'AI_MALFORMED_REQUEST',
+      message: 'That request could not be processed. Please try again.',
+    };
+  }
+
+  console.error('[gemini] AI_SERVICE_UNAVAILABLE:', safeLogMsg);
   return {
     status: 500,
-    message: 'AI service is temporarily unavailable. Please try again shortly.',
+    code: 'AI_SERVICE_UNAVAILABLE',
+    message: 'AI Speaking Coach is temporarily unavailable. Please try again shortly.',
   };
 }
 
 function ensureApiKey(res: Response): boolean {
-  if (!process.env.GEMINI_API_KEY?.trim()) {
+  refreshGeminiClientsIfNeeded();
+  if (!isGeminiConfigured()) {
+    console.error('[gemini] Blocked AI request: GEMINI_API_KEY is not configured in server environment.');
     res.status(503).json({
-      error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
+      code: 'AI_KEY_MISSING',
+      error: 'AI Speaking Coach is temporarily unavailable due to a server configuration issue. Please try again later.',
     });
     return false;
   }
@@ -1772,9 +1915,10 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
-// Stage 1: Secure Access (HTTPS enforcement + HSTS + hardened headers; iframe-safe for AI Studio)
+// Stage 1: Secure Access (HTTPS enforcement + HSTS + hardened headers; iframe-safe for AI Studio & Render)
 app.use((req: Request, res: Response, next: NextFunction) => {
-  if (isProduction && req.headers['x-forwarded-proto'] === 'http' && req.headers.host) {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (isProduction && forwardedProto === 'http' && req.headers.host) {
     res.redirect(301, `https://${req.headers.host}${req.originalUrl}`);
     return;
   }
@@ -2049,9 +2193,12 @@ app.get('/api/csrf-token', (req: Request, res: Response) => {
 
 // Public safe health check (never exposes internal metrics or secrets)
 app.get('/api/health', (_req: Request, res: Response) => {
+  const aiConfigured = isGeminiConfigured();
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
-    aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    aiConfigured,
+    aiStatus: aiConfigured ? 'ready' : 'missing_config',
     securityActive: true,
   });
 });
@@ -2112,7 +2259,12 @@ registerCallCenterRoutes(
   {
     firebaseProjectId: FIREBASE_PROJECT_ID,
     firebaseDatabaseId: FIREBASE_DATABASE_ID,
-    aiClient: ai,
+    aiClient: {
+      get interactions() {
+        refreshGeminiClientsIfNeeded();
+        return ai.interactions;
+      },
+    },
     assertAllowedModel,
     wrapUntrustedInput,
     sanitizePromptInput,
@@ -2195,7 +2347,7 @@ app.get('/api/admin/security-status', adminRateLimit, requireAdminAuth, (_req: A
         id: 8,
         name: 'Secure AI Layer',
         detail: 'Server-only Gemini key, model allowlist, prompt-injection firewall, and leak scrubbing active',
-        active: Boolean(process.env.GEMINI_API_KEY),
+        active: isGeminiConfigured(),
       },
     ],
     threats24h: getThreatsSummary24h(),
@@ -4415,10 +4567,13 @@ function attachLiveCoachWebSocket(httpServer: ReturnType<typeof createServer>) {
       if (type === 'start') {
         if (liveSession || connecting) return;
         const allowTestMockLive = isIsolatedTestMode() && Boolean(activeTestHooks?.verifyToken);
-        if (!process.env.GEMINI_API_KEY?.trim() && !allowTestMockLive) {
+        refreshGeminiClientsIfNeeded();
+        if (!isGeminiConfigured() && !allowTestMockLive) {
+          console.error('[gemini] Blocked live WS start: GEMINI_API_KEY is not configured in server environment.');
           sendJson({
             type: 'error',
-            message: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
+            code: 'AI_KEY_MISSING',
+            message: 'AI Speaking Coach is temporarily unavailable due to a server configuration issue. Please try again later.',
           });
           cleanup(true);
           return;
@@ -4758,7 +4913,7 @@ function attachLiveCoachWebSocket(httpServer: ReturnType<typeof createServer>) {
         } catch (err) {
           connecting = false;
           const info = extractGeminiError(err);
-          sendJson({ type: 'error', message: info.message });
+          sendJson({ type: 'error', code: info.code, message: info.message });
           cleanup(true);
         }
         return;
@@ -5160,8 +5315,26 @@ export function createFluentraHttpServer(testHooks?: IsolatedTestHooks) {
   return { app, httpServer };
 }
 
+function validateStartupConfig(): void {
+  const aiConfigured = isGeminiConfigured();
+  const hasAppUrl = Boolean(process.env.APP_URL?.trim());
+  const hasRenderUrl = Boolean(process.env.RENDER_EXTERNAL_URL?.trim());
+  console.log(
+    `[startup] mode=${isProduction ? 'production' : 'development'} port=${PORT} aiConfigured=${aiConfigured} appUrl=${hasAppUrl} renderUrl=${hasRenderUrl}`
+  );
+  if (!aiConfigured) {
+    const rawPresent = Boolean(process.env.GEMINI_API_KEY?.trim());
+    console.warn(
+      rawPresent
+        ? '[startup] WARNING: GEMINI_API_KEY is set to a placeholder value. Replace it with a valid key in your server environment variables.'
+        : '[startup] WARNING: GEMINI_API_KEY is not set in server environment variables. AI Speaking Coach and Call Center routes will return 503 until configured.'
+    );
+  }
+}
+
 // Mount Vite in dev or static dist in production
 async function startServer() {
+  validateStartupConfig();
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -5171,8 +5344,17 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

@@ -618,8 +618,16 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
             ...(isInterviewActive ? { interviewConfig: activeInterview } : {}),
           }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Could not generate session summary.');
+        const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+        if (!res.ok) {
+          const fallbackMsg =
+            res.status === 504
+              ? 'The AI coach took too long to generate your summary. Please try again.'
+              : res.status === 502 || res.status === 503
+                ? 'AI Speaking Coach is temporarily unavailable. Please try again shortly.'
+                : 'Could not generate session summary.';
+          throw new Error(typeof data.error === 'string' ? data.error : fallbackMsg);
+        }
         if (data.usage) {
           void logAiUsage('coach_summary', data.usage.model, data.usage.estimatedTokens);
         }
@@ -1117,6 +1125,10 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         );
       },
       onError: (message) => {
+        if (connectTimeoutRef.current !== null) {
+          window.clearTimeout(connectTimeoutRef.current);
+          connectTimeoutRef.current = null;
+        }
         if (!isEndingRef.current) {
           sound.playError();
           setError(message);
@@ -1128,9 +1140,18 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         }
       },
       onClosed: () => {
+        if (connectTimeoutRef.current !== null) {
+          window.clearTimeout(connectTimeoutRef.current);
+          connectTimeoutRef.current = null;
+        }
         if (!isEndingRef.current && phaseRef.current === 'connecting') {
+          stopAllHardware();
           setPhase('lobby');
           setOrbState('idle');
+          setError((prev) =>
+            prev ||
+            `Live connection to ${selectedCoach.name} closed before starting. Please check your connection and try again.`
+          );
         }
       },
     });

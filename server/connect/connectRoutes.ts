@@ -1049,9 +1049,23 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
         return;
       }
 
-      const geminiKey = process.env.GEMINI_API_KEY?.trim();
-      if (!geminiKey) {
-        res.status(503).json({ error: 'AI Coach analysis is temporarily unavailable.' });
+      const rawKey = process.env.GEMINI_API_KEY?.trim() || '';
+      const geminiKey =
+        ((rawKey.startsWith('"') && rawKey.endsWith('"')) ||
+          (rawKey.startsWith("'") && rawKey.endsWith("'"))) &&
+        rawKey.length >= 2
+          ? rawKey.slice(1, -1).trim()
+          : rawKey;
+      if (
+        !geminiKey ||
+        ['MY_GEMINI_API_KEY', 'YOUR_GEMINI_API_KEY', 'REPLACE_ME', 'CHANGEME'].includes(
+          geminiKey.toUpperCase()
+        )
+      ) {
+        res.status(503).json({
+          code: 'AI_KEY_MISSING',
+          error: 'AI Coach analysis is temporarily unavailable.',
+        });
         return;
       }
 
@@ -1060,7 +1074,10 @@ export function registerConnectRoutes(opts: RegisterConnectRoutesOptions): void 
       const topic = sanitizeText(body.topic, 120) || 'Conversation practice';
 
       try {
-        const ai = new GoogleGenAI({ apiKey: geminiKey });
+        const ai = new GoogleGenAI({
+          apiKey: geminiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
         const prompt = `You are Fluentra's supportive English Coach reviewing a peer speaking session (${cefrLevel}, topic: ${topic}).
 All speakers explicitly consented to this learning review.
 Analyze the transcript below and output strict JSON with:
