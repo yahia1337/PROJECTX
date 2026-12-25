@@ -25,6 +25,14 @@ import {
   friendshipDocId,
   isValidUsernameFormat,
 } from '../src/lib/connectHelpers.ts';
+import {
+  consumePendingOAuthReturn,
+  decideGoogleAuthStrategy,
+  formatFirebaseAuthError,
+  sanitizeOAuthReturnPath,
+  savePendingOAuthReturn,
+  shouldFallbackToRedirectOnPopupError,
+} from '../src/lib/googleAuthFlow.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.FLUENTRA_ISOLATED_TEST = '1';
@@ -558,10 +566,16 @@ async function runTests() {
       });
       assert.equal(bigPost.status, 413);
 
-      // Verify GET, POST, and OPTIONS are forwarded (never rejected with 405)
+      // Verify GET, POST, and OPTIONS are forwarded (never rejected with 405),
+      // Cache-Control is private, no-store, and COOP is omitted on /__/auth/* so popups keep window.opener
       const getResp = await fetch(`${baseUrl}/__/auth/handler?audit_check=1`);
       assert.notEqual(getResp.status, 405);
-      assert.equal(getResp.headers.get('cache-control'), 'no-store');
+      assert.equal(getResp.headers.get('cache-control'), 'private, no-store');
+      assert.equal(getResp.headers.get('cross-origin-opener-policy'), null);
+
+      const appTimeResp = await fetch(`${baseUrl}/api/time`);
+      assert.equal(appTimeResp.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
+
       const postResp = await fetch(`${baseUrl}/__/auth/handler`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -570,6 +584,136 @@ async function runTests() {
       assert.notEqual(postResp.status, 405);
       const optResp = await fetch(`${baseUrl}/__/auth/handler`, { method: 'OPTIONS' });
       assert.notEqual(optResp.status, 405);
+    });
+
+    await check('Google Auth flow chooses popup on desktop/iframe, redirect on mobile browsers, and safely handles fallbacks, return URLs, and error codes', () => {
+      // Desktop Chrome & Edge -> popup
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+          isStandalone: false,
+          inIframe: false,
+          maxTouchPoints: 0,
+        }),
+        'popup'
+      );
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+          isStandalone: false,
+          inIframe: false,
+          maxTouchPoints: 0,
+        }),
+        'popup'
+      );
+
+      // Android Chrome, iOS Safari, iPadOS Safari, standalone PWA, in-app WebViews -> redirect
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+          isStandalone: false,
+          inIframe: false,
+          maxTouchPoints: 5,
+        }),
+        'redirect'
+      );
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+          isStandalone: false,
+          inIframe: false,
+          maxTouchPoints: 5,
+        }),
+        'redirect'
+      );
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15',
+          isStandalone: false,
+          inIframe: false,
+          maxTouchPoints: 5,
+        }),
+        'redirect'
+      );
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 Instagram',
+          isStandalone: true,
+          inIframe: false,
+          maxTouchPoints: 5,
+        }),
+        'redirect'
+      );
+
+      // Inside embedded iframe -> always popup (accounts.google.com sends X-Frame-Options: DENY)
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1',
+          isStandalone: false,
+          inIframe: true,
+          maxTouchPoints: 5,
+        }),
+        'popup'
+      );
+
+      // Fallback rules: redirect on popup-blocked / unsupported outside iframe, never on manual close or cancel
+      assert.equal(shouldFallbackToRedirectOnPopupError('auth/popup-blocked', { inIframe: false }), true);
+      assert.equal(
+        shouldFallbackToRedirectOnPopupError('auth/operation-not-supported-in-this-environment', { inIframe: false }),
+        true
+      );
+      assert.equal(shouldFallbackToRedirectOnPopupError('auth/popup-blocked', { inIframe: true }), false);
+      assert.equal(shouldFallbackToRedirectOnPopupError('auth/popup-closed-by-user', { inIframe: false }), false);
+      assert.equal(shouldFallbackToRedirectOnPopupError('auth/cancelled-popup-request', { inIframe: false }), false);
+      assert.equal(shouldFallbackToRedirectOnPopupError('auth/unauthorized-domain', { inIframe: false }), false);
+
+      // Pending return path sanitization, storage roundtrip, one-time consumption & TTL
+      assert.equal(sanitizeOAuthReturnPath('/dashboard?tab=coach#top'), '/dashboard?tab=coach#top');
+      assert.equal(sanitizeOAuthReturnPath('//evil.com/phish'), '/');
+      assert.equal(sanitizeOAuthReturnPath('https://evil.com'), '/');
+
+      const store = new Map<string, string>();
+      const memStorage = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      };
+      savePendingOAuthReturn(memStorage, '/?invite=123', 1_000_000);
+      const restored = consumePendingOAuthReturn(memStorage, 1_005_000);
+      assert.equal(restored?.returnPath, '/?invite=123');
+      assert.equal(restored?.returnToWorkspace, true);
+      assert.equal(consumePendingOAuthReturn(memStorage, 1_005_001), null);
+      savePendingOAuthReturn(memStorage, '/expired', 1_000_000);
+      assert.equal(consumePendingOAuthReturn(memStorage, 2_000_000), null);
+
+      // User-safe messages for all required error codes
+      const ctx = {
+        projectId: 'fluentra-457a1',
+        authDomain: 'projectx-4-ixp5.onrender.com',
+        hostname: 'projectx-4-ixp5.onrender.com',
+      };
+      const expectedCodes = [
+        'auth/popup-closed-by-user',
+        'auth/popup-blocked',
+        'auth/cancelled-popup-request',
+        'auth/unauthorized-domain',
+        'auth/operation-not-allowed',
+        'auth/invalid-credential',
+        'auth/network-request-failed',
+        'auth/redirect-cancelled-by-user',
+        'auth/missing-initial-state',
+        'auth/web-storage-unsupported',
+      ];
+      for (const code of expectedCodes) {
+        const msg = formatFirebaseAuthError({ code, message: `Firebase: Error (${code}). Stack: internal` }, ctx);
+        assert.ok(msg.length > 15, `Expected friendly message for ${code}`);
+        assert.ok(!msg.includes('Stack:'), `Must not leak stack trace for ${code}`);
+        assert.ok(!msg.includes('AIzaSy'), `Must not leak API key for ${code}`);
+      }
     });
   } finally {
     resetConnectCallRegistryForTests();

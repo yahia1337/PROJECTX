@@ -8,16 +8,20 @@ import {
   useState,
 } from 'react';
 import {
+  browserPopupRedirectResolver,
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   User,
+  UserCredential,
 } from 'firebase/auth';
 import {
   doc,
@@ -35,6 +39,16 @@ import {
   OperationType,
   todayDateString,
 } from '../lib/firebase';
+import {
+  clearPendingOAuthReturn,
+  consumePendingOAuthReturn,
+  decideGoogleAuthStrategy,
+  detectGoogleAuthEnvironment,
+  extractFirebaseErrorCode,
+  PendingOAuthReturnState,
+  savePendingOAuthReturn,
+  shouldFallbackToRedirectOnPopupError,
+} from '../lib/googleAuthFlow';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   CefrLevel,
@@ -79,6 +93,16 @@ export interface ServerSubscriptionSnapshot {
   serverNowMs?: number;
 }
 
+export type GoogleSignInOutcome = { method: 'popup' | 'redirect' };
+
+let sharedRedirectResultPromise: Promise<UserCredential | null> | null = null;
+function getSharedRedirectResult(): Promise<UserCredential | null> {
+  if (!sharedRedirectResultPromise) {
+    sharedRedirectResultPromise = getRedirectResult(auth, browserPopupRedirectResolver);
+  }
+  return sharedRedirectResultPromise;
+}
+
 interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
@@ -95,7 +119,11 @@ interface AuthContextValue {
   trialNotifications: TrialNotificationItem[];
   entitlements: SubscriptionEntitlements | null;
   billingPeriodEnd: string | null;
-  signInGoogle: () => Promise<void>;
+  redirectAuthError: unknown | null;
+  pendingOAuthReturn: PendingOAuthReturnState | null;
+  clearRedirectAuthError: () => void;
+  consumeOAuthReturn: () => PendingOAuthReturnState | null;
+  signInGoogle: () => Promise<GoogleSignInOutcome>;
   signInEmail: (email: string, password: string) => Promise<void>;
   registerEmail: (name: string, email: string, password: string, level: CefrLevel) => Promise<void>;
   sendResetEmail: (email: string) => Promise<void>;
@@ -460,6 +488,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   });
 
+  const [redirectAuthError, setRedirectAuthError] = useState<unknown | null>(null);
+  const [pendingOAuthReturn, setPendingOAuthReturn] = useState<PendingOAuthReturnState | null>(null);
   const profileRef = useRef<UserProfile | null>(null);
   const remoteDocExistsRef = useRef<boolean>(false);
   const serverOffsetRef = useRef<number>(0);
@@ -467,6 +497,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const expiringTrialRef = useRef<boolean>(false);
   const authActivationSourceRef = useRef<TrialActivationSource>('auth_login');
   const dismissedNotifIdsRef = useRef<Set<string>>(dismissedNotifIds);
+  const googleSignInInFlightRef = useRef<Promise<GoogleSignInOutcome> | null>(null);
 
   useEffect(() => {
     dismissedNotifIdsRef.current = dismissedNotifIds;
@@ -902,11 +933,67 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .catch(() => null);
       }
     };
+    let cancelled = false;
+    let redirectSettled = false;
+    let initialAuthSeen = false;
+    let hasCapturedRedirectUser = false;
+
+    const maybeMarkReady = () => {
+      if (!cancelled && redirectSettled && initialAuthSeen) {
+        setAuthReady(true);
+      }
+    };
+
+    const onPageShow = (ev: PageTransitionEvent) => {
+      if (ev.persisted) {
+        googleSignInInFlightRef.current = null;
+      }
+    };
+
     window.addEventListener('online', onReconnectOrFocus);
     document.addEventListener('visibilitychange', onReconnectOrFocus);
+    window.addEventListener('pageshow', onPageShow);
+
+    void getSharedRedirectResult()
+      .then((cred) => {
+        if (cancelled) return;
+        const storedReturn = consumePendingOAuthReturn(
+          typeof window !== 'undefined' ? window.sessionStorage : null
+        );
+        if (cred?.user) {
+          hasCapturedRedirectUser = true;
+          authActivationSourceRef.current = 'google_login';
+          setRedirectAuthError(null);
+          setPendingOAuthReturn(
+            storedReturn || {
+              returnPath: '/',
+              returnToWorkspace: true,
+              ts: Date.now(),
+            }
+          );
+        } else if (storedReturn && auth.currentUser) {
+          setPendingOAuthReturn(storedReturn);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        clearPendingOAuthReturn(
+          typeof window !== 'undefined' ? window.sessionStorage : null
+        );
+        setRedirectAuthError(err);
+      })
+      .finally(() => {
+        redirectSettled = true;
+        maybeMarkReady();
+      });
+
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      if (cancelled) return;
       setUser(nextUser);
       if (nextUser) {
+        if (hasCapturedRedirectUser) {
+          authActivationSourceRef.current = 'google_login';
+        }
         await Promise.all([loadProfileAndRoles(nextUser), syncServerTime()]);
       } else {
         remoteDocExistsRef.current = false;
@@ -918,19 +1005,89 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setEntitlements(null);
         setBillingPeriodEnd(null);
       }
-      setAuthReady(true);
+      initialAuthSeen = true;
+      maybeMarkReady();
     });
     return () => {
+      cancelled = true;
       window.clearInterval(resyncTimer);
       window.removeEventListener('online', onReconnectOrFocus);
       document.removeEventListener('visibilitychange', onReconnectOrFocus);
+      window.removeEventListener('pageshow', onPageShow);
       unsubscribe();
     };
   }, [applyServerSnapshot, loadProfileAndRoles, refreshPlatformConfig, syncServerTime, updateProfileState]);
 
-  const signInGoogle = useCallback(async () => {
-    authActivationSourceRef.current = 'google_login';
-    await signInWithPopup(auth, googleProvider);
+  const clearRedirectAuthError = useCallback(() => {
+    setRedirectAuthError(null);
+  }, []);
+
+  const consumeOAuthReturn = useCallback((): PendingOAuthReturnState | null => {
+    const current = pendingOAuthReturn;
+    if (current) {
+      setPendingOAuthReturn(null);
+    }
+    return current;
+  }, [pendingOAuthReturn]);
+
+  const signInGoogle = useCallback(async (): Promise<GoogleSignInOutcome> => {
+    if (googleSignInInFlightRef.current) {
+      return googleSignInInFlightRef.current;
+    }
+
+    const run = (async (): Promise<GoogleSignInOutcome> => {
+      authActivationSourceRef.current = 'google_login';
+      setRedirectAuthError(null);
+      // Always prompt Google account selection so students can switch Google accounts cleanly
+      googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+      const env = detectGoogleAuthEnvironment();
+      const strategy = decideGoogleAuthStrategy(env);
+      const currentRelativeUrl =
+        typeof window !== 'undefined'
+          ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+          : '/';
+      const storage = typeof window !== 'undefined' ? window.sessionStorage : null;
+
+      if (strategy === 'redirect') {
+        savePendingOAuthReturn(storage, currentRelativeUrl);
+        try {
+          await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
+          return { method: 'redirect' };
+        } catch (err) {
+          clearPendingOAuthReturn(storage);
+          throw err;
+        }
+      }
+
+      try {
+        await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+        clearPendingOAuthReturn(storage);
+        return { method: 'popup' };
+      } catch (popupErr) {
+        const code = extractFirebaseErrorCode(popupErr);
+        if (shouldFallbackToRedirectOnPopupError(code, { inIframe: Boolean(env.inIframe) })) {
+          savePendingOAuthReturn(storage, currentRelativeUrl);
+          try {
+            await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
+            return { method: 'redirect' };
+          } catch (redirectErr) {
+            clearPendingOAuthReturn(storage);
+            throw redirectErr;
+          }
+        }
+        throw popupErr;
+      }
+    })();
+
+    googleSignInInFlightRef.current = run;
+    try {
+      return await run;
+    } finally {
+      if (googleSignInInFlightRef.current === run) {
+        googleSignInInFlightRef.current = null;
+      }
+    }
   }, []);
 
   const signInEmail = useCallback(async (email: string, password: string) => {
@@ -1407,6 +1564,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         trialNotifications,
         entitlements,
         billingPeriodEnd,
+        redirectAuthError,
+        pendingOAuthReturn,
+        clearRedirectAuthError,
+        consumeOAuthReturn,
         signInGoogle,
         signInEmail,
         registerEmail,

@@ -1951,8 +1951,15 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     'microphone=(self), camera=(self), display-capture=(self), fullscreen=(self), geolocation=(), payment=(), usb=()'
   );
   res.setHeader('X-DNS-Prefetch-Control', 'off');
-  // Keep Google Sign-In popups functioning while protecting cross-origin opener isolation
-  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  const reqPathLower = (req.path || req.originalUrl || '').split('?')[0].toLowerCase();
+  const isFirebaseAuthHelperRoute =
+    reqPathLower.startsWith('/__/auth/') || reqPathLower.startsWith('/__/firebase/');
+  if (!isFirebaseAuthHelperRoute) {
+    // Keep Google Sign-In popups connected while protecting cross-origin opener isolation on app pages;
+    // Firebase /__/auth/* helper routes must remain unsafe-none (no COOP header) so cross-origin redirects
+    // to accounts.google.com do not force a browsing context group swap and sever window.opener.
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  }
 
   if (isProduction) {
     res.setHeader(
@@ -5478,8 +5485,9 @@ app.use(['/__/auth', '/__/firebase'], async (req: Request, res: Response) => {
       ...(bodyBuf && bodyBuf.length > 0 ? { body: new Uint8Array(bodyBuf) } : {}),
     });
 
-    // Clear app-level CSP so Firebase's own hosted handler/iframe scripts and policies apply cleanly
+    // Clear app-level CSP and COOP so Firebase's own hosted handler/iframe scripts and popup opener links behave identically to firebaseapp.com
     res.removeHeader('Content-Security-Policy');
+    res.removeHeader('Cross-Origin-Opener-Policy');
     res.status(upstream.status);
 
     upstream.headers.forEach((value, key) => {
@@ -5508,7 +5516,7 @@ app.use(['/__/auth', '/__/firebase'], async (req: Request, res: Response) => {
     }
 
     if (target.pathname.startsWith('/__/auth/handler')) {
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', 'private, no-store');
     }
 
     const setCookies =

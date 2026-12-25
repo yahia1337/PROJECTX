@@ -1,5 +1,14 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  Auth,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import appletFirebaseConfig from '../../firebase-applet-config.json';
 
@@ -16,13 +25,21 @@ const resolvedFirebaseConfig = hasCustomEnvConfig
       authDomain: envAuthDomain,
       projectId: envProjectId,
       storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || `${envProjectId}.firebasestorage.app`,
-      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || '',
+      messagingSenderId:
+        import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() ||
+        (envProjectId === appletFirebaseConfig.projectId ? appletFirebaseConfig.messagingSenderId : ''),
       appId: envAppId,
     }
-  : appletFirebaseConfig;
+  : {
+      ...appletFirebaseConfig,
+      ...(envAuthDomain ? { authDomain: envAuthDomain } : {}),
+    };
 
 const resolvedDatabaseId = hasCustomEnvConfig
-  ? import.meta.env.VITE_FIREBASE_DATABASE_ID?.trim() || '(default)'
+  ? import.meta.env.VITE_FIREBASE_DATABASE_ID?.trim() ||
+    (envProjectId === appletFirebaseConfig.projectId
+      ? appletFirebaseConfig.firestoreDatabaseId
+      : '(default)')
   : appletFirebaseConfig.firestoreDatabaseId;
 
 const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
@@ -33,7 +50,23 @@ export const activeFirebaseConfig = {
 };
 
 export const db = getFirestore(app, resolvedDatabaseId);
-export const auth = getAuth(app);
+
+function createAuthInstance(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createAuthInstance();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

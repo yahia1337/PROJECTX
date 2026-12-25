@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, CheckCircle2, Mail, ShieldCheck, X } from 'lucide-react';
 import {
@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import { useAuth } from './AuthContext';
 import { activeFirebaseConfig, auth } from '../lib/firebase';
+import { extractFirebaseErrorCode, formatFirebaseAuthError } from '../lib/googleAuthFlow';
 import { CefrLevel, CEFR_LEVELS } from '../types/fluentra';
 import { isCommonWeakPassword, sanitizeText } from '../lib/sanitize';
 
@@ -34,56 +35,23 @@ interface AuthModalProps {
 }
 
 function formatAuthError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  if (raw.includes('auth/unauthorized-domain')) {
-    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-    return `Domain "${host}" is not authorized for Firebase project "${activeFirebaseConfig.projectId}" (authDomain: ${activeFirebaseConfig.authDomain}). Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains for "${activeFirebaseConfig.projectId}".`;
-  }
-  if (raw.includes('auth/popup-blocked')) {
-    return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
-  }
-  if (raw.includes('auth/cancelled-popup-request')) {
-    return 'Another sign-in popup is already open. Please complete or close it and try again.';
-  }
-  if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password') || raw.includes('auth/user-not-found')) {
-    return 'Invalid email or password. Please try again.';
-  }
-  if (raw.includes('auth/email-already-in-use')) {
-    return 'An account already exists with this email. Try signing in instead.';
-  }
-  if (raw.includes('auth/weak-password')) {
-    return 'Password should be at least 8 characters and include letters and numbers.';
-  }
-  if (raw.includes('auth/invalid-verification-code')) {
-    return 'That 6-digit verification code is incorrect. Please check your authenticator app.';
-  }
-  if (raw.includes('auth/popup-closed-by-user')) {
-    return 'Sign-in window was closed before completing.';
-  }
-  if (raw.includes('auth/operation-not-allowed')) {
-    return 'Email/Password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method). Please use Google Sign-In or enable Email/Password.';
-  }
-  if (raw.includes('auth/too-many-requests')) {
-    return 'Too many attempts. Please wait a minute and try again.';
-  }
-  if (
-    raw.includes('auth/missing-initial-state') ||
-    raw.toLowerCase().includes('missing initial state') ||
-    raw.toLowerCase().includes('sessionstorage')
-  ) {
-    return 'Your browser blocked temporary Google sign-in storage while switching accounts. Try opening Fluentra directly in Chrome or Safari (outside in-app browsers), allow cookies/storage for this site, or sign in with Email & Password below.';
-  }
-  if (raw.includes('auth/web-storage-unsupported')) {
-    return 'Browser storage is disabled or blocked (such as strict Private/Incognito mode). Enable cookies/storage for this site or use a standard browser window to sign in.';
-  }
-  if (raw.includes('auth/network-request-failed')) {
-    return 'Network error during sign-in. Please check your internet connection and try again.';
-  }
-  return 'Unable to complete sign-in right now. Please check your details and try again.';
+  return formatFirebaseAuthError(err, {
+    projectId: activeFirebaseConfig.projectId,
+    authDomain: activeFirebaseConfig.authDomain,
+    hostname: typeof window !== 'undefined' ? window.location.hostname : 'this domain',
+  });
 }
 
 export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: AuthModalProps) {
-  const { signInGoogle, signInEmail, registerEmail, sendResetEmail, platformConfig } = useAuth();
+  const {
+    signInGoogle,
+    signInEmail,
+    registerEmail,
+    sendResetEmail,
+    platformConfig,
+    redirectAuthError,
+    clearRedirectAuthError,
+  } = useAuth();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -92,12 +60,50 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
   const [mfaResolver, setMfaResolver] = useState<MultiFactorResolver | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [lockoutRemainingSec, setLockoutRemainingSec] = useState(0);
+  const mountedRef = useRef(true);
+  const googleSubmitLockRef = useRef(false);
   const pwStrength = evaluatePasswordStrength(password);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const handlePageShow = (ev: PageTransitionEvent) => {
+      if (ev.persisted && mountedRef.current) {
+        googleSubmitLockRef.current = false;
+        setBusy(false);
+        setRedirecting(false);
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open || !redirectAuthError) return;
+    const code = extractFirebaseErrorCode(redirectAuthError);
+    if (code === 'auth/multi-factor-auth-required') {
+      try {
+        const resolver = getMultiFactorResolver(auth, redirectAuthError as MultiFactorError);
+        setMfaResolver(resolver);
+        setMode('mfa');
+        setNotice('Enter the 6-digit code from your authenticator app to finish signing in.');
+        setError('');
+      } catch {
+        setError(formatAuthError(redirectAuthError));
+      }
+    } else {
+      setError(formatAuthError(redirectAuthError));
+    }
+    clearRedirectAuthError();
+  }, [open, redirectAuthError, clearRedirectAuthError]);
 
   useEffect(() => {
     if (!lockoutUntil) {
@@ -138,15 +144,26 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
   };
 
   const handleGoogle = async () => {
+    if (busy || googleSubmitLockRef.current) return;
+    googleSubmitLockRef.current = true;
     setError('');
     setNotice('');
     setBusy(true);
+    let navigatingForRedirect = false;
     try {
-      await signInGoogle();
+      const outcome = await signInGoogle();
+      if (!mountedRef.current) return;
+      if (outcome.method === 'redirect') {
+        navigatingForRedirect = true;
+        setRedirecting(true);
+        setNotice('Redirecting to Google Sign-In...');
+        return;
+      }
       onSuccess();
       onClose();
     } catch (err) {
-      const code = (err as { code?: string })?.code;
+      if (!mountedRef.current) return;
+      const code = extractFirebaseErrorCode(err);
       if (code === 'auth/multi-factor-auth-required') {
         const resolver = getMultiFactorResolver(auth, err as MultiFactorError);
         setMfaResolver(resolver);
@@ -156,7 +173,11 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
         setError(formatAuthError(err));
       }
     } finally {
-      setBusy(false);
+      googleSubmitLockRef.current = false;
+      if (mountedRef.current && !navigatingForRedirect) {
+        setBusy(false);
+        setRedirecting(false);
+      }
     }
   };
 
@@ -335,7 +356,7 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
                       d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
                     />
                   </svg>
-                  Continue with Google
+                  {redirecting ? 'Redirecting to Google...' : 'Continue with Google'}
                 </button>
 
                 <div className="relative flex items-center gap-3 mb-5">

@@ -74,6 +74,9 @@ function FluentraApp() {
     isTeacher,
     isAdmin,
     trialInfo,
+    redirectAuthError,
+    pendingOAuthReturn,
+    consumeOAuthReturn,
   } = useAuth();
   const [showIntro, setShowIntro] = useState(true);
   const [inWorkspace, setInWorkspace] = useState(false);
@@ -149,6 +152,36 @@ function FluentraApp() {
       void joinCallByInvite(inviteCode).catch(() => null);
     }
   }, [authReady, user, joinCallByInvite]);
+
+  // Automatically restore original URL and enter workspace when returning from Google OAuth redirect
+  useEffect(() => {
+    if (!authReady || !user || !pendingOAuthReturn) return;
+    const restored = consumeOAuthReturn();
+    if (!restored) return;
+    if (
+      typeof window !== 'undefined' &&
+      restored.returnPath &&
+      restored.returnPath !== `${window.location.pathname}${window.location.search}${window.location.hash}`
+    ) {
+      try {
+        window.history.replaceState({}, '', restored.returnPath);
+      } catch {
+        // Ignore history restrictions cleanly
+      }
+    }
+    setShowIntro(false);
+    if (restored.returnToWorkspace) {
+      setInWorkspace(true);
+    }
+    setAuthModal((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, [authReady, user, pendingOAuthReturn, consumeOAuthReturn]);
+
+  // Surface OAuth redirect errors immediately inside AuthModal so the user can see the reason and retry
+  useEffect(() => {
+    if (!authReady || user || !redirectAuthError) return;
+    setShowIntro(false);
+    setAuthModal({ open: true, mode: 'login' });
+  }, [authReady, user, redirectAuthError]);
 
   // Automatically redirect expired free-trial students away from restricted premium features to Upgrade page
   useEffect(() => {
