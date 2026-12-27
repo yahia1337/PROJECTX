@@ -3,6 +3,7 @@ import {
   Award,
   BarChart3,
   Bell,
+  BookOpen,
   Captions,
   Check,
   CheckCircle2,
@@ -33,6 +34,7 @@ import { FriendsAndRequestsView } from './FriendsAndRequestsView';
 import { ConnectMessagesView } from './ConnectMessagesView';
 import { ConnectGroupsView } from './ConnectGroupsView';
 import { ConnectAnalyticsView } from './ConnectAnalyticsView';
+import { ReadingPronunciationLab } from './ReadingPronunciationLab';
 import { markAllNotificationsRead, markNotificationRead } from '../../lib/connectService';
 import type { ConnectTab, ConversationRecord } from '../../types/connect';
 
@@ -100,6 +102,7 @@ export function ConnectHub() {
     { id: 'groups', label: 'Groups', icon: LayoutGrid, badge: savedGroups.length },
     { id: 'requests', label: 'Requests', icon: UserPlus, badge: pendingIncomingRequestsCount },
     { id: 'messages', label: 'Messages', icon: MessageSquare, badge: unreadMessagesCount },
+    { id: 'reading', label: 'Improve Your Reading', icon: BookOpen },
     { id: 'analytics', label: 'Analytics', icon: BarChart3 },
     { id: 'notifications', label: 'Alerts', icon: Bell, badge: unreadNotificationsCount },
   ];
@@ -224,7 +227,7 @@ export function ConnectHub() {
       )}
 
       {/* Navigation Sub-Tabs inside Connect */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
         {tabs.map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
@@ -233,7 +236,7 @@ export function ConnectHub() {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 whitespace-nowrap transition ${
+              className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 whitespace-nowrap shrink-0 transition ${
                 active
                   ? 'bg-violet-600/20 border-violet-500/50 text-white'
                   : 'bg-[#0b1026] border-slate-800/80 text-slate-400 hover:text-white hover:border-slate-700'
@@ -641,6 +644,7 @@ export function ConnectHub() {
       {tab === 'groups' && <ConnectGroupsView />}
       {tab === 'requests' && <FriendsAndRequestsView mode="requests" onOpenChat={handleOpenChatFromView} />}
       {tab === 'messages' && <ConnectMessagesView />}
+      {tab === 'reading' && <ReadingPronunciationLab />}
       {tab === 'analytics' && <ConnectAnalyticsView onStartMeeting={() => openMeetingModal(false)} />}
 
       {tab === 'calls' && (

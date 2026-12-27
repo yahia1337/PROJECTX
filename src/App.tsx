@@ -47,8 +47,11 @@ const PublicScorecardView = lazy(() =>
 const CallCenterTerminal = lazy(() =>
   import('./components/callcenter/CallCenterTerminal').then((m) => ({ default: m.CallCenterTerminal }))
 );
+const ReadingPronunciationLab = lazy(() =>
+  import('./components/connect/ReadingPronunciationLab').then((m) => ({ default: m.ReadingPronunciationLab }))
+);
 
-const PREMIUM_WORKSPACE_VIEWS = new Set<WorkspaceView>(['lessons', 'coach', 'callcenter', 'writing', 'ielts']);
+const PREMIUM_WORKSPACE_VIEWS = new Set<WorkspaceView>(['lessons', 'reading', 'coach', 'callcenter', 'writing', 'ielts']);
 
 function WorkspaceRouteSkeleton() {
   return (
@@ -258,6 +261,7 @@ function FluentraApp() {
                   onClearInitialLesson={() => setPendingLessonId(null)}
                 />
               )}
+              {safeView === 'reading' && <ReadingPronunciationLab />}
               {safeView === 'coach' && (
                 <SpeakingCoach onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)} />
               )}

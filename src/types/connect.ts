@@ -26,6 +26,7 @@ export type ConnectTab =
   | 'groups'
   | 'requests'
   | 'messages'
+  | 'reading'
   | 'analytics'
   | 'notifications';
 
