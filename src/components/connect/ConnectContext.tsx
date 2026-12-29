@@ -301,20 +301,14 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     setMyE2eePublicKeySpki(id.publicKeySpki);
   }, [user, isVerified]);
 
-  // Provision public profile, initialize E2EE identity keypair & fetch runtime Connect capabilities
+  // Initialize E2EE identity keypair & fetch runtime Connect capabilities once per verified user
   useEffect(() => {
-    if (!user || !profile || !isVerified) {
-      setMyPublicProfile(null);
+    if (!user || !isVerified) {
       setMyE2eeFingerprint('');
       setMyE2eePublicKeySpki('');
       return;
     }
     let active = true;
-    void ensurePublicProfile(profile)
-      .then((pub) => {
-        if (active) setMyPublicProfile(pub);
-      })
-      .catch((err) => console.error('Public profile sync error:', err));
 
     void ensureMyE2eePublicKey(user.uid)
       .then((id) => {
@@ -334,7 +328,28 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [user, profile, isVerified]);
+  }, [user?.uid, isVerified]);
+
+  // Provision/sync public profile only when meaningful identity fields change
+  const profileDisplayName = profile?.displayName || '';
+  const profileCefrLevel = profile?.cefrLevel || '';
+  const profileRole = profile?.role || '';
+  useEffect(() => {
+    if (!user || !profileRef.current || !isVerified) {
+      setMyPublicProfile(null);
+      return;
+    }
+    let active = true;
+    void ensurePublicProfile(profileRef.current)
+      .then((pub) => {
+        if (active) setMyPublicProfile(pub);
+      })
+      .catch((err) => console.error('Public profile sync error:', err));
+
+    return () => {
+      active = false;
+    };
+  }, [user?.uid, isVerified, profileDisplayName, profileCefrLevel, profileRole]);
 
   // Load saved study groups from per-user storage
   useEffect(() => {

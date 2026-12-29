@@ -3,6 +3,7 @@ import { createServer } from 'http';
 import type { IncomingMessage } from 'http';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { readFileSync } from 'fs';
+import compression from 'compression';
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import path from 'path';
@@ -1977,6 +1978,16 @@ function ensureApiKey(res: Response): boolean {
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use(
+  compression({
+    threshold: 1024,
+    filter: (req, res) => {
+      const p = (req.path || req.originalUrl || '').split('?')[0].toLowerCase();
+      if (p.startsWith('/__/auth/') || p.startsWith('/__/firebase/')) return false;
+      return compression.filter(req, res);
+    },
+  })
+);
 
 // Stage 1: Secure Access (HTTPS enforcement + HSTS + hardened headers; iframe-safe for AI Studio & Render)
 app.use((req: Request, res: Response, next: NextFunction) => {

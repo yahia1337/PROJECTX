@@ -4,9 +4,13 @@ import { AuthProvider, useAuth } from './components/AuthContext';
 import { FluentraIntro } from './components/FluentraIntro';
 import { LandingPage } from './components/LandingPage';
 import { AuthModal } from './components/AuthModal';
-import { WorkspaceLayout, WorkspaceView } from './components/WorkspaceLayout';
+import type { WorkspaceView } from './components/WorkspaceLayout';
 import { ConnectProvider, useConnect } from './components/connect/ConnectContext';
 import { sound } from './lib/sound';
+
+const WorkspaceLayout = lazy(() =>
+  import('./components/WorkspaceLayout').then((m) => ({ default: m.WorkspaceLayout }))
+);
 
 const StudentDashboard = lazy(() =>
   import('./components/StudentDashboard').then((m) => ({ default: m.StudentDashboard }))
@@ -249,59 +253,70 @@ function FluentraApp() {
         </Suspense>
       ) : authReady ? (
         inWorkspace && user ? (
-          <WorkspaceLayout
-            activeView={safeView}
-            onChangeView={handleNavigate}
-            onGoHome={() => setInWorkspace(false)}
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-[#060918] flex items-center justify-center p-6">
+                <div className="flex flex-col items-center gap-3 text-slate-400">
+                  <div className="w-7 h-7 rounded-full border-2 border-slate-700 border-t-violet-400 animate-spin" />
+                  <span className="text-xs tracking-wide">Loading workspace…</span>
+                </div>
+              </div>
+            }
           >
-            <Suspense fallback={<WorkspaceRouteSkeleton />}>
-              {safeView === 'dashboard' && (
-                <StudentDashboard onNavigate={handleNavigate} onStartLesson={handleStartLesson} />
-              )}
-              {safeView === 'lessons' && (
-                <LearningSystem
-                  initialLessonId={pendingLessonId}
-                  onClearInitialLesson={() => setPendingLessonId(null)}
-                />
-              )}
-              {safeView === 'reading' && <ReadingPronunciationLab />}
-              {safeView === 'coach' && (
-                <SpeakingCoach onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)} />
-              )}
-              {safeView === 'interview' && (
-                <JobInterviewLab
-                  userId={user?.uid}
-                  userCefrLevel={profile?.cefrLevel}
-                  onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)}
-                />
-              )}
-              {safeView === 'callcenter' && (
-                <CallCenterTerminal
-                  userId={user?.uid}
-                  userCefrLevel={profile?.cefrLevel}
-                  userTimezone={profile?.timezone?.preferred || profile?.timezone?.detected}
-                  userName={profile?.displayName}
-                  onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)}
-                />
-              )}
-              {safeView === 'connect' && <ConnectHub />}
-              {safeView === 'writing' && <WritingLab />}
-              {safeView === 'ielts' && <IeltsNavigator />}
-              {safeView === 'progress' && <ProgressAnalytics />}
-              {safeView === 'upgrade' && (
-                <SubscriptionPage
-                  onNavigate={handleNavigate}
-                  checkoutReturn={checkoutReturn}
-                  onClearCheckoutReturn={() => setCheckoutReturn(null)}
-                />
-              )}
-              {safeView === 'teacher' && isTeacher && <TeacherDashboard />}
-              {safeView === 'admin' && isAdmin && <AdminDashboard />}
-              {safeView === 'settings' && (
-                <SettingsModal open={true} onClose={() => handleNavigate('dashboard')} embedded />
-              )}
-            </Suspense>
-          </WorkspaceLayout>
+            <WorkspaceLayout
+              activeView={safeView}
+              onChangeView={handleNavigate}
+              onGoHome={() => setInWorkspace(false)}
+            >
+              <Suspense fallback={<WorkspaceRouteSkeleton />}>
+                {safeView === 'dashboard' && (
+                  <StudentDashboard onNavigate={handleNavigate} onStartLesson={handleStartLesson} />
+                )}
+                {safeView === 'lessons' && (
+                  <LearningSystem
+                    initialLessonId={pendingLessonId}
+                    onClearInitialLesson={() => setPendingLessonId(null)}
+                  />
+                )}
+                {safeView === 'reading' && <ReadingPronunciationLab />}
+                {safeView === 'coach' && (
+                  <SpeakingCoach onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)} />
+                )}
+                {safeView === 'interview' && (
+                  <JobInterviewLab
+                    userId={user?.uid}
+                    userCefrLevel={profile?.cefrLevel}
+                    onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)}
+                  />
+                )}
+                {safeView === 'callcenter' && (
+                  <CallCenterTerminal
+                    userId={user?.uid}
+                    userCefrLevel={profile?.cefrLevel}
+                    userTimezone={profile?.timezone?.preferred || profile?.timezone?.detected}
+                    userName={profile?.displayName}
+                    onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)}
+                  />
+                )}
+                {safeView === 'connect' && <ConnectHub />}
+                {safeView === 'writing' && <WritingLab />}
+                {safeView === 'ielts' && <IeltsNavigator />}
+                {safeView === 'progress' && <ProgressAnalytics />}
+                {safeView === 'upgrade' && (
+                  <SubscriptionPage
+                    onNavigate={handleNavigate}
+                    checkoutReturn={checkoutReturn}
+                    onClearCheckoutReturn={() => setCheckoutReturn(null)}
+                  />
+                )}
+                {safeView === 'teacher' && isTeacher && <TeacherDashboard />}
+                {safeView === 'admin' && isAdmin && <AdminDashboard />}
+                {safeView === 'settings' && (
+                  <SettingsModal open={true} onClose={() => handleNavigate('dashboard')} embedded />
+                )}
+              </Suspense>
+            </WorkspaceLayout>
+          </Suspense>
         ) : (
           <>
             <LandingPage

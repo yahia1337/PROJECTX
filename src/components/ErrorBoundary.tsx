@@ -10,6 +10,18 @@ interface State {
   message: string;
 }
 
+const CHUNK_RELOAD_KEY = 'fluentra_chunk_reload_at';
+
+function isChunkLoadError(message: string): boolean {
+  const lower = (message || '').toLowerCase();
+  return (
+    lower.includes('failed to fetch dynamically imported module') ||
+    lower.includes('importing a module script failed') ||
+    lower.includes('error loading dynamically imported module') ||
+    lower.includes('loading chunk')
+  );
+}
+
 export class ErrorBoundary extends Component<Props, State> {
   constructor(props: Props) {
     super(props);
@@ -31,6 +43,17 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('Fluentra UI ErrorBoundary:', error, info);
+    if (typeof window !== 'undefined' && isChunkLoadError(error.message || '')) {
+      try {
+        const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
+        if (!Number.isFinite(lastReload) || Date.now() - lastReload > 30_000) {
+          window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+          window.location.reload();
+        }
+      } catch {
+        // Leave the manual Reload button visible if storage is unavailable
+      }
+    }
   }
 
   render() {

@@ -23,6 +23,181 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <style>
+      html, body { background-color: #060918; color: #f1f5f9; margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    </style>
+    <script>
+      (function () {
+        if (typeof globalThis === 'undefined') {
+          window.globalThis = window;
+        }
+        if (typeof Object.hasOwn !== 'function') {
+          Object.hasOwn = function (obj, prop) {
+            return Object.prototype.hasOwnProperty.call(obj, prop);
+          };
+        }
+        if (typeof Object.fromEntries !== 'function') {
+          Object.fromEntries = function (entries) {
+            var out = {};
+            if (!entries) return out;
+            for (var i = 0; i < entries.length; i++) {
+              out[entries[i][0]] = entries[i][1];
+            }
+            return out;
+          };
+        }
+        if (typeof Array.prototype.at !== 'function') {
+          Array.prototype.at = function (n) {
+            var len = this.length >>> 0;
+            var k = Number(n) || 0;
+            k = k < 0 ? Math.ceil(k) : Math.floor(k);
+            if (k < 0) k += len;
+            return k < 0 || k >= len ? undefined : this[k];
+          };
+        }
+        if (typeof String.prototype.at !== 'function') {
+          String.prototype.at = function (n) {
+            var len = this.length;
+            var k = Number(n) || 0;
+            k = k < 0 ? Math.ceil(k) : Math.floor(k);
+            if (k < 0) k += len;
+            return k < 0 || k >= len ? undefined : this.charAt(k);
+          };
+        }
+        if (typeof String.prototype.replaceAll !== 'function') {
+          String.prototype.replaceAll = function (search, replace) {
+            if (search instanceof RegExp) {
+              if (!search.global) throw new TypeError('replaceAll must be called with a global RegExp');
+              return this.replace(search, replace);
+            }
+            return this.split(String(search)).join(replace);
+          };
+        }
+        if (typeof Promise !== 'undefined' && typeof Promise.allSettled !== 'function') {
+          Promise.allSettled = function (items) {
+            return Promise.all(
+              Array.prototype.map.call(items, function (item) {
+                return Promise.resolve(item).then(
+                  function (value) { return { status: 'fulfilled', value: value }; },
+                  function (reason) { return { status: 'rejected', reason: reason }; }
+                );
+              })
+            );
+          };
+        }
+        if (typeof window.queueMicrotask !== 'function') {
+          window.queueMicrotask = function (cb) {
+            Promise.resolve().then(cb).catch(function (err) {
+              setTimeout(function () { throw err; }, 0);
+            });
+          };
+        }
+
+        window.__fluentraBooted = false;
+        var lastBootError = '';
+        var shown = false;
+
+        function formatReason(err) {
+          if (!err) return '';
+          if (typeof err === 'string') return err.slice(0, 220);
+          return String(err.message || err).slice(0, 220);
+        }
+
+        function showBootRecovery(reason) {
+          if (window.__fluentraBooted || shown) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          if (root.children && root.children.length > 0 && !reason) return;
+          shown = true;
+
+          var msg = reason || lastBootError || 'The page took too long to finish starting on this connection.';
+          root.innerHTML = '';
+
+          var wrap = document.createElement('div');
+          wrap.setAttribute('style', 'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:#060918;color:#f1f5f9;');
+
+          var card = document.createElement('div');
+          card.setAttribute('style', 'max-width:380px;width:100%;background:#0b1026;border:1px solid rgba(148,163,184,0.2);border-radius:16px;padding:24px;text-align:center;box-sizing:border-box;');
+
+          var title = document.createElement('h1');
+          title.textContent = 'Fluentra could not finish loading';
+          title.setAttribute('style', 'font-size:18px;font-weight:700;margin:0 0 10px;color:#ffffff;');
+
+          var desc = document.createElement('p');
+          desc.textContent = msg;
+          desc.setAttribute('style', 'font-size:13px;line-height:1.5;color:#94a3b8;margin:0 0 20px;word-break:break-word;');
+
+          var btnRow = document.createElement('div');
+          btnRow.setAttribute('style', 'display:flex;flex-direction:column;gap:10px;');
+
+          var reloadBtn = document.createElement('button');
+          reloadBtn.textContent = 'Reload page';
+          reloadBtn.setAttribute('style', 'width:100%;min-height:44px;border:none;border-radius:10px;background:#7c3aed;color:#ffffff;font-size:14px;font-weight:600;cursor:pointer;');
+          reloadBtn.onclick = function () {
+            try {
+              var cleanSearch = window.location.search.replace(/([?&])_r=\d+/g, '').replace(/[?&]$/, '');
+              var sep = cleanSearch ? '&' : '?';
+              window.location.replace(window.location.pathname + cleanSearch + sep + '_r=' + Date.now() + window.location.hash);
+            } catch (e) {
+              window.location.reload();
+            }
+          };
+
+          var resetBtn = document.createElement('button');
+          resetBtn.textContent = 'Reset display settings & reload';
+          resetBtn.setAttribute('style', 'width:100%;min-height:42px;border:1px solid rgba(148,163,184,0.25);border-radius:10px;background:transparent;color:#cbd5e1;font-size:13px;font-weight:500;cursor:pointer;');
+          resetBtn.onclick = function () {
+            try {
+              window.localStorage.removeItem('fluentra_theme');
+              window.localStorage.removeItem('fluentra_language');
+              window.localStorage.removeItem('fluentra_sound_enabled');
+              window.sessionStorage.removeItem('fluentra_chunk_reload_at');
+            } catch (e) {}
+            window.location.replace(window.location.pathname + '?_r=' + Date.now());
+          };
+
+          btnRow.appendChild(reloadBtn);
+          btnRow.appendChild(resetBtn);
+          card.appendChild(title);
+          card.appendChild(desc);
+          card.appendChild(btnRow);
+          wrap.appendChild(card);
+          root.appendChild(wrap);
+        }
+
+        window.__fluentraShowBootError = showBootRecovery;
+
+        window.addEventListener('error', function (ev) {
+          if (window.__fluentraBooted) return;
+          var detail = '';
+          if (ev && ev.message) {
+            var msgText = formatReason(ev.message);
+            if (msgText.toLowerCase().indexOf('resizeobserver') !== -1) return;
+            detail = msgText;
+          } else if (ev && ev.target && ev.target.tagName === 'SCRIPT' && ev.target.src) {
+            detail = 'Failed to load script: ' + formatReason(ev.target.src);
+          }
+          if (detail) {
+            lastBootError = detail;
+            showBootRecovery(detail);
+          }
+        }, true);
+
+        window.addEventListener('unhandledrejection', function (ev) {
+          if (window.__fluentraBooted) return;
+          var detail = formatReason(ev && ev.reason);
+          if (detail) {
+            lastBootError = detail;
+          }
+        });
+
+        setTimeout(function () {
+          if (!window.__fluentraBooted) {
+            showBootRecovery(lastBootError);
+          }
+        }, 9000);
+      })();
+    </script>
   </head>
   <body class="bg-[#060918] text-slate-100 antialiased selection:bg-violet-500/30 selection:text-white">
     <div id="root"></div>

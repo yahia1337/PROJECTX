@@ -984,8 +984,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .catch(() => null);
       }
     }, 60_000);
+    let lastResyncAt = Date.now();
     const onReconnectOrFocus = () => {
       if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastResyncAt < 15_000) return;
+      lastResyncAt = now;
       void syncServerTime();
       if (auth.currentUser?.emailVerified) {
         void authFetch('/api/trial/status?fresh=1')
@@ -1038,32 +1042,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', onReconnectOrFocus);
     window.addEventListener('pageshow', onPageShow);
 
-    const redirectPromise = getSharedRedirectResult()
-      .then((cred) => {
-        if (cancelled) return;
-        const storedReturn = consumePendingOAuthReturn(safeSessionStorage());
-        if (cred?.user) {
-          hasCapturedRedirectUser = true;
-          authActivationSourceRef.current = 'google_login';
-          setRedirectAuthError(null);
-          setPendingOAuthReturn(
-            storedReturn || {
-              returnPath: '/',
-              returnToWorkspace: true,
-              ts: Date.now(),
-            }
-          );
-        } else if (storedReturn && auth.currentUser) {
-          setPendingOAuthReturn(storedReturn);
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        clearPendingOAuthReturn(safeSessionStorage());
-        setRedirectAuthError(err);
-      });
-
+    // Only query Firebase's cross-origin redirect iframe when returning from an actual OAuth redirect.
+    // Skipping this on regular mobile page loads avoids ITP/WebView hangs and spurious error modals.
     if (redirectLikelyPending) {
+      const redirectPromise = getSharedRedirectResult()
+        .then((cred) => {
+          if (cancelled) return;
+          const storedReturn = consumePendingOAuthReturn(safeSessionStorage());
+          if (cred?.user) {
+            hasCapturedRedirectUser = true;
+            authActivationSourceRef.current = 'google_login';
+            setRedirectAuthError(null);
+            setPendingOAuthReturn(
+              storedReturn || {
+                returnPath: '/',
+                returnToWorkspace: true,
+                ts: Date.now(),
+              }
+            );
+          } else if (storedReturn && auth.currentUser) {
+            setPendingOAuthReturn(storedReturn);
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          clearPendingOAuthReturn(safeSessionStorage());
+          setRedirectAuthError(err);
+        });
+
       void withTimeout(redirectPromise, 3_500, undefined).finally(() => {
         redirectSettled = true;
         maybeMarkReady();

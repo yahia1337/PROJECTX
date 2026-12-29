@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Phone, PhoneOff, Video, X } from 'lucide-react';
 import { useConnect } from './ConnectContext';
-import { VideoCallModal } from './VideoCallModal';
 import { safeExternalUrl } from '../../lib/sanitize';
+
+const VideoCallModal = lazy(() =>
+  import('./VideoCallModal').then((m) => ({ default: m.VideoCallModal }))
+);
 
 export function IncomingCallOverlay() {
   const {
@@ -192,7 +195,20 @@ export function IncomingCallOverlay() {
         </div>
       )}
 
-      {activeCall && <VideoCallModal />}
+      {activeCall && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-[#060918]/90 flex items-center justify-center p-6">
+              <div className="flex flex-col items-center gap-3 text-slate-300">
+                <div className="w-7 h-7 rounded-full border-2 border-slate-700 border-t-violet-400 animate-spin" />
+                <span className="text-xs">Connecting call…</span>
+              </div>
+            </div>
+          }
+        >
+          <VideoCallModal />
+        </Suspense>
+      )}
     </>
   );
 }
