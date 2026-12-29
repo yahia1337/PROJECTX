@@ -50,8 +50,11 @@ const CallCenterTerminal = lazy(() =>
 const ReadingPronunciationLab = lazy(() =>
   import('./components/connect/ReadingPronunciationLab').then((m) => ({ default: m.ReadingPronunciationLab }))
 );
+const JobInterviewLab = lazy(() =>
+  import('./components/JobInterviewLab').then((m) => ({ default: m.JobInterviewLab }))
+);
 
-const PREMIUM_WORKSPACE_VIEWS = new Set<WorkspaceView>(['lessons', 'reading', 'coach', 'callcenter', 'writing', 'ielts']);
+const PREMIUM_WORKSPACE_VIEWS = new Set<WorkspaceView>(['lessons', 'reading', 'coach', 'interview', 'callcenter', 'writing', 'ielts']);
 
 function WorkspaceRouteSkeleton() {
   return (
@@ -265,6 +268,13 @@ function FluentraApp() {
               {safeView === 'coach' && (
                 <SpeakingCoach onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)} />
               )}
+              {safeView === 'interview' && (
+                <JobInterviewLab
+                  userId={user?.uid}
+                  userCefrLevel={profile?.cefrLevel}
+                  onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)}
+                />
+              )}
               {safeView === 'callcenter' && (
                 <CallCenterTerminal
                   userId={user?.uid}
@@ -310,7 +320,12 @@ function FluentraApp() {
           </>
         )
       ) : (
-        <div className="min-h-screen bg-[#060918]" />
+        <div className="min-h-screen bg-[#060918] flex items-center justify-center p-6">
+          <div className="flex flex-col items-center gap-3 text-slate-400">
+            <div className="w-7 h-7 rounded-full border-2 border-slate-700 border-t-violet-400 animate-spin" />
+            <span className="text-xs tracking-wide">Loading Fluentra…</span>
+          </div>
+        </div>
       )}
 
       {showIntro && (

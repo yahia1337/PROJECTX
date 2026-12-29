@@ -2,244 +2,58 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
+  BookMarked,
+  BookOpen,
   CheckCircle2,
+  ClipboardCheck,
   List,
+  MessageSquareQuote,
   Mic,
   MicOff,
+  PenLine,
+  RotateCcw,
+  Search,
   ShieldAlert,
   Square,
+  Trash2,
   Volume2,
+  X,
+  XCircle,
 } from 'lucide-react';
 import { authFetch } from '../../lib/authFetch';
+import { PaginationBar } from '../PaginationBar';
 import { CEFR_LEVELS, type CefrLevel } from '../../types/fluentra';
+import {
+  READING_LEVEL_COUNTS,
+  TOTAL_READING_PASSAGES,
+  loadAllReadingPassages,
+  loadReadingPassagesByLevel,
+  type ReadingPassage,
+  type ReadingTopicCategory,
+} from '../../data/reading';
 
-export interface ReadingPassage {
-  id: string;
-  title: string;
-  cefrLevel: CefrLevel;
-  category:
-    | 'Daily Life'
-    | 'Science & Tech'
-    | 'Culture & Arts'
-    | 'Business & Economy'
-    | 'Literature & Philosophy';
-  wordCount: number;
-  estimatedMinutes: number;
-  text: string;
-  focusKeywords: string[];
-}
+export type { ReadingPassage };
 
-export const READING_PASSAGES: ReadingPassage[] = [
-  // A1 (4 passages)
-  {
-    id: 'p_a1_1',
-    title: 'My Morning Routine',
-    cefrLevel: 'A1',
-    category: 'Daily Life',
-    wordCount: 58,
-    estimatedMinutes: 1,
-    text: "I wake up at seven o'clock every morning. First, I brush my teeth and wash my face. Then, I eat a healthy breakfast with eggs and black coffee. At eight o'clock, I walk to the nearby coffee shop to meet my best friend. We talk about our plans for the weekend and drink fresh juice.",
-    focusKeywords: ['morning', 'breakfast', 'coffee', 'weekend'],
-  },
-  {
-    id: 'p_a1_2',
-    title: 'A Visit to the Park',
-    cefrLevel: 'A1',
-    category: 'Daily Life',
-    wordCount: 52,
-    estimatedMinutes: 1,
-    text: 'The weather is warm and sunny today. Sarah and her little dog go to the green city park. Many children play football on the grass. An old man sits on a wooden bench and reads a thick book. Sarah smiles because she loves peaceful afternoons in nature.',
-    focusKeywords: ['weather', 'children', 'wooden', 'peaceful'],
-  },
-  {
-    id: 'p_a1_3',
-    title: 'Shopping for Dinner',
-    cefrLevel: 'A1',
-    category: 'Daily Life',
-    wordCount: 55,
-    estimatedMinutes: 1,
-    text: 'After work, Tom walks to the small market on his street. He buys fresh tomatoes, onions, and a bag of brown rice. He also chooses two yellow apples for dessert. The friendly cashier puts everything in a paper bag and wishes him a wonderful evening.',
-    focusKeywords: ['tomatoes', 'onions', 'friendly', 'wonderful'],
-  },
-  {
-    id: 'p_a1_4',
-    title: 'My Favorite Season',
-    cefrLevel: 'A1',
-    category: 'Culture & Arts',
-    wordCount: 54,
-    estimatedMinutes: 1,
-    text: 'Autumn is my favorite time of the year. The hot summer days end, and the wind feels cool and clean. Leaves turn orange, red, and gold on every tree. I like to wear my soft blue sweater and take long photos outside before the sun goes down.',
-    focusKeywords: ['autumn', 'favorite', 'sweater', 'leaves'],
-  },
-
-  // A2 (4 passages)
-  {
-    id: 'p_a2_1',
-    title: 'Planning a Weekend Trip',
-    cefrLevel: 'A2',
-    category: 'Daily Life',
-    wordCount: 74,
-    estimatedMinutes: 2,
-    text: 'Next weekend, my family and I are planning a short trip to the mountains. We want to escape the noisy city and enjoy fresh mountain air. My brother booked a small wooden cabin near a clear blue lake. We will pack warm jackets, comfortable hiking boots, and a camera to take pictures of wild animals.',
-    focusKeywords: ['mountain', 'escape', 'comfortable', 'hiking'],
-  },
-  {
-    id: 'p_a2_2',
-    title: 'Learning a New Language',
-    cefrLevel: 'A2',
-    category: 'Culture & Arts',
-    wordCount: 66,
-    estimatedMinutes: 2,
-    text: 'Speaking a second language opens doors to amazing opportunities. Every evening, I practice vocabulary for twenty minutes on my phone. Sometimes pronunciation feels difficult, but my teacher says consistency is the key to success. Soon, I will be able to travel abroad and chat confidently with local shopkeepers.',
-    focusKeywords: ['opportunities', 'vocabulary', 'consistency', 'confidently'],
-  },
-  {
-    id: 'p_a2_3',
-    title: 'A Busy Train Station',
-    cefrLevel: 'A2',
-    category: 'Daily Life',
-    wordCount: 72,
-    estimatedMinutes: 2,
-    text: 'Every Monday morning, the central train station fills with hundreds of travelers. People check the big digital board for their platform number while holding hot cups of tea. A helpful guard gives directions to a tourist who lost her map. Even though the hall is crowded, the trains always leave right on time.',
-    focusKeywords: ['travelers', 'platform', 'directions', 'crowded'],
-  },
-  {
-    id: 'p_a2_4',
-    title: 'Cooking Together at Home',
-    cefrLevel: 'A2',
-    category: 'Culture & Arts',
-    wordCount: 71,
-    estimatedMinutes: 2,
-    text: 'Last Sunday, my sister taught me how to cook our grandmother’s vegetable soup. First, we chopped carrots, potatoes, and garlic on a large wooden board. The kitchen smelled delicious as the soup cooked slowly for an hour. Sharing homemade food around the table made everyone feel warm, relaxed, and grateful.',
-    focusKeywords: ['vegetable', 'delicious', 'homemade', 'grateful'],
-  },
-
-  // B1 (4 passages)
-  {
-    id: 'p_b1_1',
-    title: 'The Evolution of Remote Work',
-    cefrLevel: 'B1',
-    category: 'Business & Economy',
-    wordCount: 92,
-    estimatedMinutes: 3,
-    text: 'Over the past few years, remote work has transformed from an occasional perk into a global standard. Employees no longer need to spend hours commuting through congested city traffic. Instead, digital tools like video conferencing software and shared cloud documents allow teams to collaborate seamlessly across different time zones. However, maintaining a healthy balance between professional responsibilities and personal downtime remains a challenge for many remote professionals.',
-    focusKeywords: ['transformed', 'commuting', 'collaborate', 'responsibilities'],
-  },
-  {
-    id: 'p_b1_2',
-    title: 'The Magic of Public Libraries',
-    cefrLevel: 'B1',
-    category: 'Culture & Arts',
-    wordCount: 88,
-    estimatedMinutes: 3,
-    text: 'Public libraries have always been much more than quiet warehouses for dusty books. They serve as vibrant community hubs where people of all ages gather to attend workshops, access reliable internet, and discover new ideas. In an era dominated by digital screens, stepping inside a library offers a welcoming sanctuary for deep focus. Best of all, this wealth of knowledge remains entirely free and accessible to every member of the public.',
-    focusKeywords: ['warehouses', 'vibrant', 'sanctuary', 'accessible'],
-  },
-  {
-    id: 'p_b1_3',
-    title: 'Building Better Sleep Habits',
-    cefrLevel: 'B1',
-    category: 'Daily Life',
-    wordCount: 90,
-    estimatedMinutes: 3,
-    text: 'Getting enough quality sleep plays a major role in both memory and emotional health. Doctors recommend turning off bright phones and laptops at least one hour before bedtime. Instead, reading a paperback book, stretching gently, or listening to calm music prepares the brain for rest. Going to bed at the same time every night helps your body follow a steady natural rhythm throughout the entire week.',
-    focusKeywords: ['emotional', 'recommend', 'stretching', 'rhythm'],
-  },
-  {
-    id: 'p_b1_4',
-    title: 'Solar Power in Small Towns',
-    cefrLevel: 'B1',
-    category: 'Science & Tech',
-    wordCount: 94,
-    estimatedMinutes: 3,
-    text: 'Across the country, small communities are installing solar panels on schools, clinics, and local supermarkets. Although the initial setup requires careful budgeting, electricity bills drop sharply within the first few years. Residents also appreciate knowing that their neighborhoods produce cleaner energy and rely less on distant power plants. As solar batteries become more affordable, many towns are beginning to share stored electricity during busy evening hours.',
-    focusKeywords: ['communities', 'electricity', 'neighborhoods', 'affordable'],
-  },
-
-  // B2 (4 passages)
-  {
-    id: 'p_b2_1',
-    title: 'Urban Architecture and Sustainable Cities',
-    cefrLevel: 'B2',
-    category: 'Science & Tech',
-    wordCount: 108,
-    estimatedMinutes: 4,
-    text: 'As global urbanization accelerates, city planners face unprecedented challenges regarding energy consumption and carbon emissions. Modern architectural philosophy increasingly prioritizes sustainable design, integrating vertical gardens, photovoltaic glass facades, and advanced rainwater harvesting systems into skyscraper complexes. Furthermore, pedestrian-only zones and subterranean bicycle networks are gradually displacing private automobiles in city centers. This paradigm shift aims not only to mitigate environmental degradation but also to foster healthier, more livable communities for future generations.',
-    focusKeywords: ['urbanization', 'photovoltaic', 'pedestrian', 'mitigate'],
-  },
-  {
-    id: 'p_b2_2',
-    title: 'The Psychology of Habit Formation',
-    cefrLevel: 'B2',
-    category: 'Literature & Philosophy',
-    wordCount: 102,
-    estimatedMinutes: 4,
-    text: 'Behavioral psychologists emphasize that lasting personal transformation rarely stems from sudden bursts of willpower. Instead, meaningful change is achieved through the deliberate design of subtle environmental cues and incremental habit stacking. When an action requires minimal cognitive friction and offers immediate satisfaction, neural pathways reinforce the behavior automatically. Consequently, mastering consistency rather than intensity is the true catalyst behind lifelong skill acquisition and personal growth.',
-    focusKeywords: ['psychologists', 'environmental', 'cognitive', 'catalyst'],
-  },
-  {
-    id: 'p_b2_3',
-    title: 'Navigating Cross-Cultural Negotiation',
-    cefrLevel: 'B2',
-    category: 'Business & Economy',
-    wordCount: 104,
-    estimatedMinutes: 4,
-    text: 'Successful international negotiation demands far more than technical expertise or persuasive financial proposals. Executives must recognize that communication styles, attitudes toward hierarchy, and expectations surrounding punctuality vary substantially across regions. While some business cultures favor direct candor and rapid decision-making, others prioritize relationship building and consensus before signing formal agreements. Professionals who adapt with genuine humility consistently establish stronger trust and more durable global partnerships.',
-    focusKeywords: ['negotiation', 'hierarchy', 'punctuality', 'consensus'],
-  },
-  {
-    id: 'p_b2_4',
-    title: 'Why Storytelling Endures',
-    cefrLevel: 'B2',
-    category: 'Culture & Arts',
-    wordCount: 101,
-    estimatedMinutes: 4,
-    text: 'Long before printed books or cinema existed, communities preserved their collective wisdom through spoken narratives. Psychologists suggest that well-crafted stories activate multiple regions of the brain simultaneously, allowing listeners to experience abstract ideas emotionally rather than merely intellectually. Whether delivered around a campfire or streamed across continents, compelling storytelling bridges cultural divides, sparks empathy, and gives complex human experiences an unforgettable structure.',
-    focusKeywords: ['narratives', 'simultaneously', 'intellectually', 'empathy'],
-  },
-
-  // C1 (4 passages)
-  {
-    id: 'p_c1_1',
-    title: 'Artificial Intelligence and Epistemological Shifts',
-    cefrLevel: 'C1',
-    category: 'Science & Tech',
-    wordCount: 122,
-    estimatedMinutes: 5,
-    text: 'The rapid proliferation of generative artificial intelligence models has precipitated profound epistemological questions concerning authorship, creativity, and the nature of human cognition. As algorithmic systems synthesize intricate artistic compositions, write sophisticated computer code, and articulate nuanced philosophical arguments, society is compelled to re-evaluate long-held paradigms of intellectual property and cognitive uniqueness. Critics argue that such models merely mimic human ingenuity through statistical probability without genuine comprehension. Conversely, proponents contend that augmented intelligence represents an unprecedented catalyst for interdisciplinary synthesis, propelling humanity toward a sophisticated era of collaborative problem-solving across complex scientific domains.',
-    focusKeywords: ['proliferation', 'epistemological', 'ingenuity', 'interdisciplinary'],
-  },
-  {
-    id: 'p_c1_2',
-    title: 'The Paradox of Choice in Contemporary Society',
-    cefrLevel: 'C1',
-    category: 'Literature & Philosophy',
-    wordCount: 112,
-    estimatedMinutes: 5,
-    text: 'Contemporary market economies are predicated on the assumption that expanding consumer optionality invariably maximizes individual liberty and subjective well-being. However, behavioral economists and sociologists frequently observe a paradoxical counter-trend: an overabundance of choices often paralyzes decision-making, engendering chronic dissatisfaction and elevated anxiety. When individuals confront an infinite array of comparable alternatives, the psychological burden of opportunity cost intensifies exponentially. Consequently, sophisticated consumers increasingly recognize that deliberate simplification and intentional constraint are essential prerequisites for psychological equilibrium in a hyper-connected world.',
-    focusKeywords: ['predicated', 'optionality', 'engendering', 'exponentially'],
-  },
-  {
-    id: 'p_c1_3',
-    title: 'Monetary Policy Under Structural Volatility',
-    cefrLevel: 'C1',
-    category: 'Business & Economy',
-    wordCount: 118,
-    estimatedMinutes: 5,
-    text: 'Central bankers operating in an era of persistent geopolitical fragmentation confront an extraordinarily delicate calibration exercise. Traditional monetary instruments, calibrated primarily for demand-driven cyclical fluctuations, prove considerably less efficacious when inflation originates from protracted supply-chain disruptions or commodity shocks. Premature tightening risks precipitating unwarranted recessionary pressures, whereas excessive accommodation threatens to unanchor long-term inflationary expectations. Ultimately, institutional credibility depends on transparent forward guidance, analytical agility, and disciplined resistance to short-term political expediency.',
-    focusKeywords: ['geopolitical', 'efficacious', 'protracted', 'expediency'],
-  },
-  {
-    id: 'p_c1_4',
-    title: 'Memory, Architecture, and Civic Identity',
-    cefrLevel: 'C1',
-    category: 'Culture & Arts',
-    wordCount: 116,
-    estimatedMinutes: 5,
-    text: 'Historic urban districts function as tangible archives through which societies negotiate the subtle tension between preservation and renewal. When municipalities recklessly demolish vernacular architecture in pursuit of speculative real-estate returns, they inadvertently erase the tactile continuity that anchors collective civic identity. Yet uncritical nostalgia carries its own hazards, potentially fossilizing living neighborhoods into sterile open-air museums inaccessible to ordinary residents. The most admirable contemporary restoration projects reconcile historical reverence with adaptive functionality, inviting succeeding generations to inhabit their heritage dynamically.',
-    focusKeywords: ['municipalities', 'vernacular', 'inadvertently', 'reconcile'],
-  },
+const TOPIC_CATEGORIES: ReadingTopicCategory[] = [
+  'Daily Life & Routines',
+  'Travel & Cultures',
+  'Education & Careers',
+  'Technology & AI',
+  'Health & Lifestyle',
+  'Psychology & Human Behavior',
+  'Business & Communication',
+  'Science & Discoveries',
+  'Society & Current Challenges',
+  'Personal Stories & Experiences',
+  'Nature & Environment',
+  'Critical Thinking & Opinions',
 ];
+
+const OPTION_LABELS = ['A', 'B', 'C', 'D'] as const;
+const PASSAGES_PER_PAGE = 6;
+const SUMMARY_STORAGE_PREFIX = 'fluentra_reading_summary_';
+
+type StudyTab = 'read' | 'quiz' | 'vocab' | 'expressions' | 'summary';
 
 export interface PronunciationFeedbackResult {
   accuracyScore: number;
@@ -279,13 +93,58 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).filter(Boolean).length;
+}
+
+function readSavedSummary(passageId: string): string {
+  try {
+    return window.localStorage.getItem(`${SUMMARY_STORAGE_PREFIX}${passageId}`) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSavedSummary(passageId: string, value: string): void {
+  try {
+    const key = `${SUMMARY_STORAGE_PREFIX}${passageId}`;
+    if (!value.trim()) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
 export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps) {
-  const [selectedLevel, setSelectedLevel] = useState<CefrLevel | 'ALL'>('ALL');
-  const [activePassage, setActivePassage] = useState<ReadingPassage>(READING_PASSAGES[0]);
+  const [selectedLevel, setSelectedLevel] = useState<CefrLevel | 'ALL'>('A1');
+  const [selectedCategory, setSelectedCategory] = useState<ReadingTopicCategory | 'ALL'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [passagePage, setPassagePage] = useState(1);
+
+  const [loadedPassages, setLoadedPassages] = useState<ReadingPassage[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(true);
+  const [libraryError, setLibraryError] = useState('');
+
+  const [activePassage, setActivePassage] = useState<ReadingPassage | null>(null);
   const [mobilePane, setMobilePane] = useState<'reader' | 'library'>('reader');
+  const [studyTab, setStudyTab] = useState<StudyTab>('read');
+
+  // Quiz state
+  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+  const [quizSubmitted, setQuizSubmitted] = useState(false);
+
+  // Summary state
+  const [summaryDraft, setSummaryDraft] = useState('');
+  const [summarySavedAt, setSummarySavedAt] = useState<string | null>(null);
+
+  // Recording & pronunciation state
   const [isRecording, setIsRecording] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [lastRecording, setLastRecording] = useState<{ blob: Blob; mimeType: string } | null>(null);
   const [feedback, setFeedback] = useState<PronunciationFeedbackResult | null>(null);
   const [error, setError] = useState('');
   const [audioPlaybackUrl, setAudioPlaybackUrl] = useState<string | null>(null);
@@ -293,11 +152,74 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const analyzeAbortRef = useRef<AbortController | null>(null);
+  const cancelledByUserRef = useRef(false);
+
+  // Lazy-load passages for the selected level (or all 250)
+  useEffect(() => {
+    let active = true;
+    setLibraryLoading(true);
+    setLibraryError('');
+
+    const loader =
+      selectedLevel === 'ALL'
+        ? loadAllReadingPassages()
+        : loadReadingPassagesByLevel(selectedLevel);
+
+    loader
+      .then((items) => {
+        if (!active) return;
+        setLoadedPassages(items);
+        setActivePassage((prev) => {
+          if (prev && items.some((p) => p.id === prev.id)) return prev;
+          return items[0] ?? null;
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setLibraryError('Could not load reading passages. Please try selecting the level again.');
+      })
+      .finally(() => {
+        if (active) setLibraryLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedLevel]);
 
   const filteredPassages = useMemo(() => {
-    if (selectedLevel === 'ALL') return READING_PASSAGES;
-    return READING_PASSAGES.filter((p) => p.cefrLevel === selectedLevel);
-  }, [selectedLevel]);
+    const q = searchQuery.trim().toLowerCase();
+    return loadedPassages.filter((p) => {
+      if (selectedCategory !== 'ALL' && p.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.focusKeywords.some((k) => k.toLowerCase().includes(q))
+      );
+    });
+  }, [loadedPassages, selectedCategory, searchQuery]);
+
+  const totalPassagePages = Math.max(1, Math.ceil(filteredPassages.length / PASSAGES_PER_PAGE));
+  const safePassagePage = Math.min(passagePage, totalPassagePages);
+  const pagedPassages = useMemo(() => {
+    const start = (safePassagePage - 1) * PASSAGES_PER_PAGE;
+    return filteredPassages.slice(start, start + PASSAGES_PER_PAGE);
+  }, [filteredPassages, safePassagePage]);
+
+  useEffect(() => {
+    setPassagePage(1);
+  }, [selectedLevel, selectedCategory, searchQuery]);
+
+  // Restore saved summary draft when active passage changes
+  useEffect(() => {
+    if (!activePassage) return;
+    setSummaryDraft(readSavedSummary(activePassage.id));
+    setSummarySavedAt(null);
+    setQuizAnswers({});
+    setQuizSubmitted(false);
+  }, [activePassage?.id]);
 
   // Revoke previous object URL when replaced or unmounted
   useEffect(() => {
@@ -306,6 +228,25 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
     };
   }, [audioPlaybackUrl]);
 
+  // Cancel any in-flight analysis request on unmount
+  useEffect(() => {
+    return () => {
+      analyzeAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Track elapsed seconds while analyzing so progress is always visible
+  useEffect(() => {
+    if (!analyzing) {
+      setElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [analyzing]);
+
   // Cancel TTS when switching passages or leaving the lab
   useEffect(() => {
     return () => {
@@ -313,7 +254,7 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
         window.speechSynthesis.cancel();
       }
     };
-  }, [activePassage.id]);
+  }, [activePassage?.id]);
 
   const stopSpeech = () => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -323,6 +264,7 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
   };
 
   const handleListenToPassage = () => {
+    if (!activePassage) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       setError('Text-to-speech is not supported in this browser.');
       return;
@@ -357,18 +299,30 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
     }
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(word);
-    u.rate = 0.78;
+    u.rate = 0.8;
     u.lang = 'en-US';
     window.speechSynthesis.speak(u);
   };
 
+  const cancelAnalysis = () => {
+    cancelledByUserRef.current = true;
+    analyzeAbortRef.current?.abort();
+    analyzeAbortRef.current = null;
+    setAnalyzing(false);
+    setError('Analysis cancelled. You can retry without re-recording.');
+  };
+
   const handleSelectPassage = (p: ReadingPassage) => {
     stopSpeech();
+    analyzeAbortRef.current?.abort();
+    setAnalyzing(false);
     setActivePassage(p);
     setFeedback(null);
     setTranscript('');
     setError('');
+    setLastRecording(null);
     setAudioPlaybackUrl(null);
+    setStudyTab('read');
     setMobilePane('reader');
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -376,10 +330,14 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
   };
 
   const startRecording = async () => {
+    if (!activePassage) return;
     stopSpeech();
+    analyzeAbortRef.current?.abort();
+    setAnalyzing(false);
     setError('');
     setFeedback(null);
     setTranscript('');
+    setLastRecording(null);
     audioChunksRef.current = [];
 
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -390,9 +348,18 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const preferredMime = getSupportedAudioMimeType();
-      const mediaRecorder = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream);
+      const recorderOptions: MediaRecorderOptions = {
+        ...(preferredMime ? { mimeType: preferredMime } : {}),
+        audioBitsPerSecond: 32_000,
+      };
+      let mediaRecorder: MediaRecorder;
+      try {
+        mediaRecorder = new MediaRecorder(stream, recorderOptions);
+      } catch {
+        mediaRecorder = preferredMime
+          ? new MediaRecorder(stream, { mimeType: preferredMime })
+          : new MediaRecorder(stream);
+      }
       const actualMime = (mediaRecorder.mimeType || preferredMime || 'audio/webm').split(';')[0];
       mediaRecorderRef.current = mediaRecorder;
 
@@ -409,6 +376,7 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
         }
         const url = URL.createObjectURL(blob);
         setAudioPlaybackUrl(url);
+        setLastRecording({ blob, mimeType: actualMime });
         await analyzePronunciation(blob, actualMime);
       };
 
@@ -428,13 +396,30 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
   };
 
   const analyzePronunciation = async (audioBlob: Blob, mimeType: string) => {
+    if (!activePassage) return;
+    analyzeAbortRef.current?.abort();
+    cancelledByUserRef.current = false;
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => {
+      controller.abort();
+    }, 24_000);
+
     setAnalyzing(true);
+    setElapsedSec(0);
     setError('');
     try {
       const base64Audio = await blobToBase64(audioBlob);
+      if (base64Audio.length > 5_000_000) {
+        throw new Error(
+          'This recording is a bit too long to analyze at once. Please keep your reading under about 2 minutes and try again.'
+        );
+      }
+      if (analyzeAbortRef.current !== controller) return;
       const res = await authFetch('/api/coach/reading-pronunciation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           passageId: activePassage.id,
           passageText: activePassage.text,
@@ -444,6 +429,7 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
         }),
       });
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (analyzeAbortRef.current !== controller) return;
       if (!res.ok) {
         throw new Error(typeof data.error === 'string' ? data.error : 'Failed to analyze pronunciation.');
       }
@@ -459,11 +445,56 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
       });
       setTranscript(String(data.transcript || ''));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Pronunciation analysis error. Please try again.');
+      if (analyzeAbortRef.current !== controller) return;
+      if (controller.signal.aborted) {
+        setError(
+          cancelledByUserRef.current
+            ? 'Analysis cancelled. You can retry without re-recording.'
+            : 'Analysis took too long and timed out. Tap Retry Analysis below or record a shorter section.'
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Pronunciation analysis error. Please try again.');
+      }
     } finally {
-      setAnalyzing(false);
+      window.clearTimeout(timeoutId);
+      if (analyzeAbortRef.current === controller) {
+        analyzeAbortRef.current = null;
+        setAnalyzing(false);
+      }
     }
   };
+
+  const quizScore = useMemo(() => {
+    if (!activePassage) return 0;
+    return activePassage.questions.reduce((acc, q, idx) => {
+      return acc + (quizAnswers[idx] === q.correctIndex ? 1 : 0);
+    }, 0);
+  }, [activePassage, quizAnswers]);
+
+  const answeredCount = Object.keys(quizAnswers).length;
+  const summaryWordCount = countWords(summaryDraft);
+
+  const handleSaveSummary = () => {
+    if (!activePassage) return;
+    writeSavedSummary(activePassage.id, summaryDraft);
+    const now = new Date();
+    setSummarySavedAt(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  };
+
+  const handleClearSummary = () => {
+    if (!activePassage) return;
+    setSummaryDraft('');
+    writeSavedSummary(activePassage.id, '');
+    setSummarySavedAt(null);
+  };
+
+  const studyTabs: Array<{ id: StudyTab; label: string; icon: typeof BookOpen }> = [
+    { id: 'read', label: 'Read Aloud', icon: Mic },
+    { id: 'quiz', label: 'Quiz (5)', icon: ClipboardCheck },
+    { id: 'vocab', label: `Vocab (${activePassage?.vocabulary.length ?? 0})`, icon: BookMarked },
+    { id: 'expressions', label: 'Expressions', icon: MessageSquareQuote },
+    { id: 'summary', label: 'Summary', icon: PenLine },
+  ];
 
   return (
     <div className="space-y-4 sm:space-y-6 max-w-6xl mx-auto">
@@ -471,13 +502,13 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
       <header className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-sky-300 tracking-wide">
-            Improve Your Reading · A1 to C1 · {READING_PASSAGES.length} Passages
+            Improve Your Reading · A1 to C1 · {TOTAL_READING_PASSAGES} Passages
           </p>
           <h2 className="font-display text-xl sm:text-2xl font-bold text-white tracking-tight mt-1">
-            Read Aloud &amp; Fix Pronunciation
+            Read, Comprehend &amp; Fix Pronunciation
           </h2>
           <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-2xl leading-relaxed">
-            Listen to native pacing, read the passage aloud, and get instant word-by-word phonetic corrections.
+            50 unique CEFR-calibrated passages per level with comprehension quizzes, answer keys, vocabulary, expressions, summary tasks, and instant pronunciation coaching.
           </p>
         </div>
         {onBack && (
@@ -508,7 +539,7 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
               : 'bg-[#0b1026] border-slate-800 text-slate-300 hover:text-white'
           }`}
         >
-          All ({READING_PASSAGES.length})
+          All ({TOTAL_READING_PASSAGES})
         </button>
         {CEFR_LEVELS.map((lvl) => (
           <button
@@ -523,12 +554,12 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
                 : 'bg-[#0b1026] border-slate-800 text-slate-300 hover:text-white'
             }`}
           >
-            {lvl.code} · {lvl.name}
+            {lvl.code} · {lvl.name} ({READING_LEVEL_COUNTS[lvl.code]})
           </button>
         ))}
       </div>
 
-      {/* Mobile View Switcher: keep Reader and Passage Library 1 tap apart */}
+      {/* Mobile View Switcher */}
       <div className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800">
         <button
           type="button"
@@ -537,8 +568,8 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
             mobilePane === 'reader' ? 'bg-violet-600 text-white' : 'text-slate-400 active:text-white'
           }`}
         >
-          <Mic className="w-3.5 h-3.5" />
-          <span>Read &amp; Record</span>
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>Read &amp; Study</span>
         </button>
         <button
           type="button"
@@ -567,242 +598,682 @@ export function ReadingPronunciationLab({ onBack }: ReadingPronunciationLabProps
             <span className="text-[11px] text-slate-500">Tap to open</span>
           </div>
 
-          <div className="space-y-2 lg:max-h-[580px] lg:overflow-y-auto lg:pr-1">
-            {filteredPassages.map((p: ReadingPassage) => {
-              const active = p.id === activePassage.id;
-              return (
+          {/* Search & Topic Filter */}
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search title or keyword..."
+                aria-label="Search reading passages"
+                className="w-full min-h-[40px] pl-8 pr-8 rounded-xl bg-[#060918] border border-slate-800 focus:border-violet-500 focus:outline-none text-xs text-slate-100 placeholder:text-slate-500"
+              />
+              {searchQuery && (
                 <button
-                  key={p.id}
                   type="button"
-                  onClick={() => handleSelectPassage(p)}
-                  className={`w-full min-h-[64px] text-left rtl:text-right p-3.5 rounded-xl border transition ${
-                    active
-                      ? 'bg-violet-600/20 border-violet-500/70 text-white'
-                      : 'bg-[#060918] border-slate-800/80 text-slate-300 hover:border-slate-700 hover:bg-white/5'
-                  }`}
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2"
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className={active ? 'font-bold text-violet-300' : 'font-semibold text-sky-300'}>
-                      {p.cefrLevel} · {p.category}
-                    </span>
-                    <span className="text-slate-500 tabular-nums shrink-0">{p.estimatedMinutes} min</span>
-                  </div>
-                  <h4 className="text-sm font-semibold text-white mt-1 truncate">{p.title}</h4>
+                  <X className="w-3.5 h-3.5" />
                 </button>
-              );
-            })}
+              )}
+            </div>
+
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value as ReadingTopicCategory | 'ALL')}
+              aria-label="Filter passages by topic"
+              className="w-full min-h-[40px] px-3 rounded-xl bg-[#060918] border border-slate-800 focus:border-violet-500 focus:outline-none text-xs text-slate-200"
+            >
+              <option value="ALL">All Topics (12 categories)</option>
+              {TOPIC_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
           </div>
+
+          {libraryError && (
+            <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 p-3 text-xs text-rose-200">
+              {libraryError}
+            </div>
+          )}
+
+          {libraryLoading ? (
+            <div className="space-y-2 py-1" aria-busy="true">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-[66px] rounded-xl bg-[#060918] border border-slate-800/70 animate-pulse"
+                />
+              ))}
+            </div>
+          ) : pagedPassages.length === 0 ? (
+            <div className="rounded-xl bg-[#060918] border border-slate-800/80 p-5 text-center space-y-2">
+              <p className="text-xs text-slate-400">No passages match your filter.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedCategory('ALL');
+                }}
+                className="min-h-[36px] px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700 text-xs font-medium text-slate-200"
+              >
+                Reset filters
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {pagedPassages.map((p) => {
+                const active = activePassage?.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleSelectPassage(p)}
+                    className={`w-full min-h-[64px] text-left rtl:text-right p-3.5 rounded-xl border transition ${
+                      active
+                        ? 'bg-violet-600/20 border-violet-500/70 text-white'
+                        : 'bg-[#060918] border-slate-800/80 text-slate-300 hover:border-slate-700 hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span
+                        className={`truncate ${
+                          active ? 'font-bold text-violet-300' : 'font-semibold text-sky-300'
+                        }`}
+                      >
+                        {p.cefrLevel} · {p.category}
+                      </span>
+                      <span className="text-slate-500 tabular-nums shrink-0">
+                        {p.estimatedMinutes} min
+                      </span>
+                    </div>
+                    <h4 className="text-sm font-semibold text-white mt-1 truncate">{p.title}</h4>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <PaginationBar
+            currentPage={safePassagePage}
+            totalItems={filteredPassages.length}
+            pageSize={PASSAGES_PER_PAGE}
+            onPageChange={setPassagePage}
+            itemLabel="passages"
+            compact
+          />
         </aside>
 
-        {/* Active Reading Workspace & Pronunciation Report */}
+        {/* Active Reading Workspace */}
         <section
           className={`lg:col-span-8 space-y-4 sm:space-y-5 min-w-0 ${
             mobilePane === 'reader' ? 'block' : 'hidden lg:block'
           }`}
         >
-          <div className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-6 space-y-4 sm:space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-emerald-300">
-                  {activePassage.cefrLevel} · {activePassage.category} · {activePassage.wordCount} words
-                </p>
-                <h3 className="font-display text-lg sm:text-xl font-bold text-white mt-1">
-                  {activePassage.title}
-                </h3>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleListenToPassage}
-                className="min-h-[44px] px-4 rounded-xl bg-violet-600/20 hover:bg-violet-600/35 border border-violet-500/40 text-xs font-semibold text-violet-100 flex items-center justify-center gap-2 w-full sm:w-auto shrink-0"
-              >
-                {isPlayingAudio ? (
-                  <>
-                    <Square className="w-3.5 h-3.5 text-emerald-300 fill-current" />
-                    <span>Stop Audio</span>
-                  </>
-                ) : (
-                  <>
-                    <Volume2 className="w-4 h-4 text-violet-300" />
-                    <span>Listen to Model Voice</span>
-                  </>
-                )}
-              </button>
+          {!activePassage ? (
+            <div className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-8 sm:p-12 text-center space-y-3">
+              <div className="w-8 h-8 rounded-full border-2 border-violet-500/35 border-t-sky-400 animate-spin mx-auto" />
+              <p className="text-sm text-slate-400">Loading reading library…</p>
             </div>
-
-            {/* Passage Text */}
-            <div className="rounded-xl bg-[#060918] border border-slate-800 p-4 sm:p-6">
-              <p className="text-[15px] sm:text-base text-slate-100 leading-[1.8] font-sans">
-                {activePassage.text}
-              </p>
-            </div>
-
-            {/* Focus Keywords — tappable to hear isolated pronunciation */}
-            <div>
-              <p className="text-xs text-slate-400 mb-2">Tap any key word to hear pronunciation:</p>
-              <div className="flex flex-wrap gap-2">
-                {activePassage.focusKeywords.map((kw) => (
-                  <button
-                    key={kw}
-                    type="button"
-                    onClick={() => handleSpeakWord(kw)}
-                    className="min-h-[38px] px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700/80 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition"
-                  >
-                    <Volume2 className="w-3.5 h-3.5 text-sky-400" />
-                    <span>{kw}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Primary Recording Control */}
-            <div className="pt-4 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs text-slate-400">
-                {isRecording ? (
-                  <span className="text-rose-300 font-semibold flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
-                    Recording… Read the passage clearly.
-                  </span>
-                ) : (
-                  <span>Record yourself reading aloud for instant phonetic feedback.</span>
-                )}
-              </div>
-
-              {!isRecording ? (
-                <button
-                  type="button"
-                  disabled={analyzing}
-                  onClick={() => void startRecording()}
-                  className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition whitespace-nowrap"
-                >
-                  <Mic className="w-4 h-4 shrink-0" />
-                  <span>Start Reading</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={stopRecording}
-                  className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold flex items-center justify-center gap-2 transition whitespace-nowrap"
-                >
-                  <MicOff className="w-4 h-4 shrink-0" />
-                  <span>Stop &amp; Analyze</span>
-                </button>
-              )}
-            </div>
-
-            {error && (
-              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 p-3.5 text-xs text-rose-200 flex items-center gap-2.5">
-                <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {analyzing && (
-              <div className="rounded-xl bg-[#060918] border border-slate-800 p-6 sm:p-8 text-center space-y-2.5">
-                <div className="w-9 h-9 rounded-full border-2 border-violet-500/35 border-t-sky-400 animate-spin mx-auto" />
-                <p className="text-sm font-semibold text-white">Analyzing your pronunciation…</p>
-                <p className="text-xs text-slate-400">Checking clarity, word stress, and natural pacing.</p>
-              </div>
-            )}
-          </div>
-
-          {/* Pronunciation Feedback Report */}
-          {feedback && (
-            <div className="rounded-2xl bg-[#0b1026] border border-emerald-500/30 p-4 sm:p-6 space-y-4 sm:space-y-5">
-              <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-800">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300 shrink-0">
-                    <Award className="w-5 h-5" />
-                  </div>
+          ) : (
+            <>
+              <div className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-6 space-y-4 sm:space-y-5">
+                {/* Passage Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
                   <div className="min-w-0">
-                    <h3 className="font-display text-base font-bold text-white">Pronunciation Report</h3>
-                    <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">{feedback.encouragement}</p>
+                    <p className="text-xs font-medium text-emerald-300">
+                      {activePassage.cefrLevel} · {activePassage.category} · {activePassage.wordCount} words · ~{activePassage.estimatedMinutes} min read
+                    </p>
+                    <h3 className="font-display text-lg sm:text-xl font-bold text-white mt-1">
+                      {activePassage.title}
+                    </h3>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleListenToPassage}
+                    className="min-h-[44px] px-4 rounded-xl bg-violet-600/20 hover:bg-violet-600/35 border border-violet-500/40 text-xs font-semibold text-violet-100 flex items-center justify-center gap-2 w-full sm:w-auto shrink-0"
+                  >
+                    {isPlayingAudio ? (
+                      <>
+                        <Square className="w-3.5 h-3.5 text-emerald-300 fill-current" />
+                        <span>Stop Audio</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="w-4 h-4 text-violet-300" />
+                        <span>Listen to Model Voice</span>
+                      </>
+                    )}
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFeedback(null);
-                    setAudioPlaybackUrl(null);
-                    setTranscript('');
-                  }}
-                  className="min-h-[40px] px-3 rounded-lg text-xs text-slate-400 hover:text-white shrink-0"
+                {/* Study Tabs */}
+                <div
+                  role="tablist"
+                  aria-label="Passage study activities"
+                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 border-b border-slate-800/80"
                 >
-                  Clear
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 text-center">
-                  <p className="text-xs text-slate-400">Accuracy</p>
-                  <p className="font-display text-2xl font-bold text-emerald-400 mt-1 tabular-nums">
-                    {feedback.accuracyScore}%
-                  </p>
-                </div>
-                <div className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 text-center">
-                  <p className="text-xs text-slate-400">Fluency</p>
-                  <p className="font-display text-2xl font-bold text-sky-400 mt-1 tabular-nums">
-                    {feedback.fluencyScore}%
-                  </p>
-                </div>
-              </div>
-
-              {audioPlaybackUrl && (
-                <div className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <span className="text-xs text-slate-300 font-medium">Your Recording</span>
-                  <audio controls src={audioPlaybackUrl} className="h-10 w-full sm:w-64" />
-                </div>
-              )}
-
-              {transcript && (
-                <div className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 space-y-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    What we heard
-                  </p>
-                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">{transcript}</p>
-                </div>
-              )}
-
-              <div className="space-y-2.5 pt-1">
-                <h4 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                  Pronunciation Fixes ({feedback.mispronouncedWords.length})
-                </h4>
-                {feedback.mispronouncedWords.length === 0 ? (
-                  <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-4 text-center text-xs text-emerald-200">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400 mx-auto mb-1" />
-                    <span>Clear pronunciation across the whole passage!</span>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {feedback.mispronouncedWords.map((item, idx) => (
-                      <div
-                        key={`${item.word}-${idx}`}
-                        className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  {studyTabs.map(({ id, label, icon: Icon }) => {
+                    const active = studyTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setStudyTab(id)}
+                        className={`min-h-[42px] px-3.5 rounded-t-xl text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 border-b-2 transition ${
+                          active
+                            ? 'text-white border-violet-500 bg-violet-600/10'
+                            : 'text-slate-400 border-transparent hover:text-slate-200 hover:bg-white/5'
+                        }`}
                       >
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-bold text-rose-300 line-through">{item.word}</span>
-                            <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                            <span className="text-xs font-bold text-emerald-300">{item.correction}</span>
-                          </div>
-                          <p className="text-xs text-slate-400 leading-relaxed">{item.phoneticTip}</p>
-                        </div>
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
 
+                {/* TAB 1: Read Aloud & Pronunciation */}
+                {studyTab === 'read' && (
+                  <div className="space-y-4 sm:space-y-5">
+                    <div className="rounded-xl bg-[#060918] border border-slate-800 p-4 sm:p-6">
+                      <p className="text-[15px] sm:text-base text-slate-100 leading-[1.85] font-sans">
+                        {activePassage.text}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-slate-400 mb-2">
+                        Tap any focus word to hear isolated pronunciation:
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {activePassage.focusKeywords.map((kw) => (
+                          <button
+                            key={kw}
+                            type="button"
+                            onClick={() => handleSpeakWord(kw)}
+                            className="min-h-[38px] px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700/80 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition"
+                          >
+                            <Volume2 className="w-3.5 h-3.5 text-sky-400" />
+                            <span>{kw}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Primary Recording Control */}
+                    <div className="pt-4 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="text-xs text-slate-400">
+                        {isRecording ? (
+                          <span className="text-rose-300 font-semibold flex items-center gap-2">
+                            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
+                            Recording… Read the passage clearly.
+                          </span>
+                        ) : (
+                          <span>Record yourself reading aloud for instant phonetic feedback.</span>
+                        )}
+                      </div>
+
+                      {!isRecording ? (
                         <button
                           type="button"
-                          onClick={() => handleSpeakWord(item.word)}
-                          className="min-h-[42px] px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 self-stretch sm:self-auto shrink-0 whitespace-nowrap"
+                          disabled={analyzing}
+                          onClick={() => void startRecording()}
+                          className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition whitespace-nowrap"
                         >
-                          <Volume2 className="w-4 h-4 text-sky-400" />
-                          <span>Hear Word</span>
+                          <Mic className="w-4 h-4 shrink-0" />
+                          <span>Start Reading</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={stopRecording}
+                          className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold flex items-center justify-center gap-2 transition whitespace-nowrap"
+                        >
+                          <MicOff className="w-4 h-4 shrink-0" />
+                          <span>Stop &amp; Analyze</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {error && (
+                      <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 p-3.5 text-xs text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+                          <span>{error}</span>
+                        </div>
+                        {lastRecording && !analyzing && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void analyzePronunciation(lastRecording.blob, lastRecording.mimeType)
+                            }
+                            className="min-h-[38px] px-3.5 rounded-lg bg-white/10 hover:bg-white/15 border border-rose-400/30 text-white font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Retry Analysis</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {analyzing && (
+                      <div className="rounded-xl bg-[#060918] border border-slate-800 p-6 sm:p-8 text-center space-y-3">
+                        <div className="w-9 h-9 rounded-full border-2 border-violet-500/35 border-t-sky-400 animate-spin mx-auto" />
+                        <div>
+                          <p className="text-sm font-semibold text-white tabular-nums">
+                            Analyzing your pronunciation… {elapsedSec > 0 ? `${elapsedSec}s` : ''}
+                          </p>
+                          <p className="text-xs text-slate-400 mt-1">
+                            {elapsedSec >= 10
+                              ? 'Still working on your audio — almost ready.'
+                              : 'Checking clarity, word stress, and natural pacing.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={cancelAnalysis}
+                          className="min-h-[38px] px-3.5 rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700 text-xs font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Cancel</span>
                         </button>
                       </div>
-                    ))}
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 2: Comprehension Quiz (5 Qs + Answer Key & Explanations) */}
+                {studyTab === 'quiz' && (
+                  <div className="space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <p className="text-xs text-slate-400">
+                        Answer all 5 multiple-choice questions, then check your answers for the answer key and explanations.
+                      </p>
+                      {quizSubmitted && (
+                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-xs font-bold text-emerald-300 tabular-nums self-start sm:self-auto shrink-0">
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Score: {quizScore} / {activePassage.questions.length}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-4">
+                      {activePassage.questions.map((item, qIdx) => {
+                        const chosen = quizAnswers[qIdx];
+                        const isCorrect = chosen === item.correctIndex;
+                        return (
+                          <div
+                            key={qIdx}
+                            className="rounded-xl bg-[#060918] border border-slate-800 p-4 space-y-3"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="text-sm font-semibold text-white leading-snug">
+                                {qIdx + 1}. {item.question}
+                              </p>
+                              {quizSubmitted && (
+                                <span
+                                  className={`shrink-0 inline-flex items-center gap-1 text-[11px] font-bold ${
+                                    isCorrect ? 'text-emerald-400' : 'text-rose-400'
+                                  }`}
+                                >
+                                  {isCorrect ? (
+                                    <>
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Correct
+                                    </>
+                                  ) : (
+                                    <>
+                                      <XCircle className="w-3.5 h-3.5" />
+                                      Review
+                                    </>
+                                  )}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {item.options.map((opt, oIdx) => {
+                                const selected = chosen === oIdx;
+                                const isRightOption = oIdx === item.correctIndex;
+
+                                let classes =
+                                  'bg-[#0b1026] border-slate-800 text-slate-300 hover:border-slate-600 hover:text-white';
+                                if (quizSubmitted) {
+                                  if (isRightOption) {
+                                    classes =
+                                      'bg-emerald-500/15 border-emerald-500/60 text-emerald-100';
+                                  } else if (selected && !isRightOption) {
+                                    classes =
+                                      'bg-rose-500/15 border-rose-500/60 text-rose-100';
+                                  } else {
+                                    classes = 'bg-[#0b1026] border-slate-800/70 text-slate-500';
+                                  }
+                                } else if (selected) {
+                                  classes =
+                                    'bg-violet-600/20 border-violet-500 text-white';
+                                }
+
+                                return (
+                                  <button
+                                    key={oIdx}
+                                    type="button"
+                                    disabled={quizSubmitted}
+                                    onClick={() =>
+                                      setQuizAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))
+                                    }
+                                    className={`min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left rtl:text-right text-xs sm:text-[13px] flex items-start gap-2.5 transition ${classes}`}
+                                  >
+                                    <span className="font-bold opacity-80 shrink-0 mt-0.5">
+                                      {OPTION_LABELS[oIdx]}.
+                                    </span>
+                                    <span className="leading-snug">{opt}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {quizSubmitted && (
+                              <div className="rounded-lg bg-[#0b1026] border border-slate-800/90 p-3 text-xs text-slate-300 leading-relaxed">
+                                <span className="font-bold text-emerald-300">
+                                  Answer Key ({OPTION_LABELS[item.correctIndex]}):{' '}
+                                </span>
+                                {item.explanation}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs text-slate-500 tabular-nums">
+                        {answeredCount} of {activePassage.questions.length} answered
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!quizSubmitted ? (
+                          <button
+                            type="button"
+                            onClick={() => setQuizSubmitted(true)}
+                            className="min-h-[44px] px-5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition"
+                          >
+                            <ClipboardCheck className="w-4 h-4" />
+                            <span>
+                              {answeredCount === activePassage.questions.length
+                                ? 'Check Answers'
+                                : 'Check & Show Answer Key'}
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuizAnswers({});
+                              setQuizSubmitted(false);
+                            }}
+                            className="min-h-[44px] px-5 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-xs sm:text-sm font-semibold text-slate-100 inline-flex items-center gap-2 transition"
+                          >
+                            <RotateCcw className="w-4 h-4" />
+                            <span>Retake Quiz</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: Vocabulary */}
+                {studyTab === 'vocab' && (
+                  <div className="space-y-3">
+                    <p className="text-xs text-slate-400">
+                      Key vocabulary from this passage with simple English definitions and synonyms.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {activePassage.vocabulary.map((item, idx) => (
+                        <div
+                          key={`${item.word}-${idx}`}
+                          className="rounded-xl bg-[#060918] border border-slate-800 p-4 flex flex-col justify-between gap-3"
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <h4 className="text-sm font-bold text-white">{item.word}</h4>
+                              <button
+                                type="button"
+                                onClick={() => handleSpeakWord(item.word)}
+                                aria-label={`Listen to ${item.word}`}
+                                className="min-h-[34px] px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700/80 text-[11px] font-medium text-sky-300 inline-flex items-center gap-1 shrink-0"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                                <span>Hear</span>
+                              </button>
+                            </div>
+                            <p className="text-xs sm:text-[13px] text-slate-300 leading-relaxed">
+                              {item.definition}
+                            </p>
+                          </div>
+                          {item.synonym && (
+                            <p className="text-[11px] text-slate-400 pt-2 border-t border-slate-800/80">
+                              <span className="font-semibold text-emerald-300">Synonym: </span>
+                              {item.synonym}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 4: Useful Expressions & Collocations */}
+                {studyTab === 'expressions' && (
+                  <div className="space-y-3">
+                    <p className="text-xs text-slate-400">
+                      Natural expressions and collocations used in the text. Tap Hear to practice phrasing and rhythm.
+                    </p>
+                    <div className="space-y-3">
+                      {activePassage.expressions.map((expr, idx) => (
+                        <div
+                          key={`${expr.phrase}-${idx}`}
+                          className="rounded-xl bg-[#060918] border border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <p className="text-sm font-bold text-violet-200">&ldquo;{expr.phrase}&rdquo;</p>
+                            <p className="text-xs sm:text-[13px] text-slate-300 leading-relaxed">
+                              {expr.meaning}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleSpeakWord(expr.phrase)}
+                            className="min-h-[38px] px-3.5 rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700 text-xs font-medium text-sky-300 inline-flex items-center justify-center gap-1.5 shrink-0 self-start sm:self-auto"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            <span>Hear Phrase</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 5: Summary Writing Task */}
+                {studyTab === 'summary' && (
+                  <div className="space-y-4">
+                    <div className="rounded-xl bg-[#060918] border border-slate-800 p-4 space-y-1.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-sky-300">
+                        Short Summary Task
+                      </p>
+                      <p className="text-sm text-slate-100 leading-relaxed">
+                        {activePassage.summaryTask}
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label htmlFor="reading-summary-input" className="text-xs text-slate-400 block">
+                        Write your summary in your own words (saved locally on this device):
+                      </label>
+                      <textarea
+                        id="reading-summary-input"
+                        rows={5}
+                        value={summaryDraft}
+                        onChange={(e) => {
+                          setSummaryDraft(e.target.value);
+                          setSummarySavedAt(null);
+                        }}
+                        placeholder="Write 2–4 clear sentences summarizing the main idea and key details..."
+                        className="w-full rounded-xl bg-[#060918] border border-slate-800 focus:border-violet-500 focus:outline-none p-4 text-sm text-slate-100 placeholder:text-slate-500 leading-relaxed resize-y"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-400 tabular-nums">
+                          {summaryWordCount} {summaryWordCount === 1 ? 'word' : 'words'}
+                          {summarySavedAt ? (
+                            <span className="text-emerald-400 ml-2">· Saved at {summarySavedAt}</span>
+                          ) : null}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleClearSummary}
+                            disabled={!summaryDraft}
+                            className="min-h-[40px] px-3.5 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-40 border border-slate-700 text-xs font-medium text-slate-300 inline-flex items-center gap-1.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Clear</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSaveSummary}
+                            className="min-h-[40px] px-4 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Save Draft</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
-            </div>
+
+              {/* Pronunciation Feedback Report (shown when available in Read Aloud tab) */}
+              {studyTab === 'read' && feedback && (
+                <div className="rounded-2xl bg-[#0b1026] border border-emerald-500/30 p-4 sm:p-6 space-y-4 sm:space-y-5">
+                  <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-800">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300 shrink-0">
+                        <Award className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="font-display text-base font-bold text-white">
+                          Pronunciation Report
+                        </h3>
+                        <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                          {feedback.encouragement}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeedback(null);
+                        setAudioPlaybackUrl(null);
+                        setTranscript('');
+                      }}
+                      className="min-h-[40px] px-3 rounded-lg text-xs text-slate-400 hover:text-white shrink-0"
+                    >
+                      Clear
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 text-center">
+                      <p className="text-xs text-slate-400">Accuracy</p>
+                      <p className="font-display text-2xl font-bold text-emerald-400 mt-1 tabular-nums">
+                        {feedback.accuracyScore}%
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 text-center">
+                      <p className="text-xs text-slate-400">Fluency</p>
+                      <p className="font-display text-2xl font-bold text-sky-400 mt-1 tabular-nums">
+                        {feedback.fluencyScore}%
+                      </p>
+                    </div>
+                  </div>
+
+                  {audioPlaybackUrl && (
+                    <div className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <span className="text-xs text-slate-300 font-medium">Your Recording</span>
+                      <audio controls src={audioPlaybackUrl} className="h-10 w-full sm:w-64" />
+                    </div>
+                  )}
+
+                  {transcript && (
+                    <div className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        What we heard
+                      </p>
+                      <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                        {transcript}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="space-y-2.5 pt-1">
+                    <h4 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                      Pronunciation Fixes ({feedback.mispronouncedWords.length})
+                    </h4>
+                    {feedback.mispronouncedWords.length === 0 ? (
+                      <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-4 text-center text-xs text-emerald-200">
+                        <CheckCircle2 className="w-5 h-5 text-emerald-400 mx-auto mb-1" />
+                        <span>Clear pronunciation across the whole passage!</span>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {feedback.mispronouncedWords.map((item, idx) => (
+                          <div
+                            key={`${item.word}-${idx}`}
+                            className="rounded-xl bg-[#060918] border border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-bold text-rose-300 line-through">
+                                  {item.word}
+                                </span>
+                                <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                <span className="text-xs font-bold text-emerald-300">
+                                  {item.correction}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-400 leading-relaxed">
+                                {item.phoneticTip}
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleSpeakWord(item.word)}
+                              className="min-h-[42px] px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 self-stretch sm:self-auto shrink-0 whitespace-nowrap"
+                            >
+                              <Volume2 className="w-4 h-4 text-sky-400" />
+                              <span>Hear Word</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </section>
       </div>

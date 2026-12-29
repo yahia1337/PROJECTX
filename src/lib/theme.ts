@@ -52,14 +52,19 @@ if (typeof document !== 'undefined') {
   applyThemeToDocument(currentTheme);
 
   // Listen to OS theme changes if system theme is configured
-  if (typeof window !== 'undefined' && window.matchMedia) {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    mq.addEventListener('change', () => {
+    const handleThemeChange = () => {
       if (currentTheme === 'system') {
         const resolved = applyThemeToDocument('system');
         listeners.forEach((fn) => fn('system', resolved));
       }
-    });
+    };
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleThemeChange);
+    } else if (typeof mq.addListener === 'function') {
+      mq.addListener(handleThemeChange);
+    }
   }
 }
 

@@ -45,6 +45,7 @@ import {
   decideGoogleAuthStrategy,
   detectGoogleAuthEnvironment,
   extractFirebaseErrorCode,
+  OAUTH_RETURN_STORAGE_KEY,
   PendingOAuthReturnState,
   savePendingOAuthReturn,
   shouldFallbackToRedirectOnPopupError,
@@ -101,6 +102,71 @@ function getSharedRedirectResult(): Promise<UserCredential | null> {
     sharedRedirectResultPromise = getRedirectResult(auth, browserPopupRedirectResolver);
   }
   return sharedRedirectResultPromise;
+}
+
+function safeSessionStorage(): Storage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(fallback);
+      }
+    }, ms);
+    promise.then(
+      (value) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(value);
+        }
+      },
+      () => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(fallback);
+        }
+      }
+    );
+  });
+}
+
+function hasPendingOAuthRedirect(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const storage = safeSessionStorage();
+    if (storage?.getItem(OAUTH_RETURN_STORAGE_KEY)) {
+      return true;
+    }
+  } catch {
+    // Ignore storage access restrictions on private/in-app mobile browsers
+  }
+  try {
+    const combined = `${window.location.search || ''}&${window.location.hash || ''}`;
+    if (
+      combined.includes('__firebase_request_key') ||
+      /[?&#](code|state|authType|eventId)=/i.test(combined)
+    ) {
+      return true;
+    }
+    const ref = document.referrer || '';
+    if (ref.includes('accounts.google.com') || ref.includes('firebaseapp.com')) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
 }
 
 interface AuthContextValue {
@@ -578,9 +644,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const syncServerTime = useCallback(async (): Promise<number> => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 5_000) : null;
     try {
       const before = Date.now();
-      const res = await fetch('/api/time', { cache: 'no-store' });
+      const res = await fetch('/api/time', {
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
       if (!res.ok) {
         return Date.now() + serverOffsetRef.current;
       }
@@ -597,6 +668,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     } catch {
       // Keep last known server clock offset
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
     }
     const fallback = Date.now() + serverOffsetRef.current;
     setServerNowMs(fallback);
@@ -933,8 +1006,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .catch(() => null);
       }
     };
+    const redirectLikelyPending = hasPendingOAuthRedirect();
     let cancelled = false;
-    let redirectSettled = false;
+    let redirectSettled = !redirectLikelyPending;
     let initialAuthSeen = false;
     let hasCapturedRedirectUser = false;
 
@@ -943,6 +1017,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthReady(true);
       }
     };
+
+    // Hard failsafe so mobile Safari ITP, private mode, in-app WebViews, or slow
+    // cellular networks can never leave the user stuck on a blank screen.
+    const authReadyFailsafeTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        redirectSettled = true;
+        initialAuthSeen = true;
+        setAuthReady(true);
+      }
+    }, 3_500);
 
     const onPageShow = (ev: PageTransitionEvent) => {
       if (ev.persisted) {
@@ -954,12 +1038,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', onReconnectOrFocus);
     window.addEventListener('pageshow', onPageShow);
 
-    void getSharedRedirectResult()
+    const redirectPromise = getSharedRedirectResult()
       .then((cred) => {
         if (cancelled) return;
-        const storedReturn = consumePendingOAuthReturn(
-          typeof window !== 'undefined' ? window.sessionStorage : null
-        );
+        const storedReturn = consumePendingOAuthReturn(safeSessionStorage());
         if (cred?.user) {
           hasCapturedRedirectUser = true;
           authActivationSourceRef.current = 'google_login';
@@ -977,15 +1059,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch((err) => {
         if (cancelled) return;
-        clearPendingOAuthReturn(
-          typeof window !== 'undefined' ? window.sessionStorage : null
-        );
+        clearPendingOAuthReturn(safeSessionStorage());
         setRedirectAuthError(err);
-      })
-      .finally(() => {
+      });
+
+    if (redirectLikelyPending) {
+      void withTimeout(redirectPromise, 3_500, undefined).finally(() => {
         redirectSettled = true;
         maybeMarkReady();
       });
+    }
 
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (cancelled) return;
@@ -994,7 +1077,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (hasCapturedRedirectUser) {
           authActivationSourceRef.current = 'google_login';
         }
-        await Promise.all([loadProfileAndRoles(nextUser), syncServerTime()]);
+        // Let the profile and server clock finish loading without stalling the
+        // initial render forever on slow mobile connections.
+        const profileSync = Promise.all([loadProfileAndRoles(nextUser), syncServerTime()]);
+        await withTimeout(profileSync, 2_500, undefined);
       } else {
         remoteDocExistsRef.current = false;
         setTrialJustStarted(false);
@@ -1010,6 +1096,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       cancelled = true;
+      window.clearTimeout(authReadyFailsafeTimer);
       window.clearInterval(resyncTimer);
       window.removeEventListener('online', onReconnectOrFocus);
       document.removeEventListener('visibilitychange', onReconnectOrFocus);
@@ -1047,7 +1134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         typeof window !== 'undefined'
           ? `${window.location.pathname}${window.location.search}${window.location.hash}`
           : '/';
-      const storage = typeof window !== 'undefined' ? window.sessionStorage : null;
+      const storage = safeSessionStorage();
 
       if (strategy === 'redirect') {
         savePendingOAuthReturn(storage, currentRelativeUrl);

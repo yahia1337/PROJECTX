@@ -141,6 +141,44 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
     }
   }
 
+  // Automatically retry once on transient server/proxy saturation (502/503 on safe GETs, or explicit AI_QUEUE_BUSY before execution)
+  if (sameOrigin && (response.status === 503 || response.status === 502) && !init.signal?.aborted) {
+    let shouldRetry = method === 'GET' || method === 'HEAD';
+    if (!shouldRetry && response.status === 503) {
+      try {
+        const errData = (await response.clone().json()) as { code?: string };
+        shouldRetry = errData?.code === 'AI_QUEUE_BUSY' || errData?.code === 'SERVER_BUSY';
+      } catch {
+        shouldRetry = false;
+      }
+    }
+    if (shouldRetry) {
+      const retryAfterHeader = Number(response.headers.get('Retry-After'));
+      const waitMs = Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 && retryAfterHeader <= 4
+        ? retryAfterHeader * 600 + Math.random() * 400
+        : 700 + Math.random() * 450;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, waitMs);
+        init.signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true }
+        );
+      });
+      if (!init.signal?.aborted) {
+        return fetch(input, {
+          ...init,
+          headers,
+          credentials: sameOrigin ? 'same-origin' : 'omit',
+          cache: 'no-store',
+        });
+      }
+    }
+  }
+
   return response;
 }
 

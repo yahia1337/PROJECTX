@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Volume2, VolumeX } from 'lucide-react';
 import { sound } from '../lib/sound';
@@ -14,6 +14,8 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
   const [minElapsed, setMinElapsed] = useState(false);
   const [exiting, setExiting] = useState(false);
   const [soundOn, setSoundOn] = useState(() => sound.isEnabled());
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
 
   useEffect(() => {
     const unsub = sound.subscribe(setSoundOn);
@@ -34,11 +36,20 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
 
     const prefersReduced =
       typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const timer = window.setTimeout(() => setMinElapsed(true), prefersReduced ? 350 : 1850);
+    let maxDoneTimer: number | null = null;
+    const maxTimer = window.setTimeout(() => {
+      setMinElapsed(true);
+      setExiting(true);
+      maxDoneTimer = window.setTimeout(() => onFinishRef.current(), 220);
+    }, 4500);
     return () => {
       unsub();
       window.clearTimeout(timer);
+      window.clearTimeout(maxTimer);
+      if (maxDoneTimer !== null) window.clearTimeout(maxDoneTimer);
       window.removeEventListener('pointerdown', unlockOnce);
       window.removeEventListener('keydown', unlockOnce);
     };
@@ -47,10 +58,10 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
   useEffect(() => {
     if (minElapsed && ready && !exiting) {
       setExiting(true);
-      const done = window.setTimeout(onFinish, 520);
+      const done = window.setTimeout(() => onFinishRef.current(), 520);
       return () => window.clearTimeout(done);
     }
-  }, [minElapsed, ready, exiting, onFinish]);
+  }, [minElapsed, ready, exiting]);
 
   const handleSkip = () => {
     if (exiting) return;

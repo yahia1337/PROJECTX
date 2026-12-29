@@ -385,6 +385,13 @@ export function attachConnectWebSocket(opts: AttachConnectWsOptions): void {
   }
 
   opts.httpServer.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => {
+      try {
+        socket.destroy();
+      } catch {
+        // ignore socket cleanup error
+      }
+    });
     try {
       const host = req.headers.host || 'localhost';
       const url = new URL(req.url || '/', `http://${host}`);

@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookOpen,
   BookOpenCheck,
+  Briefcase,
   Check,
   ChevronRight,
   Compass,
@@ -42,6 +43,7 @@ export type WorkspaceView =
   | 'lessons'
   | 'reading'
   | 'coach'
+  | 'interview'
   | 'callcenter'
   | 'connect'
   | 'writing'
@@ -64,6 +66,7 @@ const VIEW_LABELS: Record<WorkspaceView, string> = {
   lessons: 'CEFR Learning Hub',
   reading: 'Improve Your Reading',
   coach: 'AI Speaking Coach',
+  interview: 'Job Interview',
   callcenter: 'Call Center Shift',
   connect: 'Fluentra Connect',
   writing: 'Writing Lab',
@@ -75,7 +78,7 @@ const VIEW_LABELS: Record<WorkspaceView, string> = {
   settings: 'Settings & Preferences',
 };
 
-const PREMIUM_VIEWS = new Set<WorkspaceView>(['lessons', 'reading', 'coach', 'callcenter', 'writing', 'ielts']);
+const PREMIUM_VIEWS = new Set<WorkspaceView>(['lessons', 'reading', 'coach', 'interview', 'callcenter', 'writing', 'ielts']);
 
 export function WorkspaceLayout({
   activeView,
@@ -150,6 +153,7 @@ export function WorkspaceLayout({
       title: 'Practice & Exams',
       items: [
         { id: 'coach', label: t('nav.coach', 'Speaking Coach'), icon: Mic, show: true },
+        { id: 'interview', label: t('nav.interview', 'Job Interview'), icon: Briefcase, show: true },
         { id: 'callcenter', label: 'Call Center Shift', icon: Headphones, show: true },
         { id: 'ielts', label: t('nav.ielts', 'IELTS Navigator'), icon: Compass, show: true },
       ],
@@ -255,7 +259,7 @@ export function WorkspaceLayout({
         </button>
       </div>
 
-      <nav className="flex-1 px-3 py-3 sm:px-3.5 sm:py-4 space-y-5 overflow-y-auto overscroll-contain">
+      <nav className="flex-1 min-h-0 px-3 py-3 sm:px-3.5 sm:py-4 space-y-5 overflow-y-auto overscroll-contain">
         {navSections.map((section) => {
           const visibleItems = section.items.filter((item) => item.show);
           if (visibleItems.length === 0) return null;
@@ -385,8 +389,9 @@ export function WorkspaceLayout({
   const mobileBottomItems: Array<{ id: WorkspaceView; label: string; ariaLabel?: string; icon: typeof LayoutDashboard }> = [
     { id: 'dashboard', label: t('common.home', 'Home'), icon: LayoutDashboard },
     { id: 'lessons', label: 'Lessons', icon: BookOpen },
-    { id: 'coach', label: 'Coach', icon: Mic },
     { id: 'reading', label: 'Reading', ariaLabel: t('nav.reading', 'Improve Your Reading'), icon: BookOpenCheck },
+    { id: 'coach', label: 'Coach', icon: Mic },
+    { id: 'interview', label: 'Interview', ariaLabel: t('nav.interview', 'Job Interview'), icon: Briefcase },
   ];
 
   const isDrawerSecondaryActive = !mobileBottomItems.some((item) => item.id === activeView);
@@ -561,12 +566,12 @@ export function WorkspaceLayout({
         </main>
       </div>
 
-      {/* Bottom Navigation Bar (4 primary destinations + structured menu trigger across all screen sizes) */}
+      {/* Bottom Navigation Bar (5 primary destinations + structured menu trigger across all screen sizes) */}
       <nav
         aria-label="Primary bottom navigation"
         className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/80 bg-[#080d20]/95 backdrop-blur-md safe-pb"
       >
-        <div className="max-w-2xl mx-auto grid grid-cols-5 h-[62px]">
+        <div className="max-w-2xl mx-auto grid grid-cols-6 h-[62px]">
           {mobileBottomItems.map((item) => {
             const Icon = item.icon;
             const active = activeView === item.id;
@@ -577,18 +582,18 @@ export function WorkspaceLayout({
                 type="button"
                 aria-label={item.ariaLabel || item.label}
                 onClick={() => handleNav(locked ? 'upgrade' : item.id)}
-                className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 transition-colors active:scale-95 ${
+                className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-0.5 transition-colors active:scale-95 ${
                   active ? 'text-violet-300' : locked ? 'text-slate-600' : 'text-slate-400 active:text-white'
                 }`}
               >
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 w-8 h-0.5 rounded-full bg-violet-400"
+                    className="absolute top-0 w-7 h-0.5 rounded-full bg-violet-400"
                   />
                 )}
                 <Icon className="w-[18px] h-[18px] shrink-0" />
-                <span className="text-[11px] font-medium truncate max-w-full leading-tight">
+                <span className="text-[10px] sm:text-[11px] font-medium truncate max-w-full leading-tight">
                   {item.label}
                 </span>
               </button>
@@ -597,7 +602,7 @@ export function WorkspaceLayout({
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 transition-colors active:scale-95 ${
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-0.5 transition-colors active:scale-95 ${
               isDrawerSecondaryActive ? 'text-violet-300' : 'text-slate-400 active:text-white'
             }`}
             aria-label="Open full navigation menu"
@@ -605,7 +610,7 @@ export function WorkspaceLayout({
             {isDrawerSecondaryActive && (
               <span
                 aria-hidden="true"
-                className="absolute top-0 w-8 h-0.5 rounded-full bg-violet-400"
+                className="absolute top-0 w-7 h-0.5 rounded-full bg-violet-400"
               />
             )}
             <span className="relative">
@@ -617,7 +622,7 @@ export function WorkspaceLayout({
                 />
               )}
             </span>
-            <span className="text-[11px] font-medium leading-tight">More</span>
+            <span className="text-[10px] sm:text-[11px] font-medium leading-tight">More</span>
           </button>
         </div>
       </nav>

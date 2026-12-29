@@ -19,6 +19,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
+import { PaginationBar } from './PaginationBar';
 import { db, handleFirestoreError, OperationType, sanitizeDocId } from '../lib/firebase';
 import {
   adjustCourseShard,
@@ -59,7 +60,8 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
   const [selectedLevel, setSelectedLevel] = useState<CefrLevel | 'ALL'>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<SkillCategory | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [visibleCount, setVisibleCount] = useState(9);
+  const [currentPage, setCurrentPage] = useState(1);
+  const LESSONS_PER_PAGE = 6;
 
   // Active lesson view
   const [activeLesson, setActiveLesson] = useState<LessonItem | null>(null);
@@ -231,8 +233,13 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
     });
   }, [lessons, selectedCourseId, selectedLevel, selectedCategory, searchQuery]);
 
-  const visibleLessons = filteredLessons.slice(0, visibleCount);
-  const hasMoreVisible = visibleLessons.length < filteredLessons.length;
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedCourseId, selectedLevel, selectedCategory, searchQuery]);
+
+  const totalLessonPages = Math.max(1, Math.ceil(filteredLessons.length / LESSONS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalLessonPages);
+  const visibleLessons = filteredLessons.slice((safePage - 1) * LESSONS_PER_PAGE, safePage * LESSONS_PER_PAGE);
 
   const handleToggleEnroll = async (course: CourseRecord) => {
     if (!user) return;
@@ -876,7 +883,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
             <button
               onClick={() => {
                 setSelectedLevel('ALL');
-                setVisibleCount(9);
+                setCurrentPage(1);
               }}
               className={`px-3 py-2 min-h-[38px] shrink-0 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 selectedLevel === 'ALL' ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
@@ -889,7 +896,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                 key={l.code}
                 onClick={() => {
                   setSelectedLevel(l.code);
-                  setVisibleCount(9);
+                  setCurrentPage(1);
                 }}
                 className={`px-3 py-2 min-h-[38px] shrink-0 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   selectedLevel === l.code ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
@@ -995,16 +1002,18 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
             })}
           </div>
 
-          {hasMoreVisible && (
-            <div className="flex justify-center">
-              <button
-                onClick={() => setVisibleCount((c) => c + 9)}
-                className="px-5 py-2 rounded-lg border border-slate-700 hover:border-violet-500/60 text-xs font-semibold text-slate-200 hover:text-white transition-colors"
-              >
-                Show More Lessons ({filteredLessons.length - visibleLessons.length} remaining)
-              </button>
-            </div>
-          )}
+          <PaginationBar
+            currentPage={safePage}
+            totalItems={filteredLessons.length}
+            pageSize={LESSONS_PER_PAGE}
+            onPageChange={(page) => {
+              setCurrentPage(page);
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            itemLabel="lessons"
+          />
         </div>
       )}
     </div>

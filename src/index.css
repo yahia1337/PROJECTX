@@ -27,12 +27,15 @@ html {
   font-family: var(--font-sans);
   background-color: var(--bg-canvas);
   color: #f1f5f9;
+  overflow-x: hidden;
   overflow-x: clip;
   -webkit-text-size-adjust: 100%;
 }
 
 body {
+  overflow-x: hidden;
   overflow-x: clip;
+  min-height: 100vh;
   min-height: 100dvh;
   -webkit-tap-highlight-color: transparent;
 }

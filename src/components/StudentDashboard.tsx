@@ -4,6 +4,7 @@ import {
   Award,
   BookOpen,
   BookOpenCheck,
+  Briefcase,
   CheckCircle2,
   Compass,
   Download,
@@ -280,6 +281,13 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
           >
             <Headphones className="w-4 h-4 text-emerald-300 shrink-0" />
             <span>Call Center</span>
+          </button>
+          <button
+            onClick={() => onNavigate('interview')}
+            className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 min-h-[46px] sm:min-h-[44px] rounded-xl sm:rounded-lg bg-[#080d20]/80 border border-slate-700/80 hover:border-emerald-500/60 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
+          >
+            <Briefcase className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span className="truncate">Job Interview</span>
           </button>
           <button
             onClick={() => {
