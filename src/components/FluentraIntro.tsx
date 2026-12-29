@@ -38,13 +38,13 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const timer = window.setTimeout(() => setMinElapsed(true), prefersReduced ? 350 : 1850);
+    const timer = window.setTimeout(() => setMinElapsed(true), prefersReduced ? 300 : 1400);
     let maxDoneTimer: number | null = null;
     const maxTimer = window.setTimeout(() => {
       setMinElapsed(true);
       setExiting(true);
       maxDoneTimer = window.setTimeout(() => onFinishRef.current(), 220);
-    }, 4500);
+    }, 3200);
     return () => {
       unsub();
       window.clearTimeout(timer);
@@ -56,9 +56,9 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
   }, []);
 
   useEffect(() => {
-    if (minElapsed && ready && !exiting) {
+    if (minElapsed && !exiting) {
       setExiting(true);
-      const done = window.setTimeout(() => onFinishRef.current(), 520);
+      const done = window.setTimeout(() => onFinishRef.current(), 420);
       return () => window.clearTimeout(done);
     }
   }, [minElapsed, ready, exiting]);
@@ -82,16 +82,17 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
           key="fluentra-intro"
           initial={{ opacity: 1 }}
           exit={{ opacity: 0, y: -12 }}
-          transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed inset-0 z-[100] bg-[#060918] flex flex-col items-center justify-center overflow-hidden select-none"
+          transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none"
+          style={{ backgroundColor: '#060918', color: '#f8fafc' }}
           role="status"
           aria-label="Loading Fluentra"
         >
           {/* Ambient radial violet & blue bloom */}
           <motion.div
-            initial={{ opacity: 0, scale: 0.85 }}
+            initial={{ opacity: 0.7, scale: 0.92 }}
             animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
             className="pointer-events-none absolute w-[520px] h-[520px] rounded-full"
             style={{
               background:
@@ -102,10 +103,11 @@ export function FluentraIntro({ ready, onFinish }: FluentraIntroProps) {
           <div dir="ltr" className="relative flex flex-col items-center">
             {/* Minimalist Fluentra Monogram */}
             <motion.div
-              initial={{ opacity: 0, scale: 0.82, y: 12 }}
+              initial={{ opacity: 1, scale: 0.92, y: 4 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-              className="mb-5 w-14 h-14 rounded-2xl border border-violet-400/30 bg-[#0d1330]/80 flex items-center justify-center shadow-[0_0_40px_-10px_rgba(124,58,237,0.55)]"
+              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+              className="mb-5 w-14 h-14 rounded-2xl border border-violet-400/30 flex items-center justify-center shadow-[0_0_40px_-10px_rgba(124,58,237,0.55)]"
+              style={{ backgroundColor: 'rgba(13, 19, 48, 0.9)' }}
             >
               <svg
                 viewBox="0 0 36 36"

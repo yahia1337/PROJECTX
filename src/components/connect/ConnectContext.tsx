@@ -147,7 +147,11 @@ function readInitialNotifPermission(): NotificationPermission | 'unsupported' {
   if (typeof window === 'undefined' || typeof Notification === 'undefined') {
     return 'unsupported';
   }
-  return Notification.permission;
+  try {
+    return Notification.permission;
+  } catch {
+    return 'unsupported';
+  }
 }
 
 export function ConnectProvider({ children }: { children: ReactNode }) {
@@ -241,9 +245,13 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
       if (
         typeof document === 'undefined' ||
         typeof Notification === 'undefined' ||
-        !document.hidden ||
-        Notification.permission !== 'granted'
+        !document.hidden
       ) {
+        return;
+      }
+      try {
+        if (Notification.permission !== 'granted') return;
+      } catch {
         return;
       }
       if (notifiedIdsRef.current.has(dedupeId)) return;
@@ -274,7 +282,11 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
       const result = await Notification.requestPermission();
       setBrowserNotifPermission(result);
     } catch {
-      setBrowserNotifPermission(Notification.permission);
+      try {
+        setBrowserNotifPermission(Notification.permission);
+      } catch {
+        setBrowserNotifPermission('unsupported');
+      }
     }
   }, []);
 

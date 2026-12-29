@@ -8,6 +8,7 @@ import {
   GoogleAuthProvider,
   indexedDBLocalPersistence,
   initializeAuth,
+  inMemoryPersistence,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import appletFirebaseConfig from '../../firebase-applet-config.json';
@@ -58,6 +59,7 @@ function createAuthInstance(): Auth {
         indexedDBLocalPersistence,
         browserLocalPersistence,
         browserSessionPersistence,
+        inMemoryPersistence,
       ],
       popupRedirectResolver: browserPopupRedirectResolver,
     });

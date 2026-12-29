@@ -548,7 +548,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [dismissedNotifIds, setDismissedNotifIds] = useState<Set<string>>(() => {
     try {
       const raw = window.localStorage.getItem('fluentra_dismissed_trial_notifs');
-      return raw ? new Set(JSON.parse(raw) as string[]) : new Set<string>();
+      if (!raw) return new Set<string>();
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((item): item is string => typeof item === 'string'))
+        : new Set<string>();
     } catch {
       return new Set<string>();
     }
