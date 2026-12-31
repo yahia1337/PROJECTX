@@ -393,7 +393,7 @@ export function registerCallCenterRoutes(
         } else {
           const interaction = await withTimeout(
             cfg.aiClient.interactions.create({
-              model: cfg.assertAllowedModel('gemini-helium'),
+              model: cfg.assertAllowedModel('gemini-2.5-flash'),
               input: promptInput,
               system_instruction: systemInstruction,
               store: false,
@@ -539,7 +539,7 @@ Also provide:
       try {
         const evalInteraction = await withTimeout(
           cfg.aiClient.interactions.create({
-            model: cfg.assertAllowedModel('gemini-helium'),
+            model: cfg.assertAllowedModel('gemini-2.5-flash'),
             input: evaluationPrompt,
             system_instruction:
               'You are an authoritative, encouraging Customer Care QA Examiner. Output strictly valid JSON.',

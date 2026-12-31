@@ -157,7 +157,7 @@ export function IeltsWritingLab({
       if (user?.uid) {
         void logAiUsage(
           'ielts_writing',
-          data.usage?.model || 'gemini-helium',
+          data.usage?.model || 'gemini-2.5-flash',
           data.usage?.estimatedTokens || 650
         );
       }

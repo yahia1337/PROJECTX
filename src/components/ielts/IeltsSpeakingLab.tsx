@@ -681,7 +681,7 @@ export function IeltsSpeakingLab({
       if (user?.uid) {
         void logAiUsage(
           'ielts_speaking',
-          data.usage?.model || 'gemini-helium',
+          data.usage?.model || 'gemini-2.5-flash',
           data.usage?.estimatedTokens || 550
         );
       }

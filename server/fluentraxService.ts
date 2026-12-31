@@ -274,7 +274,7 @@ Return strictly valid JSON with keys: "openingGreeting", "firstQuestion", "activ
       const interaction = await runWithRetry(async () => {
         aiClient.refreshClientsIfNeeded();
         return aiClient.createInteraction({
-          model: aiClient.assertAllowedModel('gemini-helium'),
+          model: aiClient.assertAllowedModel('gemini-2.5-flash'),
           input: prompt,
           system_instruction: systemInstruction,
           store: false,
@@ -429,7 +429,7 @@ Return strictly valid JSON.`;
       const interaction = await runWithRetry(async () => {
         aiClient.refreshClientsIfNeeded();
         return aiClient.createInteraction({
-          model: aiClient.assertAllowedModel('gemini-helium'),
+          model: aiClient.assertAllowedModel('gemini-2.5-flash'),
           input: inputPayload,
           system_instruction: systemInstruction,
           store: false,
@@ -648,7 +648,7 @@ Generate the complete, ultra-detailed FluentraX JSON coaching dossier for PDF ex
       const interaction = await runWithRetry(async () => {
         aiClient.refreshClientsIfNeeded();
         return aiClient.createInteraction({
-          model: aiClient.assertAllowedModel('gemini-helium'),
+          model: aiClient.assertAllowedModel('gemini-2.5-flash'),
           input: prompt,
           system_instruction: systemInstruction,
           store: false,
