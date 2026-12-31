@@ -167,7 +167,7 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
       void speakInterviewLine({
         text,
         voice,
-        style: `Natural, clear ${target?.moodLabel || 'professional'} HR recruiter speaking on a live phone interview`,
+        style: `Casual, genuinely curious ${target?.moodLabel || 'friendly'} recruiter chatting live on a phone call — relaxed natural pauses, warm reactions, never scripted or robotic`,
         lang: target?.accentHint || 'en-US',
         pitch,
         rate,

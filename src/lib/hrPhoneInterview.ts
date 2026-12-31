@@ -190,38 +190,38 @@ export const HR_MOOD_OPTIONS: Array<{ id: HrRecruiterMood | 'random'; label: str
 
 const OPENING_QUESTIONS: Record<HrCefrLevel, string[]> = {
   A2: [
-    'Can you tell me a little bit about yourself?',
-    'Why do you want this job with our company?',
-    'Tell me about one job or project you liked doing.',
+    'Before we talk about the job, how’s your day going — and what made you click apply today?',
+    'So tell me in your own words: what kind of work do you actually enjoy doing?',
+    'Just casually, what’s one thing you did recently that you felt really proud of?',
   ],
   B1: [
-    'To get started, could you tell me about yourself and why you applied today?',
-    'Walk me through your background briefly — what kind of work have you been doing lately?',
-    'Thanks for picking up! Tell me a bit about yourself and what makes you a good fit for this role.',
+    'Forget the formal speech for a second — what’s been keeping you busy lately, and why did this role catch your eye?',
+    'I’ve got your details open, though I’d way rather hear it from you: what kind of work makes you forget to check the clock?',
+    'Easy opener — if we ended up working together, what should I know about you first?',
   ],
   B2: [
-    'To kick things off, give me a quick overview of your background and what caught your eye about this role.',
-    'Thanks for hopping on a quick call! Tell me about yourself in about a minute — focus on what you want me to remember.',
-    'I have your name right here, but I’d rather hear it from you: who are you professionally, and why this team?',
+    'Skip the rehearsed intro — tell me what you’ve actually been excited about lately and why this team felt worth a call.',
+    'Honest question to kick us off: what’s one thing on your mind when you picture a job you wouldn’t want to quit in six months?',
+    'Before we get into anything serious, give me the real version — how did you end up interested in this kind of role?',
   ],
   C1: [
-    'Let’s jump straight in — walk me through the thread connecting your recent experience to this role in under ninety seconds.',
-    'Before we dive into specifics, pitch yourself briefly: what brings you to this call today, and why now?',
-    'Thanks for taking my call. Give me the headline version of your background and what you bring to a fast-moving team.',
+    'Let’s skip the usual resume pitch — what’s a problem you actually like solving that made you want to talk to us?',
+    'I’m curious right out of the gate: what kind of work drains your energy fast, and what does the opposite?',
+    'No textbook answers needed — what’s the honest story behind why you’re looking at this move right now?',
   ],
 };
 
 export const UNEXPECTED_CURVEBALL_EXAMPLES: string[] = [
-  'Why should we NOT hire you?',
-  'Your manager asks you to cover a last-minute weekend shift in two hours — how do you answer?',
-  'Tell me about a real mistake you made recently and didn’t expect.',
-  'If I asked your last teammate or teacher to complain about one habit of yours, what would they say?',
-  'Convince me you will still sound genuinely polite on your 70th call of the day.',
-  'Explain what your favorite app does to someone who has never used a smartphone — in two sentences.',
-  'A caller tells you your English is hard to understand. How do you respond without freezing up?',
-  'What would you do during your very first week if nobody had time to train you properly?',
-  'Tell me something about yourself that is NOT on your CV.',
-  'Give me a quick answer: would you rather be fast or 100% accurate — and why?',
+  'What’s something totally normal about a job that secretly drives you crazy?',
+  'Your manager texts asking if you can jump on a sudden shift in two hours — what’s your honest first thought and reply?',
+  'Tell me about a time you messed something up and couldn’t blame anyone else — how did you handle the awkward part?',
+  'If I grabbed a coffee with someone you worked closely with, what’s the first funny or annoying habit they’d mention?',
+  'It’s hour seven, everyone’s tired, and a caller snaps at you over something tiny — how do you stay real without snapping back?',
+  'Explain what your favorite app does to your grandparent in two simple sentences.',
+  'Someone politely interrupts and says they didn’t catch your English — how do you handle it smoothly without panicking?',
+  'Suppose nobody had time to train you properly in week one. What would you actually do on day two?',
+  'Give me one real thing about you that would never show up on a CV.',
+  'Quick gut call: if you had to pick one under pressure — being fast or being 100% accurate — which wins for you and why?',
 ];
 
 export function normalizeHrCefr(level?: string): HrCefrLevel {
@@ -261,10 +261,10 @@ export function buildOpeningGreeting(
   const question = questions[Math.floor(Math.random() * questions.length)];
 
   const introByMood: Record<HrRecruiterMood, string> = {
-    warm: `Hi! This is ${recruiter.name} calling from ${track.companyName} about the ${track.roleTitle} role. Thanks so much for making time — don't be nervous, we'll just chat naturally.`,
-    professional: `Hello, this is ${recruiter.name} from the HR team at ${track.companyName}. I'm calling regarding your application for the ${track.roleTitle} position.`,
-    fast_paced: `Hey there, ${recruiter.name} calling from ${track.companyName} — I've got about ten minutes between calls to screen for our ${track.roleTitle} opening, so let's keep it crisp.`,
-    skeptical: `Good afternoon, ${recruiter.name} from ${track.companyName} HR. I'm doing quick phone screens for our ${track.roleTitle} role today to check communication skills and job readiness.`,
+    warm: `Hey! It’s ${recruiter.name} over at ${track.companyName}. Thanks for picking up — seriously, relax, this is just a normal chat about the ${track.roleTitle} opening.`,
+    professional: `Hi, it’s ${recruiter.name} from ${track.companyName}. Really glad we connected for a few minutes to talk through the ${track.roleTitle} role.`,
+    fast_paced: `Hey there, ${recruiter.name} calling from ${track.companyName}! Just grabbed ten minutes between meetings to chat about our ${track.roleTitle} role, so let’s jump right in.`,
+    skeptical: `Hey, ${recruiter.name} from ${track.companyName} here. I’m keeping these quick and real today — I just want to hear how you think and talk.`,
   };
 
   return {
