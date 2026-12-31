@@ -2015,7 +2015,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
                   }
                 }}
                 aria-label="Switch interview phase"
-                className="shrink-0 min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-violet-500/50 text-[11px] sm:text-xs font-medium text-violet-200 focus:outline-none focus:border-violet-400"
+                className="shrink-0 min-h-[38px] sm:min-h-0 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-violet-500/50 text-[11px] sm:text-xs font-medium text-violet-200 focus:outline-none focus:border-violet-400"
               >
                 <option value="hr_interview">HR Recruiter</option>
                 {CUSTOMER_SCENARIOS.map((sc) => (
@@ -2033,7 +2033,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
                     'Returned to Normal Coach Mode.'
                   )
                 }
-                className="shrink-0 min-h-[34px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-slate-700 hover:border-slate-500 text-[11px] sm:text-xs font-medium text-slate-300 hover:text-white transition-colors"
+                className="shrink-0 min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-slate-700 hover:border-slate-500 text-[11px] sm:text-xs font-medium text-slate-300 hover:text-white transition-colors"
                 title="Exit Interview Roleplay Mode"
               >
                 <LogOut className="w-3 h-3" />
@@ -2046,7 +2046,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
             value={cefrLevel}
             onChange={(e) => handleMidSessionLevelChange(e.target.value as CefrLevel)}
             aria-label="Adapt speaking level live"
-            className="shrink-0 min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-slate-700 text-[11px] sm:text-xs font-semibold text-white focus:outline-none focus:border-violet-500"
+            className="shrink-0 min-h-[38px] sm:min-h-0 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-slate-700 text-[11px] sm:text-xs font-semibold text-white focus:outline-none focus:border-violet-500"
           >
             {CEFR_LEVELS.map((l) => (
               <option key={l.code} value={l.code}>
@@ -2060,7 +2060,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
             value={coachingStyle}
             onChange={(e) => handleMidSessionStyleChange(e.target.value as CoachingStyle)}
             aria-label="Adjust conversation style live"
-            className="shrink-0 min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-slate-700 text-[11px] sm:text-xs font-medium text-sky-200 focus:outline-none focus:border-sky-500"
+            className="shrink-0 min-h-[38px] sm:min-h-0 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-slate-700 text-[11px] sm:text-xs font-medium text-sky-200 focus:outline-none focus:border-sky-500"
           >
             {COACHING_STYLES.map((st) => (
               <option key={st.id} value={st.id}>
@@ -2337,17 +2337,24 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
           </div>
 
           {/* 5 Live Tracked Skill Bars (compact 1-row strip on mobile, full cards on desktop) */}
-          <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5 pt-2.5 sm:pt-3.5 border-t border-slate-800/80">
+          <div className="grid grid-cols-5 gap-1 sm:gap-2.5 pt-2.5 sm:pt-3.5 border-t border-slate-800/80">
             {SKILL_META.map((sk) => {
               const val = skillScores[sk.key];
-              const shortLabel = sk.label.slice(0, 4);
+              const mobileShortLabelMap: Record<string, string> = {
+                pronunciation: 'Pron.',
+                fluency: 'Fluency',
+                grammar: 'Grammar',
+                vocabulary: 'Vocab',
+                comprehension: 'Compreh.',
+              };
+              const shortLabel = mobileShortLabelMap[sk.key] || sk.label.slice(0, 5);
               return (
                 <div
                   key={sk.key}
-                  className="rounded-lg bg-[#070c1e] border border-slate-800/80 px-1.5 py-1.5 sm:p-2.5 text-center sm:text-left min-w-0"
+                  className="rounded-lg bg-[#070c1e] border border-slate-800/80 px-1 py-1.5 sm:p-2.5 text-center sm:text-left min-w-0"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[10px] gap-0.5 sm:mb-1.5">
-                    <span className="text-slate-400 truncate sm:hidden">{shortLabel}</span>
+                    <span className="text-slate-400 truncate sm:hidden tracking-tight">{shortLabel}</span>
                     <span className="text-slate-400 truncate hidden sm:inline">{sk.label}</span>
                     <span className="font-mono font-semibold text-white tabular-nums">
                       {val > 0 ? val : '—'}
@@ -2469,7 +2476,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
 
         {/* Right: Live Transcript & Gentle Teacher Corrections */}
         <aside
-          className={`lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] flex-col h-[calc(100svh-220px)] min-h-[340px] max-h-[560px] lg:h-[580px] lg:max-h-none ${
+          className={`lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0b1026] flex-col h-[calc(100dvh-250px)] min-h-[320px] max-h-[540px] lg:h-[580px] lg:max-h-none ${
             mobileLiveView === 'chat' ? 'flex' : 'hidden lg:flex'
           }`}
         >

@@ -2087,6 +2087,7 @@ const MAX_CONCURRENT_API_REQUESTS = 250;
 const FAST_PATH_API_ROUTES = new Set([
   '/health',
   '/time',
+  '/build-version',
   '/csrf-token',
   '/subscription/capabilities',
   '/connect/config',
@@ -2317,6 +2318,61 @@ app.get('/api/time', (_req: Request, res: Response) => {
     serverNowMs: now,
     iso: new Date(now).toISOString(),
   });
+});
+
+let cachedProdBuildMeta: { buildId: string; builtAt: string | null } | null = null;
+function getProductionBuildMeta(): { buildId: string; builtAt: string | null } {
+  if (!isProduction) {
+    return { buildId: 'dev', builtAt: null };
+  }
+  if (cachedProdBuildMeta) {
+    return cachedProdBuildMeta;
+  }
+  const distDir = path.resolve(__dirname, 'dist');
+  const metaPath = path.join(distDir, 'build-meta.json');
+  if (existsSync(metaPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as {
+        buildId?: unknown;
+        builtAt?: unknown;
+      };
+      if (typeof parsed.buildId === 'string' && parsed.buildId.trim()) {
+        cachedProdBuildMeta = {
+          buildId: parsed.buildId.trim(),
+          builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : null,
+        };
+        return cachedProdBuildMeta;
+      }
+    } catch {
+      // Fall back to index.html fingerprint below
+    }
+  }
+  const indexPath = path.join(distDir, 'index.html');
+  if (existsSync(indexPath)) {
+    try {
+      const html = readFileSync(indexPath, 'utf8');
+      const digest = createHash('sha256').update(html).digest('hex').slice(0, 12);
+      cachedProdBuildMeta = { buildId: `html-${digest}`, builtAt: null };
+      return cachedProdBuildMeta;
+    } catch {
+      // Ignore read failures
+    }
+  }
+  return { buildId: 'unknown', builtAt: null };
+}
+
+function applyNoStoreHeaders(res: Response): void {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Surrogate-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+}
+
+// Authoritative current production build ID for mobile browser & proxy cache synchronization
+app.get('/api/build-version', (_req: Request, res: Response) => {
+  applyNoStoreHeaders(res);
+  res.json(getProductionBuildMeta());
 });
 
 // Stage 6: Admin-only Smart Monitoring endpoint
@@ -6505,24 +6561,49 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    const assetsDistPath = path.join(distPath, 'assets');
     const indexHtmlPath = path.join(distPath, 'index.html');
     if (!existsSync(indexHtmlPath)) {
       throw new Error(
         `Vite production build not found at ${indexHtmlPath}. Run "npm run build" before starting in production.`
       );
     }
+    const STATIC_ASSET_EXT_RE =
+      /\.(js|mjs|cjs|css|map|json|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|wasm|txt|xml)$/i;
+
+    const aistudioAssetsPath = path.join(assetsDistPath, 'aistudio');
     app.use(
       express.static(distPath, {
+        index: false,
+        fallthrough: true,
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html')) {
-            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          const normalized = path.resolve(filePath);
+          if (normalized.endsWith('index.html') || normalized.endsWith('build-meta.json')) {
+            applyNoStoreHeaders(res);
+          } else if (
+            normalized.startsWith(`${assetsDistPath}${path.sep}`) &&
+            !normalized.startsWith(`${aistudioAssetsPath}${path.sep}`)
+          ) {
+            // Vite-bundled /assets/* files contain content hashes in their filenames
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            // Unhashed static assets (e.g. /src/assets/images/*, /assets/aistudio/*) must revalidate cleanly
+            res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
           }
         },
       })
     );
-    app.get('*', (_req: Request, res: Response) => {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      res.sendFile(indexHtmlPath);
+
+    // Never serve index.html (200 OK) for missing JS/CSS/chunk/asset URLs so stale tabs detect reloads cleanly
+    app.get('*', (req: Request, res: Response) => {
+      const reqPath = (req.path || '/').split('?')[0];
+      if (reqPath.startsWith('/assets/') || STATIC_ASSET_EXT_RE.test(reqPath)) {
+        applyNoStoreHeaders(res);
+        res.status(404).type('text/plain').send('Asset not found');
+        return;
+      }
+      applyNoStoreHeaders(res);
+      res.sendFile(indexHtmlPath, { etag: false, lastModified: false });
     });
   }
 

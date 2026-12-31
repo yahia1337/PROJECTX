@@ -198,17 +198,17 @@ export function ConnectHub() {
               e.preventDefault();
               void handleJoinByCode();
             }}
-            className="flex items-center gap-2"
+            className="flex items-center gap-2 w-full sm:w-auto"
           >
             <input
               value={inviteJoinInput}
               onChange={(e) => setInviteJoinInput(e.target.value)}
               placeholder="Paste meeting link or fc_ ID..."
-              className="min-h-[44px] w-40 sm:w-48 bg-[#060918]/90 border border-slate-700 rounded-xl px-3 text-xs text-white focus:outline-none focus:border-violet-500"
+              className="min-h-[44px] flex-1 min-w-0 sm:flex-initial sm:w-48 bg-[#060918]/90 border border-slate-700 rounded-xl px-3 text-xs text-white focus:outline-none focus:border-violet-500"
             />
             <button
               type="submit"
-              className="min-h-[44px] px-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-slate-700 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] px-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-slate-700 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Link2 className="w-3.5 h-3.5" />
               <span>Join</span>

@@ -180,6 +180,8 @@
             detail = msgText;
           } else if (ev && ev.target && ev.target.tagName === 'SCRIPT' && ev.target.src) {
             detail = 'Failed to load script: ' + formatReason(ev.target.src);
+          } else if (ev && ev.target && ev.target.tagName === 'LINK' && ev.target.rel === 'stylesheet' && ev.target.href) {
+            detail = 'Failed to load stylesheet: ' + formatReason(ev.target.href);
           }
           if (detail) {
             lastBootError = detail;

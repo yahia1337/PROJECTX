@@ -397,15 +397,26 @@ export function WorkspaceLayout({
 
   const currentLangMeta = SUPPORTED_LANGUAGES.find((l) => l.code === lang) || SUPPORTED_LANGUAGES[0];
 
-  const mobileBottomItems: Array<{ id: WorkspaceView; label: string; ariaLabel?: string; icon: typeof LayoutDashboard }> = [
+  const primaryDockItems: Array<{
+    id: WorkspaceView;
+    label: string;
+    ariaLabel?: string;
+    icon: typeof LayoutDashboard;
+  }> = [
     { id: 'dashboard', label: t('common.home', 'Home'), icon: LayoutDashboard },
     { id: 'lessons', label: 'Lessons', icon: BookOpen },
     { id: 'reading', label: 'Reading', ariaLabel: t('nav.reading', 'Improve Your Reading'), icon: BookOpenCheck },
     { id: 'coach', label: 'Coach', icon: Mic },
+    { id: 'fluentrax', label: 'FluentraX', icon: NotebookPen },
     { id: 'interview', label: 'Interview', ariaLabel: t('nav.interview', 'Job Interview'), icon: Briefcase },
+    { id: 'callcenter', label: 'Shift', ariaLabel: 'Call Center Shift', icon: Headphones },
+    { id: 'writing', label: 'Writing', ariaLabel: 'Writing Lab', icon: PenTool },
+    { id: 'ielts', label: 'IELTS', ariaLabel: 'IELTS Navigator', icon: Compass },
+    { id: 'connect', label: 'Connect', ariaLabel: 'Fluentra Connect', icon: Users },
+    { id: 'progress', label: 'Progress', ariaLabel: 'Progress & Analytics', icon: BarChart3 },
   ];
 
-  const isDrawerSecondaryActive = !mobileBottomItems.some((item) => item.id === activeView);
+  const isDrawerSecondaryActive = ['upgrade', 'teacher', 'admin', 'settings'].includes(activeView);
 
   return (
     <div className="min-h-[100dvh] bg-[#060918] text-slate-100 flex flex-col overflow-x-clip" dir={dir}>
@@ -436,8 +447,8 @@ export function WorkspaceLayout({
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-30 border-b border-slate-800/70 bg-[#060918]/88 backdrop-blur-xl safe-pt">
-          <div className="h-[48px] sm:h-14 lg:h-16 px-2.5 sm:px-5 lg:px-8 max-w-7xl w-full mx-auto flex items-center justify-between gap-2 sm:gap-4">
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="h-[48px] sm:h-14 lg:h-16 px-2 sm:px-5 lg:px-8 max-w-7xl w-full mx-auto flex items-center justify-between gap-1.5 sm:gap-4">
+            <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => {
@@ -453,13 +464,13 @@ export function WorkspaceLayout({
               <div className="flex items-center gap-2 text-sm min-w-0">
                 <span className="text-slate-500 hidden sm:inline">Fluentra</span>
                 <span className="text-slate-600 hidden sm:inline">/</span>
-                <h1 className="font-display font-semibold text-white truncate text-[15px] sm:text-base">
+                <h1 className="font-display font-semibold text-white truncate text-[14px] sm:text-base">
                   {VIEW_LABELS[activeView]}
                 </h1>
               </div>
             </div>
 
-          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0 text-xs text-slate-400 tabular-nums">
+          <div className="flex items-center gap-0.5 sm:gap-2.5 shrink-0 text-xs text-slate-400 tabular-nums">
             <span className="sm:hidden inline-flex items-center gap-0.5 text-[11px] font-semibold text-amber-300 px-1" title={`${profile?.streakDays ?? 1} day streak`}>
               {profile?.streakDays ?? 1}d
             </span>
@@ -476,7 +487,7 @@ export function WorkspaceLayout({
               <button
                 type="button"
                 onClick={() => setLangMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1 sm:gap-1.5 min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-700/80 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 transition justify-center"
+                className="inline-flex items-center gap-1 sm:gap-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 px-1.5 sm:px-2.5 py-1.5 rounded-lg border border-slate-700/80 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 transition justify-center"
                 title={t('common.changeLanguage')}
                 aria-label={t('common.changeLanguage')}
               >
@@ -522,7 +533,7 @@ export function WorkspaceLayout({
               }}
               aria-label={isDark ? t('common.lightTheme') : t('common.darkTheme')}
               title={isDark ? t('common.lightTheme') : t('common.darkTheme')}
-              className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 sm:p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors"
+              className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 sm:p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors"
             >
               {isDark ? (
                 <Sun className="w-[17px] h-[17px] sm:w-4 sm:h-4 text-amber-400" />
@@ -538,7 +549,7 @@ export function WorkspaceLayout({
               onClick={() => sound.toggle()}
               aria-label={soundOn ? t('common.soundOff') : t('common.soundOn')}
               title={soundOn ? t('common.soundOn') : t('common.soundOff')}
-              className="inline-flex min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 items-center justify-center p-1.5 sm:p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors"
+              className="inline-flex min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 items-center justify-center p-1.5 sm:p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors"
             >
               {soundOn ? <Volume2 className="w-[17px] h-[17px] sm:w-4 sm:h-4" /> : <VolumeX className="w-[17px] h-[17px] sm:w-4 sm:h-4" />}
             </button>
@@ -590,21 +601,7 @@ export function WorkspaceLayout({
       >
         <div className="pointer-events-auto max-w-lg mx-auto flex items-center h-[58px] rounded-[22px] mobile-floating-dock px-1.5 gap-1">
           <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar snap-rail">
-            {(
-              [
-                { id: 'dashboard', label: t('common.home', 'Home'), icon: LayoutDashboard },
-                { id: 'lessons', label: 'Lessons', icon: BookOpen },
-                { id: 'reading', label: 'Reading', icon: BookOpenCheck },
-                { id: 'coach', label: 'Coach', icon: Mic },
-                { id: 'fluentrax', label: 'FluentraX', icon: NotebookPen },
-                { id: 'interview', label: 'Interview', icon: Briefcase },
-                { id: 'callcenter', label: 'Shift', icon: Headphones },
-                { id: 'writing', label: 'Writing', icon: PenTool },
-                { id: 'ielts', label: 'IELTS', icon: Compass },
-                { id: 'connect', label: 'Connect', icon: Users },
-                { id: 'progress', label: 'Progress', icon: BarChart3 },
-              ] as const
-            ).map((item) => {
+            {primaryDockItems.map((item) => {
               const Icon = item.icon;
               const active = activeView === item.id;
               const locked = trialInfo.isExpired && PREMIUM_VIEWS.has(item.id);
@@ -612,7 +609,7 @@ export function WorkspaceLayout({
                 <button
                   key={item.id}
                   type="button"
-                  aria-label={item.label}
+                  aria-label={item.ariaLabel || item.label}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => handleNav(locked ? 'upgrade' : item.id)}
                   className={`fluentra-tap relative min-w-[54px] shrink-0 snap-start flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-2xl px-1.5 transition-colors ${
@@ -644,7 +641,7 @@ export function WorkspaceLayout({
             type="button"
             onClick={() => setMobileOpen(true)}
             className={`fluentra-tap relative min-w-[52px] shrink-0 flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-2xl px-1.5 transition-colors ${
-              ['upgrade', 'teacher', 'admin', 'settings'].includes(activeView)
+              isDrawerSecondaryActive
                 ? 'bg-violet-500/20 text-violet-200'
                 : 'text-slate-400 active:text-white'
             }`}
@@ -664,45 +661,56 @@ export function WorkspaceLayout({
         </div>
       </nav>
 
-      {/* Tablet & Desktop Bottom Navigation Bar (Unchanged) */}
+      {/* Tablet & Desktop Bottom Navigation Bar (Synced 1:1 with all workspaces + pinned More) */}
       <nav
         aria-label="Primary bottom navigation"
         className="hidden md:block fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/80 bg-[#080d20]/90 backdrop-blur-xl safe-pb"
       >
-        <div className="max-w-2xl mx-auto grid grid-cols-6 h-[60px]">
-          {mobileBottomItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeView === item.id;
-            const locked = trialInfo.isExpired && PREMIUM_VIEWS.has(item.id);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-label={item.ariaLabel || item.label}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => handleNav(locked ? 'upgrade' : item.id)}
-                className={`fluentra-tap relative flex flex-col items-center justify-center gap-1 min-h-[48px] px-0.5 ${
-                  active ? 'text-violet-300' : locked ? 'text-slate-600' : 'text-slate-400 active:text-white'
-                }`}
-              >
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-0 w-8 h-[2.5px] rounded-full bg-violet-400"
-                  />
-                )}
-                <Icon className="w-[18px] h-[18px] shrink-0" />
-                <span className="text-[10px] sm:text-[11px] font-medium truncate max-w-full leading-tight">
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
+        <div className="max-w-5xl mx-auto flex items-center h-[60px] px-2 lg:px-4 gap-1">
+          <div className="flex-1 min-w-0 flex items-center justify-start lg:justify-evenly overflow-x-auto no-scrollbar gap-1">
+            {primaryDockItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeView === item.id;
+              const locked = trialInfo.isExpired && PREMIUM_VIEWS.has(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={item.ariaLabel || item.label}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => handleNav(locked ? 'upgrade' : item.id)}
+                  className={`fluentra-tap relative min-w-[66px] lg:min-w-[68px] shrink-0 flex flex-col items-center justify-center gap-1 min-h-[48px] px-2 rounded-lg transition-colors ${
+                    active ? 'text-violet-300' : locked ? 'text-slate-600' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 w-8 h-[2.5px] rounded-full bg-violet-400"
+                    />
+                  )}
+                  <span className="relative">
+                    <Icon className="w-[18px] h-[18px] shrink-0" />
+                    {item.id === 'connect' && connectBadgeCount > 0 && activeView !== 'connect' && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-violet-400"
+                      />
+                    )}
+                  </span>
+                  <span className="text-[10px] sm:text-[11px] font-medium truncate max-w-full leading-tight">
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <span aria-hidden="true" className="w-px h-7 bg-slate-800 shrink-0" />
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className={`fluentra-tap relative flex flex-col items-center justify-center gap-1 min-h-[48px] px-0.5 ${
-              isDrawerSecondaryActive ? 'text-violet-300' : 'text-slate-400 active:text-white'
+            className={`fluentra-tap relative min-w-[64px] shrink-0 flex flex-col items-center justify-center gap-1 min-h-[48px] px-2 ${
+              isDrawerSecondaryActive ? 'text-violet-300' : 'text-slate-400 hover:text-white'
             }`}
             aria-label="Open full navigation menu"
           >

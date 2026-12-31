@@ -505,13 +505,25 @@ export function AdminDashboard() {
                     <p className="text-[11px] font-mono text-sky-300 tabular-nums">{u.xp} XP</p>
                   </div>
                 </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Status</span>
+                  {u.subscriptionPlan === 'pro' || u.subscriptionPlan === 'cohort' || u.subscriptionStatus === 'active' ? (
+                    <span className="text-emerald-300 font-medium">Active Paid</span>
+                  ) : u.trialStatus === 'expired' || u.subscriptionStatus === 'expired' ? (
+                    <span className="text-rose-300 font-medium">Trial Expired</span>
+                  ) : u.trialStatus === 'active' ? (
+                    <span className="text-sky-300 font-medium">Trial Active</span>
+                  ) : (
+                    <span className="text-slate-400">Not Started</span>
+                  )}
+                </div>
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/80">
                   <div>
                     <label className="block text-[10px] text-slate-500 mb-1">Role</label>
                     <select
                       value={u.role}
                       onChange={(e) => void handleRoleChange(u, e.target.value as UserRole)}
-                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-md bg-[#0b1026] border border-slate-700 text-xs text-white"
+                      className="w-full min-h-[40px] px-2.5 py-1.5 rounded-md bg-[#0b1026] border border-slate-700 text-xs text-white"
                     >
                       <option value="student">student</option>
                       <option value="teacher">teacher</option>
@@ -525,7 +537,7 @@ export function AdminDashboard() {
                       onChange={(e) =>
                         void handlePlanChange(u, e.target.value as SubscriptionPlan)
                       }
-                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-md bg-[#0b1026] border border-slate-700 text-xs text-white"
+                      className="w-full min-h-[40px] px-2.5 py-1.5 rounded-md bg-[#0b1026] border border-slate-700 text-xs text-white"
                     >
                       <option value="free">free</option>
                       <option value="pro">pro</option>

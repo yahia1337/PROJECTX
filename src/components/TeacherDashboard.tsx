@@ -648,8 +648,8 @@ export function TeacherDashboard() {
                             <p className="text-sm font-semibold text-white truncate">{s.displayName}</p>
                             <p className="text-xs text-slate-500 truncate">{s.email}</p>
                           </div>
-                          <span className="text-xs font-mono font-semibold text-violet-300 shrink-0">
-                            {s.cefrLevel}
+                          <span className="text-xs font-mono font-semibold text-violet-300 shrink-0 capitalize">
+                            {s.role} · {s.cefrLevel}
                           </span>
                         </div>
                         <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80 text-xs tabular-nums">

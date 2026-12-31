@@ -380,7 +380,7 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
                 key={studio.id}
                 type="button"
                 onClick={() => onNavigate(studio.id)}
-                className="fluentra-tap rounded-2xl border border-slate-800/90 bg-[#0b1026] p-2.5 text-center flex flex-col items-center gap-1.5 min-h-[78px] active:border-violet-500/50"
+                className="fluentra-tap rounded-2xl border border-slate-800/90 bg-[#0b1026] p-2 sm:p-2.5 text-center flex flex-col items-center gap-1.5 min-h-[76px] active:border-violet-500/50"
               >
                 <span className={`w-8 h-8 rounded-xl border flex items-center justify-center ${studio.iconBg}`}>
                   <Icon className="w-4 h-4" />
@@ -475,11 +475,25 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
               <span>Call Center</span>
             </button>
             <button
+              onClick={() => onNavigate('writing')}
+              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-fuchsia-500/60 text-slate-200 hover:text-white text-sm font-semibold whitespace-nowrap shrink-0"
+            >
+              <PenTool className="w-4 h-4 text-fuchsia-300 shrink-0" />
+              <span>Writing</span>
+            </button>
+            <button
               onClick={() => onNavigate('ielts')}
               className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold whitespace-nowrap shrink-0"
             >
               <Compass className="w-4 h-4 text-amber-300 shrink-0" />
               <span>IELTS</span>
+            </button>
+            <button
+              onClick={() => onNavigate('progress')}
+              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold whitespace-nowrap shrink-0"
+            >
+              <Award className="w-4 h-4 text-sky-300 shrink-0" />
+              <span>Progress</span>
             </button>
             <button
               onClick={() => {
@@ -740,7 +754,7 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
                   <button
                     type="button"
                     onClick={() => handleLaunchStep(step)}
-                    className="fluentra-tap min-h-[44px] px-4 py-1.5 rounded-xl bg-white/5 hover:bg-violet-600 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                    className="fluentra-tap min-h-[44px] px-3 sm:px-4 py-1.5 rounded-xl bg-white/5 hover:bg-violet-600 text-xs font-semibold text-white whitespace-nowrap shrink-0"
                   >
                     {step.ctaLabel}
                   </button>

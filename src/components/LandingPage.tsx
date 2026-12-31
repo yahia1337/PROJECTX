@@ -291,9 +291,9 @@ export function LandingPage({
                     </div>
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-[#060918]/90 via-[#060918]/20 to-transparent" />
-                  <div className="absolute bottom-3.5 left-3.5 right-3.5 sm:bottom-5 sm:left-5 sm:right-5 flex items-end justify-between gap-3 sm:gap-4">
-                    <div>
-                      <p className="text-[11px] sm:text-xs text-slate-300 mb-0.5 sm:mb-1">Live Coaching Studio · B2 Workplace Track</p>
+                  <div className="absolute bottom-3.5 left-3.5 right-3.5 sm:bottom-5 sm:left-5 sm:right-5 flex items-end justify-between gap-2.5 sm:gap-4">
+                    <div className="min-w-0">
+                      <p className="text-[11px] sm:text-xs text-slate-300 mb-0.5 sm:mb-1 truncate">Live Coaching Studio · B2 Workplace Track</p>
                       <p className="font-display text-sm sm:text-lg font-semibold text-white leading-snug">
                         “Let’s walk through how you pitched that roadmap decision.”
                       </p>
@@ -631,7 +631,7 @@ export function LandingPage({
                           key={p.name}
                           type="button"
                           onClick={() => setMobilePlanTab(p.name)}
-                          className={`fluentra-tap min-h-[42px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                          className={`fluentra-tap min-h-[42px] px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap truncate ${
                             mobilePlanTab === p.name
                               ? 'bg-violet-600 text-white'
                               : 'text-slate-400 active:text-white'

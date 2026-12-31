@@ -5,10 +5,39 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const buildId =
+    process.env.FLUENTRA_BUILD_ID?.trim() ||
+    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
   return {
+    define: {
+      __FLUENTRA_BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'fluentra-build-meta',
+        apply: 'build',
+        transformIndexHtml(html: string): string {
+          const metaTag = `<meta name="fluentra-build" content="${buildId}" />`;
+          if (html.includes('name="fluentra-build"')) {
+            return html.replace(/<meta\s+name="fluentra-build"[^>]*>/i, metaTag);
+          }
+          return html.replace('</head>', `    ${metaTag}\n  </head>`);
+        },
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distDir = path.resolve(__dirname, 'dist');
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'build-meta.json'),
+              JSON.stringify({ buildId, builtAt: new Date().toISOString() }, null, 2),
+              'utf8'
+            );
+          }
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

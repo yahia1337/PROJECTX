@@ -1,5 +1,10 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import {
+  buildCacheBustedUrl,
+  clearLegacyServiceWorkersAndCaches,
+  performCacheBustReload,
+} from '../lib/versionSync';
 
 interface Props {
   children: ReactNode;
@@ -10,15 +15,15 @@ interface State {
   message: string;
 }
 
-const CHUNK_RELOAD_KEY = 'fluentra_chunk_reload_at';
-
 function isChunkLoadError(message: string): boolean {
   const lower = (message || '').toLowerCase();
   return (
     lower.includes('failed to fetch dynamically imported module') ||
     lower.includes('importing a module script failed') ||
     lower.includes('error loading dynamically imported module') ||
-    lower.includes('loading chunk')
+    lower.includes('unable to preload css') ||
+    lower.includes('loading chunk') ||
+    lower.includes("unexpected token '<'")
   );
 }
 
@@ -44,17 +49,15 @@ export class ErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('Fluentra UI ErrorBoundary:', error, info);
     if (typeof window !== 'undefined' && isChunkLoadError(error.message || '')) {
-      try {
-        const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
-        if (!Number.isFinite(lastReload) || Date.now() - lastReload > 30_000) {
-          window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
-          window.location.reload();
-        }
-      } catch {
-        // Leave the manual Reload button visible if storage is unavailable
-      }
+      void performCacheBustReload('error-boundary-chunk');
     }
   }
+
+  private handleManualReload = (): void => {
+    void clearLegacyServiceWorkersAndCaches().finally(() => {
+      window.location.replace(buildCacheBustedUrl());
+    });
+  };
 
   render() {
     if (this.state.hasError) {
@@ -71,7 +74,7 @@ export class ErrorBoundary extends Component<Props, State> {
               {this.state.message}
             </p>
             <button
-              onClick={() => window.location.reload()}
+              onClick={this.handleManualReload}
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium transition-colors whitespace-nowrap"
             >
               <RotateCcw className="w-4 h-4" />
