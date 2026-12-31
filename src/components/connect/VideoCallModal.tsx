@@ -24,6 +24,7 @@ import {
   Users,
   Video,
   VideoOff,
+  VolumeX,
   Wifi,
   X,
 } from 'lucide-react';
@@ -128,6 +129,8 @@ export function VideoCallModal() {
   const screenSupport = useMemo(() => checkScreenShareSupport(), []);
   const screenOn = screenState === 'sharing';
   const [handRaised, setHandRaised] = useState(false);
+  const [audioConnected, setAudioConnected] = useState(true);
+  const [virtualBgBlurred, setVirtualBgBlurred] = useState(false);
   const [sidePanel, setSidePanel] = useState<ZoomSidePanelTab>('none');
   const [viewMode, setViewMode] = useState<ZoomViewMode>('gallery');
   const [pinnedUid, setPinnedUid] = useState<string | null>(null);
@@ -993,6 +996,40 @@ export function VideoCallModal() {
                   className="rounded border-slate-600 bg-slate-900 text-violet-500"
                 />
               </label>
+
+              <div className="border-t border-slate-700/80 pt-2.5 mt-2.5 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextState = !audioConnected;
+                    setAudioConnected(nextState);
+                    if (!nextState) {
+                      setMicOn(false);
+                      void engineRef.current?.setMicMuted(true);
+                      setErrorBanner('Computer audio disconnected. Click Join Audio to reconnect.');
+                    } else {
+                      setErrorBanner('');
+                    }
+                    setShowDevices(false);
+                  }}
+                  className="w-full min-h-[38px] rounded-lg bg-amber-500/15 hover:bg-amber-500/25 px-3 text-xs font-semibold text-amber-200 flex items-center justify-center gap-1.5 transition"
+                >
+                  <VolumeX className="w-4 h-4" />
+                  <span>{audioConnected ? 'Disconnect Audio' : 'Join Computer Audio'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVirtualBgBlurred((v) => !v);
+                    setShowDevices(false);
+                  }}
+                  className="w-full min-h-[38px] rounded-lg bg-white/5 hover:bg-white/10 px-3 text-xs font-medium text-slate-200 flex items-center justify-between transition"
+                >
+                  <span>Virtual Background Blur</span>
+                  <span className={`h-2 w-2 rounded-full ${virtualBgBlurred ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                </button>
+              </div>
             </div>
           </div>
         )}
