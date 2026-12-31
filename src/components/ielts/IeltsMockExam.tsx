@@ -366,12 +366,12 @@ export function IeltsMockExam({
         {/* Proctored Single-Row Exam Top Bar */}
         <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#080d20]/95 backdrop-blur-md px-3 sm:px-6 py-2.5 sm:py-3 safe-pt">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 sm:gap-4">
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
               <span className="font-display text-xs sm:text-sm font-bold text-white whitespace-nowrap shrink-0">
                 IELTS Exam Sim
               </span>
-              <span className="text-slate-600 hidden sm:inline">·</span>
-              <span className="text-xs font-mono text-sky-300 hidden sm:inline whitespace-nowrap">
+              <span className="text-slate-600">·</span>
+              <span className="text-[11px] sm:text-xs font-mono text-sky-300 truncate">
                 {track === 'academic' ? 'Academic' : 'General Training'} · {sectionLabel}
               </span>
             </div>

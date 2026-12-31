@@ -1159,7 +1159,7 @@ export function VideoCallModal() {
         <button
           type="button"
           onClick={() => setSidePanel((p) => (p === 'captions' ? 'none' : 'captions'))}
-          className={`min-h-[42px] px-2.5 rounded-xl border text-xs font-medium hidden sm:flex items-center gap-1.5 whitespace-nowrap transition ${
+          className={`min-h-[42px] px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition ${
             sidePanel === 'captions'
               ? 'bg-violet-600 border-violet-500 text-white'
               : 'bg-white/10 hover:bg-white/15 border-slate-700 text-white'

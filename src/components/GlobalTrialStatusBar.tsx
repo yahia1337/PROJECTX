@@ -56,7 +56,7 @@ export function GlobalTrialStatusBar({ onNavigate }: GlobalTrialStatusBarProps) 
               {isExtended ? 'Extended Trial' : 'Full Access Trial'} · {formatted.compact}
             </span>
             {isExtended && (
-              <span className="hidden lg:inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded shrink-0">
+              <span className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-semibold uppercase tracking-wide text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded shrink-0">
                 Extended
               </span>
             )}
@@ -83,11 +83,12 @@ export function GlobalTrialStatusBar({ onNavigate }: GlobalTrialStatusBarProps) 
             </span>
             {localExpiryDisplay && (
               <span
-                className="hidden lg:inline-flex items-center gap-1.5 text-[11px] text-slate-300 border-s border-slate-700/80 ps-3 whitespace-nowrap"
+                className="inline-flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] text-slate-300 border-s border-slate-700/80 ps-2 sm:ps-3 whitespace-nowrap"
                 title={`Detected timezone: ${trialInfo.activeTimezone}`}
               >
-                <Globe className="w-3 h-3 text-sky-300 shrink-0" />
-                <span>Ends {localExpiryDisplay}</span>
+                <Globe className="w-3 h-3 text-sky-300 shrink-0 hidden sm:inline" />
+                <span className="lg:hidden">{trialInfo.expiresAtLabel}</span>
+                <span className="hidden lg:inline">Ends {localExpiryDisplay}</span>
               </span>
             )}
           </div>

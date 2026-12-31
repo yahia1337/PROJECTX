@@ -312,8 +312,8 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
           </button>
         </div>
 
-        {/* Mobile Quick Studio Launcher Rail */}
-        <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-rail -mx-3.5 px-3.5 py-0.5">
+        {/* Mobile Quick Studio Launcher Grid (All PC labs visible at a glance) */}
+        <div className="grid grid-cols-4 gap-2">
           {(
             [
               {
@@ -331,18 +331,18 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
                 iconBg: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
               },
               {
-                id: 'interview' as const,
-                title: 'HR Call',
-                hint: 'Phone sim',
-                icon: Briefcase,
-                iconBg: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-              },
-              {
                 id: 'reading' as const,
                 title: 'Reading',
-                hint: 'Speed & voice',
+                hint: 'Voice lab',
                 icon: BookOpenCheck,
                 iconBg: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+              },
+              {
+                id: 'interview' as const,
+                title: 'Interview',
+                hint: 'HR screen',
+                icon: Briefcase,
+                iconBg: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
               },
               {
                 id: 'writing' as const,
@@ -361,9 +361,16 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
               {
                 id: 'ielts' as const,
                 title: 'IELTS',
-                hint: 'Band 9 prep',
+                hint: 'Band 9',
                 icon: Compass,
                 iconBg: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+              },
+              {
+                id: 'progress' as const,
+                title: 'Progress',
+                hint: 'Analytics',
+                icon: BookOpen,
+                iconBg: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
               },
             ] as const
           ).map((studio) => {
@@ -373,14 +380,14 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
                 key={studio.id}
                 type="button"
                 onClick={() => onNavigate(studio.id)}
-                className="fluentra-tap w-[108px] shrink-0 rounded-2xl border border-slate-800/90 bg-[#0b1026] p-3 text-left flex flex-col gap-2 active:border-violet-500/50"
+                className="fluentra-tap rounded-2xl border border-slate-800/90 bg-[#0b1026] p-2.5 text-center flex flex-col items-center gap-1.5 min-h-[78px] active:border-violet-500/50"
               >
-                <span className={`w-9 h-9 rounded-xl border flex items-center justify-center ${studio.iconBg}`}>
+                <span className={`w-8 h-8 rounded-xl border flex items-center justify-center ${studio.iconBg}`}>
                   <Icon className="w-4 h-4" />
                 </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-white truncate">{studio.title}</p>
-                  <p className="text-[10px] text-slate-400 truncate mt-0.5">{studio.hint}</p>
+                <div className="min-w-0 w-full">
+                  <p className="text-[11px] font-bold text-white truncate leading-tight">{studio.title}</p>
+                  <p className="text-[9px] text-slate-400 truncate mt-0.5 leading-tight">{studio.hint}</p>
                 </div>
               </button>
             );

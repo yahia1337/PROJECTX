@@ -2037,7 +2037,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
                 title="Exit Interview Roleplay Mode"
               >
                 <LogOut className="w-3 h-3" />
-                <span className="hidden sm:inline">Exit Roleplay</span>
+                <span><span className="sm:hidden">Exit</span><span className="hidden sm:inline">Exit Roleplay</span></span>
               </button>
             </>
           )}
@@ -2060,7 +2060,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
             value={coachingStyle}
             onChange={(e) => handleMidSessionStyleChange(e.target.value as CoachingStyle)}
             aria-label="Adjust conversation style live"
-            className="hidden sm:block px-2.5 py-1.5 rounded-lg bg-[#080d20] border border-slate-700 text-xs font-medium text-sky-200 focus:outline-none focus:border-sky-500"
+            className="shrink-0 min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#080d20] border border-slate-700 text-[11px] sm:text-xs font-medium text-sky-200 focus:outline-none focus:border-sky-500"
           >
             {COACHING_STYLES.map((st) => (
               <option key={st.id} value={st.id}>
@@ -2206,7 +2206,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
                 />
                 <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 text-[9px] sm:text-[10px] font-semibold text-emerald-300">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="hidden sm:inline">Vision </span>Live
+                  <span>Vision Live</span>
                 </span>
               </div>
             )}
