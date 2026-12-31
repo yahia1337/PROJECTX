@@ -5,6 +5,8 @@ export interface GoogleAuthEnvironment {
   isStandalone?: boolean;
   inIframe?: boolean;
   maxTouchPoints?: number;
+  storageAvailable?: boolean;
+  sameOriginAuthDomain?: boolean;
 }
 
 export interface PendingOAuthReturnState {
@@ -16,7 +18,8 @@ export interface PendingOAuthReturnState {
 export const OAUTH_RETURN_STORAGE_KEY = 'fluentra_pending_oauth_return_v1';
 export const OAUTH_RETURN_TTL_MS = 10 * 60 * 1000;
 
-const IN_APP_BROWSER_RE = /FBAN|FBAV|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|Twitter|GSA\/|TikTok|BytedanceWebview|LinkedInApp|;\s*wv\)/i;
+const IN_APP_BROWSER_RE =
+  /FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|Twitter|GSA\/|TikTok|BytedanceWebview|LinkedInApp|Telegram|Reddit|Pinterest|Discord|KAKAOTALK|;\s*wv\)/i;
 const MOBILE_UA_RE = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i;
 
 export function isInAppBrowser(env: GoogleAuthEnvironment): boolean {
@@ -42,41 +45,110 @@ export function isEmbeddedIframeBrowser(): boolean {
   }
 }
 
-export function detectGoogleAuthEnvironment(): GoogleAuthEnvironment {
+function canWriteStorage(storage: Storage | undefined): boolean {
+  if (!storage) return false;
+  const probeKey = '__fluentra_storage_probe__';
+  try {
+    storage.setItem(probeKey, '1');
+    const ok = storage.getItem(probeKey) === '1';
+    storage.removeItem(probeKey);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function probeBrowserStorage(): { sessionStorageOk: boolean; localStorageOk: boolean } {
+  if (typeof window === 'undefined') {
+    return { sessionStorageOk: true, localStorageOk: true };
+  }
+  let sessionStorageOk = false;
+  let localStorageOk = false;
+  try {
+    sessionStorageOk = canWriteStorage(window.sessionStorage);
+  } catch {
+    sessionStorageOk = false;
+  }
+  try {
+    localStorageOk = canWriteStorage(window.localStorage);
+  } catch {
+    localStorageOk = false;
+  }
+  return { sessionStorageOk, localStorageOk };
+}
+
+export function isSameOriginAuthDomain(authDomain?: string): boolean {
+  if (typeof window === 'undefined' || !authDomain) return false;
+  const cleanAuthHost = authDomain.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  const currentHost = window.location.hostname.trim().toLowerCase();
+  return Boolean(cleanAuthHost && currentHost && cleanAuthHost === currentHost);
+}
+
+export function detectGoogleAuthEnvironment(authDomain?: string): GoogleAuthEnvironment {
   if (typeof navigator === 'undefined' || typeof window === 'undefined') {
-    return { userAgent: '', isStandalone: false, inIframe: false, maxTouchPoints: 0 };
+    return {
+      userAgent: '',
+      isStandalone: false,
+      inIframe: false,
+      maxTouchPoints: 0,
+      storageAvailable: true,
+      sameOriginAuthDomain: false,
+    };
   }
   const navWithStandalone = navigator as Navigator & { standalone?: boolean };
   const isStandalone =
     Boolean(navWithStandalone.standalone) ||
     (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches);
+  const storage = probeBrowserStorage();
   return {
     userAgent: navigator.userAgent || '',
     isStandalone,
     inIframe: isEmbeddedIframeBrowser(),
     maxTouchPoints: navigator.maxTouchPoints || 0,
+    storageAvailable: storage.sessionStorageOk,
+    sameOriginAuthDomain: isSameOriginAuthDomain(authDomain),
   };
 }
 
 export function decideGoogleAuthStrategy(env: GoogleAuthEnvironment): GoogleAuthStrategy {
   // Inside an iframe, accounts.google.com sends X-Frame-Options: DENY so top-level redirect cannot render.
   if (env.inIframe) return 'popup';
+  // If browser storage (sessionStorage) is blocked, redirect OAuth cannot preserve its initial state.
+  if (env.storageAvailable === false) return 'popup';
   // Standalone PWAs and embedded social in-app WebViews typically block window.opener popups.
   if (env.isStandalone || isInAppBrowser(env)) return 'redirect';
-  // Regular desktop and mobile browsers (iOS Safari, Android Chrome, Edge) should try popup first
-  // because cross-origin signInWithRedirect breaks under modern third-party storage partitioning.
-  // AuthContext automatically falls back to redirect if a popup blocker rejects the window.
+  // When using a first-party proxied authDomain (same origin), redirect avoids third-party storage partitioning on mobile.
+  if (env.sameOriginAuthDomain && isMobileOrInAppBrowser(env)) return 'redirect';
+  // Desktop browsers and mobile browsers using a cross-origin *.firebaseapp.com authDomain should try popup first;
+  // AuthContext falls back to redirect on popup-blocked / unsupported only when sessionStorage is usable.
   return 'popup';
 }
 
 export function shouldFallbackToRedirectOnPopupError(
   errorCode: string,
-  options: { inIframe: boolean }
+  options: { inIframe: boolean; storageAvailable?: boolean }
 ): boolean {
   if (options.inIframe) return false;
+  if (options.storageAvailable === false) return false;
   return (
     errorCode === 'auth/popup-blocked' ||
     errorCode === 'auth/operation-not-supported-in-this-environment'
+  );
+}
+
+export function isStorageOrRedirectError(err: unknown): boolean {
+  const code = extractFirebaseErrorCode(err);
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const lower = msg.toLowerCase();
+  return (
+    code === 'auth/missing-initial-state' ||
+    code === 'auth/web-storage-unsupported' ||
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    lower.includes('missing initial state') ||
+    lower.includes('sessionstorage') ||
+    lower.includes('temporary google sign-in storage') ||
+    lower.includes('browser storage is disabled')
   );
 }
 

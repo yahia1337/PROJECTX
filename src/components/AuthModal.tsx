@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, CheckCircle2, Mail, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Copy, Mail, ShieldCheck, X } from 'lucide-react';
 import {
   getMultiFactorResolver,
   MultiFactorError,
@@ -9,7 +9,13 @@ import {
 } from 'firebase/auth';
 import { useAuth } from './AuthContext';
 import { activeFirebaseConfig, auth } from '../lib/firebase';
-import { extractFirebaseErrorCode, formatFirebaseAuthError } from '../lib/googleAuthFlow';
+import {
+  detectGoogleAuthEnvironment,
+  extractFirebaseErrorCode,
+  formatFirebaseAuthError,
+  isInAppBrowser,
+  isStorageOrRedirectError,
+} from '../lib/googleAuthFlow';
 import { CefrLevel, CEFR_LEVELS } from '../types/fluentra';
 import { isCommonWeakPassword, sanitizeText } from '../lib/sanitize';
 
@@ -71,13 +77,59 @@ export function AuthModal({
   const [busy, setBusy] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState('');
+  const [showRecoveryActions, setShowRecoveryActions] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [notice, setNotice] = useState('');
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [lockoutRemainingSec, setLockoutRemainingSec] = useState(0);
+  const [browserHints, setBrowserHints] = useState<{ inApp: boolean; storageBlocked: boolean }>({
+    inApp: false,
+    storageBlocked: false,
+  });
   const mountedRef = useRef(true);
   const googleSubmitLockRef = useRef(false);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
   const pwStrength = evaluatePasswordStrength(password);
+
+  useEffect(() => {
+    if (!open) return;
+    const env = detectGoogleAuthEnvironment(activeFirebaseConfig.authDomain);
+    setBrowserHints({
+      inApp: isInAppBrowser(env),
+      storageBlocked: env.storageAvailable === false,
+    });
+    setCopiedLink(false);
+  }, [open]);
+
+  const handleCopyCurrentUrl = async () => {
+    if (typeof window === 'undefined') return;
+    const url = window.location.href;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        setCopiedLink(true);
+        window.setTimeout(() => {
+          if (mountedRef.current) setCopiedLink(false);
+        }, 2_500);
+        return;
+      }
+    } catch {
+      // Fall back to prompt-free manual selection hint below
+    }
+    setNotice(`Copy and open in Chrome or Safari: ${url}`);
+  };
+
+  const focusEmailFallback = () => {
+    if (mode === 'reset' || mode === 'mfa') {
+      setMode('login');
+      setMfaResolver(null);
+      setMfaCode('');
+    }
+    window.setTimeout(() => {
+      emailInputRef.current?.focus();
+    }, 50);
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -110,6 +162,7 @@ export function AuthModal({
       }
     } else {
       setError(formatAuthError(redirectAuthError));
+      setShowRecoveryActions(isStorageOrRedirectError(redirectAuthError));
     }
     clearRedirectAuthError();
   }, [open, redirectAuthError, clearRedirectAuthError]);
@@ -117,6 +170,7 @@ export function AuthModal({
   useEffect(() => {
     if (!open || !initialError) return;
     setError(initialError);
+    setShowRecoveryActions(isStorageOrRedirectError(initialError));
     onClearInitialError?.();
   }, [open, initialError, onClearInitialError]);
 
@@ -151,6 +205,7 @@ export function AuthModal({
   const switchMode = (next: AuthMode) => {
     setMode(next);
     setError('');
+    setShowRecoveryActions(false);
     setNotice('');
     if (next !== 'mfa') {
       setMfaResolver(null);
@@ -162,6 +217,7 @@ export function AuthModal({
     if (busy || googleSubmitLockRef.current) return;
     googleSubmitLockRef.current = true;
     setError('');
+    setShowRecoveryActions(false);
     setNotice('');
     setBusy(true);
     let navigatingForRedirect = false;
@@ -186,6 +242,7 @@ export function AuthModal({
         setNotice('Enter the 6-digit code from your authenticator app to finish signing in.');
       } else {
         setError(formatAuthError(err));
+        setShowRecoveryActions(isStorageOrRedirectError(err));
       }
     } finally {
       googleSubmitLockRef.current = false;
@@ -199,6 +256,7 @@ export function AuthModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    setShowRecoveryActions(false);
     setNotice('');
 
     if (mode === 'mfa') {
@@ -347,6 +405,33 @@ export function AuthModal({
 
             {mode !== 'reset' && mode !== 'mfa' && (
               <>
+                {(browserHints.inApp || browserHints.storageBlocked) && (
+                  <div className="mb-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-xs text-amber-100 leading-relaxed space-y-2">
+                    <p>
+                      {browserHints.inApp
+                        ? 'In-app browsers often block Google Sign-In storage. Open Fluentra in Chrome or Safari, or use Email & Password below.'
+                        : 'Browser cookies or storage appear restricted in this window. Allow storage for this site, or use Email & Password below.'}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCurrentUrl()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 text-amber-50 font-medium transition-colors"
+                      >
+                        <Copy className="w-3 h-3" />
+                        {copiedLink ? 'Link copied' : 'Copy link'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={focusEmailFallback}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-violet-500/25 hover:bg-violet-500/35 text-violet-100 font-medium transition-colors"
+                      >
+                        Use email &amp; password
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={handleGoogle}
@@ -421,6 +506,7 @@ export function AuthModal({
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">Email address</label>
                     <input
+                      ref={emailInputRef}
                       type="email"
                       autoComplete="email"
                       value={email}
@@ -493,8 +579,27 @@ export function AuthModal({
               )}
 
               {error && (
-                <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-200 leading-relaxed">
-                  {error}
+                <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-200 leading-relaxed space-y-2">
+                  <p>{error}</p>
+                  {showRecoveryActions && (
+                    <div className="flex flex-wrap gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCurrentUrl()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 text-rose-50 font-medium transition-colors"
+                      >
+                        <Copy className="w-3 h-3" />
+                        {copiedLink ? 'Link copied' : 'Copy link'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={focusEmailFallback}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-violet-500/25 hover:bg-violet-500/35 text-violet-100 font-medium transition-colors"
+                      >
+                        Use email &amp; password
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

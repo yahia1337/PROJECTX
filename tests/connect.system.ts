@@ -43,6 +43,8 @@ import {
   consumePendingOAuthReturn,
   decideGoogleAuthStrategy,
   formatFirebaseAuthError,
+  isInAppBrowser,
+  isStorageOrRedirectError,
   sanitizeOAuthReturnPath,
   savePendingOAuthReturn,
   shouldFallbackToRedirectOnPopupError,
@@ -688,8 +690,64 @@ async function runTests() {
         'popup'
       );
 
-      // Fallback rules: redirect on popup-blocked / unsupported outside iframe, never on manual close or cancel
+      // Same-origin proxied authDomain on mobile browsers -> redirect (no third-party storage partitioning)
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+          isStandalone: false,
+          inIframe: false,
+          maxTouchPoints: 5,
+          storageAvailable: true,
+          sameOriginAuthDomain: true,
+        }),
+        'redirect'
+      );
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+          isStandalone: false,
+          inIframe: false,
+          maxTouchPoints: 5,
+          storageAvailable: true,
+          sameOriginAuthDomain: true,
+        }),
+        'redirect'
+      );
+      // Blocked storage -> never redirect (keep popup attempt / error recovery)
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+          isStandalone: true,
+          inIframe: false,
+          maxTouchPoints: 5,
+          storageAvailable: false,
+          sameOriginAuthDomain: true,
+        }),
+        'popup'
+      );
+      // Extended in-app WebView detection vs standard mobile browsers
+      assert.equal(isInAppBrowser({ userAgent: 'Mozilla/5.0 Telegram-Android/11.0' }), true);
+      assert.equal(isInAppBrowser({ userAgent: 'Mozilla/5.0 [FB_IAB/FB4A;FBAV/450.0.0.0]' }), true);
+      assert.equal(isInAppBrowser({ userAgent: 'Mozilla/5.0 BytedanceWebview/d8a21c6' }), true);
+      assert.equal(
+        isInAppBrowser({
+          userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+        }),
+        false
+      );
+      assert.equal(
+        isInAppBrowser({
+          userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1',
+        }),
+        false
+      );
+
+      // Fallback rules: redirect on popup-blocked / unsupported outside iframe with usable storage
       assert.equal(shouldFallbackToRedirectOnPopupError('auth/popup-blocked', { inIframe: false }), true);
+      assert.equal(
+        shouldFallbackToRedirectOnPopupError('auth/popup-blocked', { inIframe: false, storageAvailable: false }),
+        false
+      );
       assert.equal(
         shouldFallbackToRedirectOnPopupError('auth/operation-not-supported-in-this-environment', { inIframe: false }),
         true
@@ -698,6 +756,12 @@ async function runTests() {
       assert.equal(shouldFallbackToRedirectOnPopupError('auth/popup-closed-by-user', { inIframe: false }), false);
       assert.equal(shouldFallbackToRedirectOnPopupError('auth/cancelled-popup-request', { inIframe: false }), false);
       assert.equal(shouldFallbackToRedirectOnPopupError('auth/unauthorized-domain', { inIframe: false }), false);
+
+      // Recovery-action classification
+      assert.equal(isStorageOrRedirectError({ code: 'auth/missing-initial-state' }), true);
+      assert.equal(isStorageOrRedirectError({ code: 'auth/web-storage-unsupported' }), true);
+      assert.equal(isStorageOrRedirectError({ code: 'auth/popup-blocked' }), true);
+      assert.equal(isStorageOrRedirectError({ code: 'auth/invalid-credential' }), false);
 
       // Pending return path sanitization, storage roundtrip, one-time consumption & TTL
       assert.equal(sanitizeOAuthReturnPath('/dashboard?tab=coach#top'), '/dashboard?tab=coach#top');

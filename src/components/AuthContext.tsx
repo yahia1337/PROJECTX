@@ -32,6 +32,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {
+  activeFirebaseConfig,
   auth,
   db,
   googleProvider,
@@ -104,10 +105,20 @@ function getSharedRedirectResult(): Promise<UserCredential | null> {
   return sharedRedirectResultPromise;
 }
 
-function safeSessionStorage(): Storage | null {
+function safeOAuthReturnStorage(): Storage | null {
   if (typeof window === 'undefined') return null;
   try {
-    return window.sessionStorage;
+    const s = window.sessionStorage;
+    const probeKey = '__fluentra_oauth_probe__';
+    s.setItem(probeKey, '1');
+    const ok = s.getItem(probeKey) === '1';
+    s.removeItem(probeKey);
+    if (ok) return s;
+  } catch {
+    // Fall back to localStorage (protected by 10-minute TTL and one-time consumption)
+  }
+  try {
+    return window.localStorage;
   } catch {
     return null;
   }
@@ -144,7 +155,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
 function hasPendingOAuthRedirect(): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    const storage = safeSessionStorage();
+    const storage = safeOAuthReturnStorage();
     if (storage?.getItem(OAUTH_RETURN_STORAGE_KEY)) {
       return true;
     }
@@ -1022,7 +1033,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let initialAuthSeen = false;
     let hasCapturedRedirectUser = false;
     let latestAuthUser: User | null = auth.currentUser;
+    let pendingMissedRedirectCheck = false;
     let missedRedirectTimer: number | null = null;
+
+    const scheduleMissedRedirectError = () => {
+      if (cancelled || latestAuthUser || auth.currentUser || missedRedirectTimer !== null) return;
+      missedRedirectTimer = window.setTimeout(() => {
+        missedRedirectTimer = null;
+        if (!cancelled && !latestAuthUser && !auth.currentUser) {
+          setRedirectAuthError({
+            code: 'auth/missing-initial-state',
+            message: 'Google sign-in redirect did not preserve browser session state.',
+          });
+        }
+      }, 600);
+    };
 
     const maybeMarkReady = () => {
       if (!cancelled && redirectSettled && initialAuthSeen) {
@@ -1036,6 +1061,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!cancelled) {
         redirectSettled = true;
         initialAuthSeen = true;
+        if (pendingMissedRedirectCheck && !latestAuthUser && !auth.currentUser) {
+          pendingMissedRedirectCheck = false;
+          scheduleMissedRedirectError();
+        }
         setAuthReady(true);
       }
     }, 3_500);
@@ -1056,9 +1085,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const redirectPromise = getSharedRedirectResult()
         .then((cred) => {
           if (cancelled) return;
-          const storedReturn = consumePendingOAuthReturn(safeSessionStorage());
+          const storedReturn = consumePendingOAuthReturn(safeOAuthReturnStorage());
           if (cred?.user) {
             hasCapturedRedirectUser = true;
+            pendingMissedRedirectCheck = false;
             authActivationSourceRef.current = 'google_login';
             setRedirectAuthError(null);
             setPendingOAuthReturn(
@@ -1069,24 +1099,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               }
             );
           } else if (storedReturn && (latestAuthUser || auth.currentUser)) {
+            pendingMissedRedirectCheck = false;
             setPendingOAuthReturn(storedReturn);
           } else if (storedReturn) {
-            // Redirect returned without a user session (common when mobile browsers partition
-            // third-party storage). Wait briefly for auth hydration, then surface a clear error
-            // inside AuthModal instead of silently leaving the user on the homepage.
-            missedRedirectTimer = window.setTimeout(() => {
-              if (!cancelled && !latestAuthUser && !auth.currentUser) {
-                setRedirectAuthError({
-                  code: 'auth/missing-initial-state',
-                  message: 'Google sign-in redirect did not preserve browser session state.',
-                });
-              }
-            }, 350);
+            // Wait for onAuthStateChanged to fire at least once before surfacing a storage-loss error,
+            // preventing false positives on slow mobile IndexedDB hydration.
+            if (initialAuthSeen) {
+              scheduleMissedRedirectError();
+            } else {
+              pendingMissedRedirectCheck = true;
+            }
           }
         })
         .catch((err) => {
           if (cancelled) return;
-          clearPendingOAuthReturn(safeSessionStorage());
+          pendingMissedRedirectCheck = false;
+          clearPendingOAuthReturn(safeOAuthReturnStorage());
           setRedirectAuthError(err);
         });
 
@@ -1099,9 +1127,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (cancelled) return;
       latestAuthUser = nextUser;
-      if (nextUser && missedRedirectTimer !== null) {
-        window.clearTimeout(missedRedirectTimer);
-        missedRedirectTimer = null;
+      if (nextUser) {
+        pendingMissedRedirectCheck = false;
+        if (missedRedirectTimer !== null) {
+          window.clearTimeout(missedRedirectTimer);
+          missedRedirectTimer = null;
+        }
+        setRedirectAuthError(null);
+      } else if (pendingMissedRedirectCheck) {
+        pendingMissedRedirectCheck = false;
+        scheduleMissedRedirectError();
       }
       setUser(nextUser);
       setAuthResolved(true);
@@ -1163,13 +1198,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Always prompt Google account selection so students can switch Google accounts cleanly
       googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-      const env = detectGoogleAuthEnvironment();
+      const env = detectGoogleAuthEnvironment(activeFirebaseConfig.authDomain);
       const strategy = decideGoogleAuthStrategy(env);
       const currentRelativeUrl =
         typeof window !== 'undefined'
           ? `${window.location.pathname}${window.location.search}${window.location.hash}`
           : '/';
-      const storage = safeSessionStorage();
+      const storage = safeOAuthReturnStorage();
 
       if (strategy === 'redirect') {
         savePendingOAuthReturn(storage, currentRelativeUrl);
@@ -1188,7 +1223,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { method: 'popup' };
       } catch (popupErr) {
         const code = extractFirebaseErrorCode(popupErr);
-        if (shouldFallbackToRedirectOnPopupError(code, { inIframe: Boolean(env.inIframe) })) {
+        if (
+          shouldFallbackToRedirectOnPopupError(code, {
+            inIframe: Boolean(env.inIframe),
+            storageAvailable: env.storageAvailable,
+          })
+        ) {
           savePendingOAuthReturn(storage, currentRelativeUrl);
           try {
             await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
