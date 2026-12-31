@@ -6597,7 +6597,22 @@ async function startServer() {
       );
     }
     const STATIC_ASSET_EXT_RE =
-      /\.(js|mjs|cjs|css|map|json|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|wasm|txt|xml)$/i;
+      /\.(js|mjs|cjs|jsx|ts|tsx|css|map|json|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|wasm|txt|xml)$/i;
+
+    app.get('/index.html', (_req: Request, res: Response) => {
+      applyNoStoreHeaders(res);
+      res.sendFile(indexHtmlPath, { etag: false, lastModified: false });
+    });
+
+    const buildMetaPath = path.join(distPath, 'build-meta.json');
+    app.get('/build-meta.json', (_req: Request, res: Response) => {
+      applyNoStoreHeaders(res);
+      if (!existsSync(buildMetaPath)) {
+        res.status(404).type('text/plain').send('Build metadata not found');
+        return;
+      }
+      res.sendFile(buildMetaPath, { etag: false, lastModified: false });
+    });
 
     const aistudioAssetsPath = path.join(assetsDistPath, 'aistudio');
     app.use(
