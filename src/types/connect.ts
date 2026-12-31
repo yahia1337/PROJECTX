@@ -18,16 +18,11 @@ export type CallLifecyclePhase =
   | 'ended'
   | 'failed';
 export type ConnectTab =
-  | 'engine'
   | 'calls'
-  | 'partners'
-  | 'discover'
+  | 'messages'
   | 'friends'
   | 'groups'
-  | 'requests'
-  | 'messages'
-  | 'reading'
-  | 'analytics'
+  | 'discover'
   | 'notifications';
 
 export type ZoomViewMode = 'gallery' | 'speaker';

@@ -64,17 +64,17 @@ export function ConnectGroupsView() {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-semibold text-white">Study Groups & Group Rooms</h3>
+          <h3 className="text-sm sm:text-base font-semibold text-white">Study Groups &amp; Group Rooms</h3>
           <p className="text-xs text-slate-400 mt-1">
-            Organize classmates, teacher cohorts, and speaking clubs for 1-click HD Zoom group meetings and breakout practice.
+            Organize classmates, cohorts, and speaking clubs for 1-click group meetings.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setCreating((v) => !v)}
-          className="min-h-[42px] px-4 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white flex items-center gap-2 whitespace-nowrap self-start sm:self-auto"
+          className="w-full sm:w-auto min-h-[42px] px-4 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white flex items-center justify-center gap-2 whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
           <span>{creating ? 'Cancel' : 'Create Study Group'}</span>
@@ -246,7 +246,7 @@ export function ConnectGroupsView() {
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
+                <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 pt-2.5 border-t border-slate-800/80">
                   <button
                     type="button"
                     onClick={() =>
@@ -259,10 +259,10 @@ export function ConnectGroupsView() {
                         waitingRoomEnabled: false,
                       })
                     }
-                    className="flex-1 min-h-[40px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    className="sm:flex-1 min-h-[40px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white flex items-center justify-center gap-1.5 whitespace-nowrap"
                   >
-                    <Video className="w-3.5 h-3.5" />
-                    <span>Start Group Zoom</span>
+                    <Video className="w-3.5 h-3.5 shrink-0" />
+                    <span>Start Meeting</span>
                   </button>
                   <button
                     type="button"
@@ -276,9 +276,9 @@ export function ConnectGroupsView() {
                         isAiLearningRoom: true,
                       })
                     }
-                    className="min-h-[40px] px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 whitespace-nowrap"
+                    className="min-h-[40px] px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-200 flex items-center justify-center gap-1.5 whitespace-nowrap"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
                     <span>AI Room</span>
                   </button>
                 </div>

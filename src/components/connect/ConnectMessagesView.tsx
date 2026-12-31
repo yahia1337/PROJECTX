@@ -582,7 +582,7 @@ export function ConnectMessagesView() {
   const isPeerTyping = selectedConv ? Boolean(typingByConv[selectedConv.id]) : false;
 
   return (
-    <div className="rounded-2xl bg-[#0b1026] border border-slate-800/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[540px] max-h-[74vh]">
+    <div className="rounded-2xl bg-[#0b1026] border border-slate-800/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100dvh-16rem)] min-h-[440px] max-h-[680px] lg:h-[600px]">
       {/* Left Conversation Sidebar */}
       <aside
         className={`lg:col-span-4 border-r border-slate-800/80 flex flex-col min-h-0 ${
@@ -744,18 +744,18 @@ export function ConnectMessagesView() {
       >
         {selectedConv && otherPeer ? (
           <>
-            <header className="h-14 px-4 border-b border-slate-800/80 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
+            <header className="h-14 px-3 sm:px-4 border-b border-slate-800/80 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setActiveConversationId(null)}
-                  className="lg:hidden min-w-[36px] min-h-[36px] rounded-lg bg-white/5 flex items-center justify-center text-slate-300"
+                  className="lg:hidden min-w-[36px] min-h-[36px] rounded-lg bg-white/5 flex items-center justify-center text-slate-300 shrink-0"
                   aria-label="Back to conversations"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                     <h4 className="text-sm font-semibold text-white truncate">{otherPeer.displayName}</h4>
                     <button
                       type="button"
@@ -764,14 +764,15 @@ export function ConnectMessagesView() {
                         setSecurityModalOpen(true);
                       }}
                       title="View end-to-end encryption keys and safety number"
-                      className={`px-2 py-0.5 rounded-md border text-[10px] font-medium flex items-center gap-1 shrink-0 ${
+                      className={`px-1.5 sm:px-2 py-0.5 rounded-md border text-[10px] font-medium flex items-center gap-1 shrink-0 ${
                         peerE2eeKey
                           ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
                           : 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'
                       }`}
                     >
                       <Lock className="w-2.5 h-2.5" />
-                      <span>{peerE2eeKey ? 'E2EE Encrypted' : 'Pending Key'}</span>
+                      <span className="sm:hidden">{peerE2eeKey ? 'E2EE' : 'Pending'}</span>
+                      <span className="hidden sm:inline">{peerE2eeKey ? 'E2EE Encrypted' : 'Pending Key'}</span>
                     </button>
                     {!peerE2eeKey && (
                       <button
@@ -993,7 +994,7 @@ export function ConnectMessagesView() {
                 e.preventDefault();
                 void handleSend();
               }}
-              className="p-3 border-t border-slate-800/80 bg-[#080d20] flex items-center gap-2"
+              className="p-2.5 sm:p-3 border-t border-slate-800/80 bg-[#080d20] flex items-center gap-1.5 sm:gap-2"
             >
               <input
                 ref={fileInputRef}
@@ -1007,7 +1008,7 @@ export function ConnectMessagesView() {
                 disabled={uploadingFile}
                 onClick={() => fileInputRef.current?.click()}
                 title="Share encrypted image, PDF, or text note (up to 480 KB)"
-                className="min-w-[42px] min-h-[42px] rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center text-slate-300"
+                className="min-w-[40px] sm:min-w-[42px] min-h-[40px] sm:min-h-[42px] shrink-0 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center text-slate-300"
               >
                 <Paperclip className="w-4 h-4" />
               </button>
@@ -1015,7 +1016,7 @@ export function ConnectMessagesView() {
                 type="button"
                 onClick={() => setShowEmojiPicker((s) => !s)}
                 title="Insert emoji"
-                className="min-w-[42px] min-h-[42px] rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center text-slate-300"
+                className="min-w-[40px] sm:min-w-[42px] min-h-[40px] sm:min-h-[42px] shrink-0 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center text-slate-300"
               >
                 <Smile className="w-4 h-4" />
               </button>
@@ -1024,17 +1025,17 @@ export function ConnectMessagesView() {
                 onChange={(e) => handleInputChange(e.target.value)}
                 placeholder={
                   uploadingFile
-                    ? 'Encrypting & uploading file...'
-                    : `Send encrypted message to @${otherPeer.username}...`
+                    ? 'Encrypting file...'
+                    : `Message @${otherPeer.username}...`
                 }
                 disabled={uploadingFile}
-                className="flex-1 min-h-[42px] bg-[#060918] border border-slate-700 rounded-xl px-3.5 text-xs text-white focus:outline-none focus:border-violet-500"
+                className="flex-1 min-w-0 min-h-[40px] sm:min-h-[42px] bg-[#060918] border border-slate-700 rounded-xl px-3 text-xs text-white focus:outline-none focus:border-violet-500"
               />
               <button
                 type="submit"
                 disabled={!textDraft.trim() || sending || uploadingFile}
                 aria-label="Send message"
-                className="min-w-[44px] min-h-[42px] px-4 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white flex items-center justify-center gap-1.5 text-xs font-semibold"
+                className="min-w-[42px] sm:min-w-[44px] min-h-[40px] sm:min-h-[42px] px-3 sm:px-4 shrink-0 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white flex items-center justify-center gap-1.5 text-xs font-semibold"
               >
                 <Send className="w-4 h-4" />
                 <span className="hidden sm:inline">{sending ? 'Sending...' : 'Send'}</span>

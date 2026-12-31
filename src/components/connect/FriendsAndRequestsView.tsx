@@ -26,7 +26,6 @@ import { safeExternalUrl } from '../../lib/sanitize';
 import type { ConversationRecord, FriendProfileSnapshot } from '../../types/connect';
 
 interface FriendsAndRequestsViewProps {
-  mode: 'friends' | 'requests';
   onOpenChat: (conversationId: string, initialConv?: ConversationRecord) => void;
 }
 
@@ -42,7 +41,7 @@ function formatLastSeen(tsMs?: number): string {
   return `Last seen ${diffDays}d ago`;
 }
 
-export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsViewProps) {
+export function FriendsAndRequestsView({ onOpenChat }: FriendsAndRequestsViewProps) {
   const { user, profile } = useAuth();
   const {
     myPublicProfile,
@@ -100,115 +99,6 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
     }
   };
 
-  if (mode === 'requests') {
-    return (
-      <div className="space-y-6">
-        {statusMsg && (
-          <div className="rounded-xl bg-violet-500/15 border border-violet-500/35 px-4 py-2.5 text-xs text-violet-100 flex items-center justify-between">
-            <span>{statusMsg}</span>
-            <button type="button" onClick={() => setStatusMsg('')}>
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        <section className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-white">
-            Incoming Requests ({incomingPending.length})
-          </h3>
-          {incomingPending.length === 0 ? (
-            <p className="text-xs text-slate-400 py-4">No incoming friend requests right now.</p>
-          ) : (
-            <div className="space-y-2.5">
-              {incomingPending.map((req) => (
-                <div
-                  key={req.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-[#060918] border border-slate-800/80"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-full bg-violet-600/25 border border-violet-500/40 flex items-center justify-center text-xs font-bold text-violet-200 shrink-0 overflow-hidden">
-                      {safeExternalUrl(req.fromAvatarUrl, '') ? (
-                        <img src={safeExternalUrl(req.fromAvatarUrl, '')} alt={req.fromName} className="w-full h-full object-cover" />
-                      ) : (
-                        req.fromName.slice(0, 2).toUpperCase()
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white truncate">{req.fromName}</p>
-                      <p className="text-xs text-slate-400 truncate">
-                        @{req.fromUsername} · {req.fromCefr}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await acceptFriendRequest(req);
-                        sendUserPing(req.fromUid, 'friend_accepted', undefined, `${req.toName} accepted your friend request`);
-                        setStatusMsg(`You and ${req.fromName} are now friends!`);
-                      }}
-                      className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      Accept
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await declineFriendRequest(req.id);
-                        setStatusMsg(`Declined request from ${req.fromName}.`);
-                      }}
-                      className="min-h-[40px] px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-slate-300 text-xs font-medium"
-                    >
-                      Decline
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-white">
-            Outgoing Requests ({outgoingPending.length})
-          </h3>
-          {outgoingPending.length === 0 ? (
-            <p className="text-xs text-slate-400 py-4">You have no outgoing pending requests.</p>
-          ) : (
-            <div className="space-y-2.5">
-              {outgoingPending.map((req) => (
-                <div
-                  key={req.id}
-                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#060918] border border-slate-800/80"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-white truncate">{req.toName}</p>
-                    <p className="text-xs text-slate-400 truncate">
-                      @{req.toUsername} · {req.toCefr} · Awaiting reply
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await cancelFriendRequest(req.id);
-                      setStatusMsg(`Canceled request to ${req.toName}.`);
-                    }}
-                    className="min-h-[38px] px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-xs text-slate-300 shrink-0"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       {statusMsg && (
@@ -218,6 +108,96 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
             <X className="w-4 h-4" />
           </button>
         </div>
+      )}
+
+      {incomingPending.length > 0 && (
+        <section className="rounded-2xl bg-[#0b1026] border border-violet-500/35 p-4 sm:p-5 space-y-3">
+          <h3 className="text-sm font-semibold text-white">
+            Incoming Friend Requests ({incomingPending.length})
+          </h3>
+          <div className="space-y-2.5">
+            {incomingPending.map((req) => (
+              <div
+                key={req.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-[#060918] border border-slate-800/80"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-full bg-violet-600/25 border border-violet-500/40 flex items-center justify-center text-xs font-bold text-violet-200 shrink-0 overflow-hidden">
+                    {safeExternalUrl(req.fromAvatarUrl, '') ? (
+                      <img src={safeExternalUrl(req.fromAvatarUrl, '')} alt={req.fromName} className="w-full h-full object-cover" />
+                    ) : (
+                      req.fromName.slice(0, 2).toUpperCase()
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white truncate">{req.fromName}</p>
+                    <p className="text-xs text-slate-400 truncate">
+                      @{req.fromUsername} · {req.fromCefr}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await acceptFriendRequest(req);
+                      sendUserPing(req.fromUid, 'friend_accepted', undefined, `${req.toName} accepted your friend request`);
+                      setStatusMsg(`You and ${req.fromName} are now friends!`);
+                    }}
+                    className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await declineFriendRequest(req.id);
+                      setStatusMsg(`Declined request from ${req.fromName}.`);
+                    }}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-slate-300 text-xs font-medium"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {outgoingPending.length > 0 && (
+        <section className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-5 space-y-3">
+          <h3 className="text-sm font-semibold text-white">
+            Sent Requests ({outgoingPending.length})
+          </h3>
+          <div className="space-y-2.5">
+            {outgoingPending.map((req) => (
+              <div
+                key={req.id}
+                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#060918] border border-slate-800/80"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">{req.toName}</p>
+                  <p className="text-xs text-slate-400 truncate">
+                    @{req.toUsername} · {req.toCefr} · Awaiting reply
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await cancelFriendRequest(req.id);
+                    setStatusMsg(`Canceled request to ${req.toName}.`);
+                  }}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-xs text-slate-300 shrink-0"
+                >
+                  Cancel
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       <section className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-5 space-y-3">
@@ -260,7 +240,7 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
               return (
                 <div
                   key={friendship.id}
-                  className="p-3.5 rounded-xl bg-[#060918] border border-slate-800/80 flex items-center justify-between gap-3"
+                  className="p-3.5 rounded-xl bg-[#060918] border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="relative shrink-0">
@@ -302,14 +282,14 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="grid grid-cols-5 sm:flex sm:items-center gap-1.5 w-full sm:w-auto pt-2.5 sm:pt-0 border-t sm:border-t-0 border-slate-800/70 shrink-0">
                     <button
                       type="button"
                       onClick={() => void handleOpenFriendChat(friend)}
                       title="Send Message"
-                      className="min-w-[38px] min-h-[38px] px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center gap-1.5 text-xs text-slate-200"
+                      className="min-w-[38px] min-h-[40px] sm:min-h-[38px] px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center gap-1.5 text-xs text-slate-200"
                     >
-                      <MessageSquare className="w-4 h-4 text-violet-300" />
+                      <MessageSquare className="w-4 h-4 text-violet-300 shrink-0" />
                       <span className="hidden sm:inline">Message</span>
                     </button>
                     <button
@@ -324,7 +304,7 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
                         })
                       }
                       title="Voice Call"
-                      className="min-w-[38px] min-h-[38px] rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center text-sky-300"
+                      className="min-w-[38px] min-h-[40px] sm:min-h-[38px] rounded-lg bg-white/5 hover:bg-white/10 border border-slate-700 flex items-center justify-center text-sky-300"
                     >
                       <Phone className="w-4 h-4" />
                     </button>
@@ -340,7 +320,7 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
                         })
                       }
                       title="Video Call"
-                      className="min-w-[38px] min-h-[38px] rounded-lg bg-violet-600/25 hover:bg-violet-600/40 border border-violet-500/40 flex items-center justify-center text-violet-200"
+                      className="min-w-[38px] min-h-[40px] sm:min-h-[38px] rounded-lg bg-violet-600/25 hover:bg-violet-600/40 border border-violet-500/40 flex items-center justify-center text-violet-200"
                     >
                       <Video className="w-4 h-4" />
                     </button>
@@ -351,7 +331,7 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
                         setStatusMsg(`Removed ${friend.displayName} from friends.`);
                       }}
                       title="Remove Friend"
-                      className="min-w-[38px] min-h-[38px] rounded-lg bg-white/5 hover:bg-rose-600/20 border border-slate-700 flex items-center justify-center text-slate-400 hover:text-rose-300"
+                      className="min-w-[38px] min-h-[40px] sm:min-h-[38px] rounded-lg bg-white/5 hover:bg-rose-600/20 border border-slate-700 flex items-center justify-center text-slate-400 hover:text-rose-300"
                     >
                       <UserMinus className="w-4 h-4" />
                     </button>
@@ -362,7 +342,7 @@ export function FriendsAndRequestsView({ mode, onOpenChat }: FriendsAndRequestsV
                         setStatusMsg(`Blocked ${friend.displayName}.`);
                       }}
                       title="Block User"
-                      className="min-w-[38px] min-h-[38px] rounded-lg bg-white/5 hover:bg-rose-600/20 border border-slate-700 flex items-center justify-center text-slate-400 hover:text-rose-300"
+                      className="min-w-[38px] min-h-[40px] sm:min-h-[38px] rounded-lg bg-white/5 hover:bg-rose-600/20 border border-slate-700 flex items-center justify-center text-slate-400 hover:text-rose-300"
                     >
                       <Ban className="w-4 h-4" />
                     </button>
