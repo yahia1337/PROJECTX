@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, CheckCircle2, Copy, Mail, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Copy, ExternalLink, Mail, ShieldCheck, X } from 'lucide-react';
 import {
   getMultiFactorResolver,
   MultiFactorError,
@@ -10,6 +10,7 @@ import {
 import { useAuth } from './AuthContext';
 import { activeFirebaseConfig, auth } from '../lib/firebase';
 import {
+  buildOpenInExternalBrowserUrl,
   detectGoogleAuthEnvironment,
   extractFirebaseErrorCode,
   formatFirebaseAuthError,
@@ -83,9 +84,14 @@ export function AuthModal({
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [lockoutRemainingSec, setLockoutRemainingSec] = useState(0);
-  const [browserHints, setBrowserHints] = useState<{ inApp: boolean; storageBlocked: boolean }>({
+  const [browserHints, setBrowserHints] = useState<{
+    inApp: boolean;
+    storageBlocked: boolean;
+    externalBrowserUrl: string | null;
+  }>({
     inApp: false,
     storageBlocked: false,
+    externalBrowserUrl: null,
   });
   const mountedRef = useRef(true);
   const googleSubmitLockRef = useRef(false);
@@ -95,9 +101,11 @@ export function AuthModal({
   useEffect(() => {
     if (!open) return;
     const env = detectGoogleAuthEnvironment(activeFirebaseConfig.authDomain);
+    const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
     setBrowserHints({
       inApp: isInAppBrowser(env),
       storageBlocked: env.storageAvailable === false,
+      externalBrowserUrl: buildOpenInExternalBrowserUrl(currentUrl, env.userAgent),
     });
     setCopiedLink(false);
   }, [open]);
@@ -413,6 +421,15 @@ export function AuthModal({
                         : 'Browser cookies or storage appear restricted in this window. Allow storage for this site, or use Email & Password below.'}
                     </p>
                     <div className="flex flex-wrap gap-2">
+                      {browserHints.externalBrowserUrl && (
+                        <a
+                          href={browserHints.externalBrowserUrl}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white text-slate-900 hover:bg-slate-100 font-semibold transition-colors"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Open in Chrome
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleCopyCurrentUrl()}
@@ -583,6 +600,15 @@ export function AuthModal({
                   <p>{error}</p>
                   {showRecoveryActions && (
                     <div className="flex flex-wrap gap-2 pt-0.5">
+                      {browserHints.externalBrowserUrl && (
+                        <a
+                          href={browserHints.externalBrowserUrl}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white text-slate-900 hover:bg-slate-100 font-semibold transition-colors"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Open in Chrome
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleCopyCurrentUrl()}

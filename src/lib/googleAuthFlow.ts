@@ -19,11 +19,32 @@ export const OAUTH_RETURN_STORAGE_KEY = 'fluentra_pending_oauth_return_v1';
 export const OAUTH_RETURN_TTL_MS = 10 * 60 * 1000;
 
 const IN_APP_BROWSER_RE =
-  /FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|Twitter|GSA\/|TikTok|BytedanceWebview|LinkedInApp|Telegram|Reddit|Pinterest|Discord|KAKAOTALK|;\s*wv\)/i;
+  /FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|Twitter|GSA\/|TikTok|BytedanceWebview|musical_ly|LinkedInApp|Telegram|Reddit|Pinterest|Discord|KAKAOTALK|;\s*wv\)/i;
+const ANDROID_UA_RE = /Android/i;
 const MOBILE_UA_RE = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i;
 
 export function isInAppBrowser(env: GoogleAuthEnvironment): boolean {
   return IN_APP_BROWSER_RE.test(env.userAgent || '');
+}
+
+/**
+ * Builds a one-tap Android Chrome intent URL for users stuck in an embedded in-app WebView
+ * (WhatsApp, Instagram, Facebook, TikTok, etc.). Returns null on iOS/desktop or non-HTTPS URLs.
+ */
+export function buildOpenInExternalBrowserUrl(rawUrl: string, userAgent: string): string | null {
+  if (!rawUrl || !userAgent) return null;
+  if (!ANDROID_UA_RE.test(userAgent) || !IN_APP_BROWSER_RE.test(userAgent)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    const hostAndPath = `${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    const fallback = encodeURIComponent(parsed.href);
+    return `intent://${hostAndPath}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${fallback};end`;
+  } catch {
+    return null;
+  }
 }
 
 export function isMobileOrInAppBrowser(env: GoogleAuthEnvironment): boolean {
@@ -148,7 +169,9 @@ export function isStorageOrRedirectError(err: unknown): boolean {
     lower.includes('missing initial state') ||
     lower.includes('sessionstorage') ||
     lower.includes('temporary google sign-in storage') ||
-    lower.includes('browser storage is disabled')
+    lower.includes('browser storage is disabled') ||
+    lower.includes('disallowed_useragent') ||
+    lower.includes('redirect_uri_mismatch')
   );
 }
 
@@ -315,6 +338,12 @@ export function formatFirebaseAuthError(
   }
   if (code === 'auth/web-storage-unsupported' || lower.includes('auth/web-storage-unsupported')) {
     return 'Browser storage is disabled or blocked (such as strict Private/Incognito mode). Enable cookies/storage for this site or use a standard browser window to sign in.';
+  }
+  if (lower.includes('disallowed_useragent')) {
+    return 'Google blocks sign-in inside in-app browsers. Tap "Open in Chrome" (or copy the link into Chrome/Safari), or use Email & Password below.';
+  }
+  if (lower.includes('redirect_uri_mismatch')) {
+    return 'Google Sign-In redirect settings are still updating for this domain. Try again in a moment, open Fluentra in Chrome/Safari, or use Email & Password below.';
   }
   if (code === 'auth/network-request-failed' || lower.includes('auth/network-request-failed')) {
     return 'Network error during sign-in. Please check your internet connection and try again.';

@@ -40,6 +40,7 @@ import {
   importEncryptedKeyBackup,
 } from '../src/lib/e2ee.ts';
 import {
+  buildOpenInExternalBrowserUrl,
   consumePendingOAuthReturn,
   decideGoogleAuthStrategy,
   formatFirebaseAuthError,
@@ -761,7 +762,26 @@ async function runTests() {
       assert.equal(isStorageOrRedirectError({ code: 'auth/missing-initial-state' }), true);
       assert.equal(isStorageOrRedirectError({ code: 'auth/web-storage-unsupported' }), true);
       assert.equal(isStorageOrRedirectError({ code: 'auth/popup-blocked' }), true);
+      assert.equal(isStorageOrRedirectError(new Error('Error 403: disallowed_useragent')), true);
+      assert.equal(isStorageOrRedirectError(new Error('Error 400: redirect_uri_mismatch')), true);
       assert.equal(isStorageOrRedirectError({ code: 'auth/invalid-credential' }), false);
+
+      // Android in-app Chrome breakout URL
+      const androidWvUa = 'Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36';
+      assert.equal(
+        buildOpenInExternalBrowserUrl('https://projectx-yahia1337.wasmer.app/login?next=/dashboard', androidWvUa),
+        'intent://projectx-yahia1337.wasmer.app/login?next=/dashboard#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=https%3A%2F%2Fprojectx-yahia1337.wasmer.app%2Flogin%3Fnext%3D%2Fdashboard;end'
+      );
+      assert.equal(buildOpenInExternalBrowserUrl('javascript:alert(1)', androidWvUa), null);
+      assert.equal(buildOpenInExternalBrowserUrl('http://example.com', androidWvUa), null);
+      assert.equal(
+        buildOpenInExternalBrowserUrl('https://projectx-yahia1337.wasmer.app/', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Instagram 300.0'),
+        null
+      );
+      assert.equal(
+        buildOpenInExternalBrowserUrl('https://projectx-yahia1337.wasmer.app/', 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/116.0.0.0 Mobile Safari/537.36'),
+        null
+      );
 
       // Pending return path sanitization, storage roundtrip, one-time consumption & TTL
       assert.equal(sanitizeOAuthReturnPath('/dashboard?tab=coach#top'), '/dashboard?tab=coach#top');
