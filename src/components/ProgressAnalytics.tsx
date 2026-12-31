@@ -211,9 +211,9 @@ export function ProgressAnalytics() {
           ) : (
             <div className="h-60 sm:h-72">
               <ResponsiveContainer width="100%" height="100%">
-                <RadarChart data={radarData}>
+                <RadarChart data={radarData} outerRadius="64%" margin={{ top: 8, right: 24, bottom: 8, left: 24 }}>
                   <PolarGrid stroke="#1e293b" />
-                  <PolarAngleAxis dataKey="subject" tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                  <PolarAngleAxis dataKey="subject" tick={{ fill: '#94a3b8', fontSize: 10 }} />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#0c1229',
@@ -237,23 +237,43 @@ export function ProgressAnalytics() {
               {loading ? 'Loading analytics...' : 'Complete lessons to view quiz score trends.'}
             </div>
           ) : (
-            <div className="h-60 sm:h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={quizBars} margin={{ top: 10, right: 10, left: -18, bottom: 20 }}>
-                  <XAxis dataKey="title" stroke="#64748b" fontSize={11} angle={-15} textAnchor="end" interval={0} />
-                  <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#0c1229',
-                      border: '1px solid rgba(148,163,184,0.2)',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="score" fill="#60a5fa" radius={[6, 6, 0, 0]} maxBarSize={44} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <>
+              {/* Mobile-first legible score bars (avoids rotated X-axis crowding on narrow viewports) */}
+              <div className="sm:hidden space-y-3">
+                {quizBars.slice(-6).map((q, idx) => (
+                  <div key={`${q.title}-${idx}`} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-200 font-medium truncate">{q.title}</span>
+                      <span className="font-mono font-bold text-sky-300 tabular-nums shrink-0">{q.score}%</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-800/90 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-sky-400 to-violet-400 transition-all duration-500"
+                        style={{ width: `${Math.max(4, q.score)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden sm:block h-72">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={quizBars} margin={{ top: 10, right: 10, left: -18, bottom: 20 }}>
+                    <XAxis dataKey="title" stroke="#64748b" fontSize={11} angle={-15} textAnchor="end" interval={0} />
+                    <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#0c1229',
+                        border: '1px solid rgba(148,163,184,0.2)',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="score" fill="#60a5fa" radius={[6, 6, 0, 0]} maxBarSize={44} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </>
           )}
         </div>
       </section>

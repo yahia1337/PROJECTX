@@ -212,8 +212,184 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
     <div className="space-y-5 sm:space-y-8">
       <TrialBanner onNavigate={onNavigate} />
 
-      {/* Welcome Banner (Prioritizes Next Learning Activity first) */}
-      <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0e1533] via-[#0b1026] to-[#131032] p-4 sm:p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
+      {/* Mobile-Only Out-of-the-Box Studio Focus Card + Squircle Launcher Rail */}
+      <section className="md:hidden space-y-3.5">
+        <div className="rounded-3xl border border-slate-800/90 bg-gradient-to-br from-[#0f1636] via-[#0b1026] to-[#131135] p-4 shadow-xl shadow-black/25 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-sky-300 truncate">
+                Level {profile?.cefrLevel || 'B1'} · {profile?.streakDays ?? 1}d streak
+              </p>
+              <h2 className="font-display text-xl font-bold text-white tracking-tight truncate mt-0.5">
+                Hi, {profile?.displayName?.split(' ')[0] || 'Learner'}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setGoalDraft(profile?.dailyGoalMinutes ?? 20);
+                setLevelDraft(profile?.cefrLevel ?? 'B1');
+                setEditingGoal((prev) => !prev);
+              }}
+              aria-label="Adjust learning goal and CEFR level"
+              className="fluentra-tap inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-700/80 bg-[#070b1d]/80 text-[11px] font-semibold text-slate-200 shrink-0 tabular-nums"
+            >
+              <Settings2 className="w-3.5 h-3.5 text-violet-300" />
+              <span>{profile?.dailyGoalMinutes || 20}m</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-4">
+            {/* Circular SVG Daily Goal Ring */}
+            {(() => {
+              const r = 27;
+              const circ = 2 * Math.PI * r;
+              const pct = Math.max(0, Math.min(100, routine.goalProgressPct));
+              const offset = circ - (pct / 100) * circ;
+              return (
+                <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+                  <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r={r}
+                      fill="none"
+                      stroke="rgba(148,163,184,0.16)"
+                      strokeWidth="5"
+                    />
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r={r}
+                      fill="none"
+                      stroke="url(#mobileGoalRingGrad)"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeDasharray={circ}
+                      strokeDashoffset={offset}
+                      className="transition-[stroke-dashoffset] duration-500"
+                    />
+                    <defs>
+                      <linearGradient id="mobileGoalRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor="#8b5cf6" />
+                        <stop offset="100%" stopColor="#38bdf8" />
+                      </linearGradient>
+                    </defs>
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center tabular-nums">
+                    <span className="font-display text-sm font-bold text-white leading-none">{pct}%</span>
+                    <span className="text-[9px] text-slate-400 mt-0.5">{routine.completedMinutesToday}m</span>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-[11px] font-semibold text-violet-300">
+                {routine.nextStep ? `Up next · ${routine.nextStep.phaseLabel}` : "Today's focus"}
+              </p>
+              <p className="text-xs text-slate-300 leading-relaxed line-clamp-2">
+                {routine.coachHeadline}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              routine.nextStep
+                ? handleLaunchStep(routine.nextStep)
+                : onStartLesson
+                  ? onStartLesson(recommendedLesson.id)
+                  : onNavigate('lessons')
+            }
+            className="fluentra-tap w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 active:from-violet-500 active:to-indigo-500 text-white text-sm font-semibold shadow-lg shadow-violet-950/50"
+          >
+            <span>
+              {routine.nextStep ? `Start ${routine.nextStep.phaseLabel}` : 'Continue Learning'}
+            </span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Mobile Quick Studio Launcher Rail */}
+        <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-rail -mx-3.5 px-3.5 py-0.5">
+          {(
+            [
+              {
+                id: 'fluentrax' as const,
+                title: 'FluentraX',
+                hint: 'Curiosity AI',
+                icon: NotebookPen,
+                iconBg: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+              },
+              {
+                id: 'coach' as const,
+                title: 'AI Coach',
+                hint: 'Live voice',
+                icon: Mic,
+                iconBg: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+              },
+              {
+                id: 'interview' as const,
+                title: 'HR Call',
+                hint: 'Phone sim',
+                icon: Briefcase,
+                iconBg: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+              },
+              {
+                id: 'reading' as const,
+                title: 'Reading',
+                hint: 'Speed & voice',
+                icon: BookOpenCheck,
+                iconBg: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+              },
+              {
+                id: 'writing' as const,
+                title: 'Writing',
+                hint: 'AI rubric',
+                icon: PenTool,
+                iconBg: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30',
+              },
+              {
+                id: 'callcenter' as const,
+                title: 'Call Shift',
+                hint: 'Roleplay',
+                icon: Headphones,
+                iconBg: 'bg-teal-500/15 text-teal-300 border-teal-500/30',
+              },
+              {
+                id: 'ielts' as const,
+                title: 'IELTS',
+                hint: 'Band 9 prep',
+                icon: Compass,
+                iconBg: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+              },
+            ] as const
+          ).map((studio) => {
+            const Icon = studio.icon;
+            return (
+              <button
+                key={studio.id}
+                type="button"
+                onClick={() => onNavigate(studio.id)}
+                className="fluentra-tap w-[108px] shrink-0 rounded-2xl border border-slate-800/90 bg-[#0b1026] p-3 text-left flex flex-col gap-2 active:border-violet-500/50"
+              >
+                <span className={`w-9 h-9 rounded-xl border flex items-center justify-center ${studio.iconBg}`}>
+                  <Icon className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white truncate">{studio.title}</p>
+                  <p className="text-[10px] text-slate-400 truncate mt-0.5">{studio.hint}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Desktop Welcome Banner (Unchanged) */}
+      <section className="hidden md:flex rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0e1533] via-[#0b1026] to-[#131032] p-6 lg:p-8 flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div className="min-w-0">
           <div className="flex items-center justify-between gap-2 mb-2">
             <p className="text-xs font-medium text-sky-300 tracking-wide">
@@ -231,15 +407,15 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
               <Settings2 className="w-4 h-4" />
             </button>
           </div>
-          <h2 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold text-white tracking-tight mb-1.5 sm:mb-2">
+          <h2 className="font-display text-2xl lg:text-3xl font-bold text-white tracking-tight mb-2">
             Welcome back, {profile?.displayName?.split(' ')[0] || 'Learner'}.
           </h2>
-          <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed">
+          <p className="text-sm text-slate-300 max-w-xl leading-relaxed">
             {routine.coachHeadline}
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-2.5 shrink-0">
+        <div className="flex flex-row flex-wrap items-center gap-2.5 shrink-0">
           <button
             onClick={() =>
               routine.nextStep
@@ -248,52 +424,52 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
                   ? onStartLesson(recommendedLesson.id)
                   : onNavigate('lessons')
             }
-            className="fluentra-tap inline-flex items-center justify-center gap-2 px-5 py-3 sm:py-2.5 min-h-[48px] sm:min-h-[44px] rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold whitespace-nowrap shrink-0"
+            className="fluentra-tap inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold whitespace-nowrap shrink-0"
           >
             {routine.nextStep
               ? `Start ${routine.nextStep.phaseLabel}`
               : 'Continue Learning'}
             <ArrowRight className="w-4 h-4" />
           </button>
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar snap-rail -mx-4 px-4 sm:mx-0 sm:px-0 sm:overflow-visible sm:flex-wrap pb-0.5 sm:pb-0">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={() => onNavigate('fluentrax')}
-              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/90 border border-sky-500/35 hover:border-sky-400/70 text-slate-100 hover:text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
+              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/90 border border-sky-500/35 hover:border-sky-400/70 text-slate-100 hover:text-white text-sm font-semibold whitespace-nowrap shrink-0"
             >
               <NotebookPen className="w-4 h-4 text-sky-300 shrink-0" />
               <span>FluentraX</span>
             </button>
             <button
               onClick={() => onNavigate('coach')}
-              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
+              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold whitespace-nowrap shrink-0"
             >
               <Mic className="w-4 h-4 text-sky-300 shrink-0" />
               <span>AI Coach</span>
             </button>
             <button
               onClick={() => onNavigate('reading')}
-              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-violet-500/60 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
+              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-violet-500/60 text-slate-200 hover:text-white text-sm font-semibold whitespace-nowrap shrink-0"
             >
               <BookOpenCheck className="w-4 h-4 text-violet-300 shrink-0" />
               <span>Reading Lab</span>
             </button>
             <button
               onClick={() => onNavigate('interview')}
-              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-emerald-500/60 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
+              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-emerald-500/60 text-slate-200 hover:text-white text-sm font-semibold whitespace-nowrap shrink-0"
             >
               <Briefcase className="w-4 h-4 text-emerald-300 shrink-0" />
               <span>Job Interview</span>
             </button>
             <button
               onClick={() => onNavigate('callcenter')}
-              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
+              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold whitespace-nowrap shrink-0"
             >
               <Headphones className="w-4 h-4 text-emerald-300 shrink-0" />
               <span>Call Center</span>
             </button>
             <button
               onClick={() => onNavigate('ielts')}
-              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
+              className="fluentra-tap inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#080d20]/80 border border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-white text-sm font-semibold whitespace-nowrap shrink-0"
             >
               <Compass className="w-4 h-4 text-amber-300 shrink-0" />
               <span>IELTS</span>
@@ -451,26 +627,47 @@ export function StudentDashboard({ onNavigate, onStartLesson }: StudentDashboard
           </div>
 
           {hasSkillData ? (
-            <div className="h-60">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={skillData} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
-                  <XAxis dataKey="skill" stroke="#64748b" fontSize={12} tickLine={false} axisLine={false} />
-                  <YAxis domain={[0, 100]} stroke="#64748b" fontSize={12} tickLine={false} axisLine={false} />
-                  <Tooltip
-                    cursor={{ fill: 'rgba(148,163,184,0.06)' }}
-                    contentStyle={{
-                      backgroundColor: '#0c1229',
-                      border: '1px solid rgba(148,163,184,0.2)',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="score" fill="#7c3aed" radius={[6, 6, 0, 0]} maxBarSize={52} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <>
+              {/* Mobile-only Precision Horizontal Skill Bars (prevents Recharts X-axis overlap on narrow phones) */}
+              <div className="sm:hidden space-y-3.5">
+                {skillData.map((item) => (
+                  <div key={item.skill} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-200">{item.skill}</span>
+                      <span className="font-mono font-bold text-sky-300 tabular-nums">{item.score}%</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-800/90 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-violet-500 to-sky-400 transition-all duration-500"
+                        style={{ width: `${Math.max(4, item.score)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Tablet/Desktop Recharts BarChart (Unchanged) */}
+              <div className="hidden sm:block h-60">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={skillData} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
+                    <XAxis dataKey="skill" stroke="#64748b" fontSize={12} tickLine={false} axisLine={false} />
+                    <YAxis domain={[0, 100]} stroke="#64748b" fontSize={12} tickLine={false} axisLine={false} />
+                    <Tooltip
+                      cursor={{ fill: 'rgba(148,163,184,0.06)' }}
+                      contentStyle={{
+                        backgroundColor: '#0c1229',
+                        border: '1px solid rgba(148,163,184,0.2)',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="score" fill="#7c3aed" radius={[6, 6, 0, 0]} maxBarSize={52} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </>
           ) : (
-            <div className="h-60 rounded-xl border border-dashed border-slate-800 flex flex-col items-center justify-center text-center p-6">
+            <div className="h-48 sm:h-60 rounded-xl border border-dashed border-slate-800 flex flex-col items-center justify-center text-center p-5 sm:p-6">
               <PenTool className="w-7 h-7 text-slate-600 mb-3" />
               <p className="text-sm font-medium text-slate-300">No skill scores logged yet</p>
               <p className="text-xs text-slate-500 mt-1 max-w-sm">

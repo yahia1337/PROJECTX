@@ -723,14 +723,14 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
             )}
           </div>
 
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="flex overflow-x-auto no-scrollbar snap-rail -mx-4 px-4 gap-3 md:mx-0 md:px-0 md:grid md:grid-cols-2 lg:grid-cols-3">
             {courses.map((course) => {
               const enrolled = Boolean(enrollments[course.id]);
               const isSelected = selectedCourseId === course.id;
               return (
                 <div
                   key={course.id}
-                  className={`rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                  className={`w-[80vw] max-w-[300px] shrink-0 snap-start md:w-auto md:max-w-none rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
                     isSelected
                       ? 'border-violet-500 bg-violet-950/20'
                       : 'border-slate-800 bg-[#080d20]'
@@ -746,14 +746,14 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
                     <button
                       onClick={() => setSelectedCourseId(isSelected ? 'ALL' : course.id)}
-                      className="text-xs text-slate-300 hover:text-white font-medium"
+                      className="min-h-[40px] px-2 -ml-2 rounded-lg text-xs text-slate-300 hover:text-white font-medium"
                     >
                       {isSelected ? 'Clear Filter' : 'Filter Lessons'}
                     </button>
                     <button
                       onClick={() => void handleToggleEnroll(course)}
                       disabled={courseBusyId === course.id}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
                         enrolled
                           ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/40'
                           : 'bg-violet-600 hover:bg-violet-500 text-white'
@@ -775,13 +775,13 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
 
       {/* Teacher Assignments Strip + Interactive Submission */}
       {assignments.length > 0 && (
-        <section className="rounded-2xl border border-violet-500/30 bg-violet-950/20 p-5 space-y-4">
+        <section className="rounded-2xl border border-violet-500/30 bg-violet-950/20 p-4 sm:p-5 space-y-3.5 sm:space-y-4">
           <p className="text-xs font-semibold text-violet-300">Active Assignments from Your Teacher</p>
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="flex overflow-x-auto no-scrollbar snap-rail -mx-4 px-4 gap-3 md:mx-0 md:px-0 md:grid md:grid-cols-2 lg:grid-cols-3">
             {assignments.slice(0, 6).map((a) => {
               const sub = submissionsMap[a.id];
               return (
-                <div key={a.id} className="rounded-lg bg-[#0b1026] border border-slate-800 p-4 flex flex-col justify-between gap-3">
+                <div key={a.id} className="w-[80vw] max-w-[300px] shrink-0 snap-start md:w-auto md:max-w-none rounded-xl bg-[#0b1026] border border-slate-800 p-4 flex flex-col justify-between gap-3">
                   <div>
                     <p className="text-xs text-slate-400 mb-1">
                       {a.cefrLevel} · {a.category} · Due {a.dueDate}
@@ -792,7 +792,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
 
                   {sub ? (
                     <div className="pt-2 border-t border-slate-800/80 space-y-1">
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center justify-between text-xs min-h-[36px]">
                         <span className="text-emerald-300 font-medium capitalize">
                           {sub.status === 'graded' && typeof sub.grade === 'number'
                             ? `Graded: ${Math.round(sub.grade)}%`
@@ -804,7 +804,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                               setActiveAssignment(a);
                               setAssignmentDraft(sub.content);
                             }}
-                            className="text-sky-300 hover:text-white font-medium"
+                            className="min-h-[38px] px-2 -mr-2 rounded-lg text-sky-300 hover:text-white font-medium"
                           >
                             Edit Response
                           </button>
@@ -822,7 +822,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                         setActiveAssignment(a);
                         setAssignmentDraft('');
                       }}
-                      className="w-full py-1.5 rounded-lg bg-violet-600/25 hover:bg-violet-600 text-violet-100 text-xs font-semibold border border-violet-500/40 transition-colors"
+                      className="w-full min-h-[42px] py-2 rounded-lg bg-violet-600/25 hover:bg-violet-600 text-violet-100 text-xs font-semibold border border-violet-500/40 transition-colors"
                     >
                       Submit Assignment
                     </button>
@@ -835,7 +835,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
           {activeAssignment && (
             <form
               onSubmit={handleSubmitAssignment}
-              className="rounded-xl border border-violet-500/40 bg-[#0b1026] p-5 space-y-3"
+              className="rounded-xl border border-violet-500/40 bg-[#0b1026] p-4 sm:p-5 space-y-3"
             >
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -847,7 +847,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                 <button
                   type="button"
                   onClick={() => setActiveAssignment(null)}
-                  className="text-xs text-slate-400 hover:text-white"
+                  className="min-h-[40px] px-2 text-xs text-slate-400 hover:text-white"
                 >
                   Cancel
                 </button>
@@ -865,7 +865,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                 <button
                   type="submit"
                   disabled={submittingAssignment}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                  className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
                   {submittingAssignment ? 'Submitting...' : 'Send to Teacher'}
@@ -877,15 +877,15 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
       )}
 
       {/* Filter Toolbar */}
-      <section className="space-y-4">
+      <section className="space-y-3.5 sm:space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800 overflow-x-auto no-scrollbar max-w-full">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800 overflow-x-auto no-scrollbar snap-rail max-w-full">
             <button
               onClick={() => {
                 setSelectedLevel('ALL');
                 setCurrentPage(1);
               }}
-              className={`px-3 py-2 min-h-[38px] shrink-0 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`px-3 py-2 min-h-[40px] shrink-0 snap-start rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 selectedLevel === 'ALL' ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -898,7 +898,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
                   setSelectedLevel(l.code);
                   setCurrentPage(1);
                 }}
-                className={`px-3 py-2 min-h-[38px] shrink-0 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`px-3 py-2 min-h-[40px] shrink-0 snap-start rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   selectedLevel === l.code ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -919,10 +919,10 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
           </div>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap max-w-full">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar snap-rail pb-1 sm:pb-0 sm:flex-wrap max-w-full">
           <button
             onClick={() => setSelectedCategory('ALL')}
-            className={`text-xs px-3.5 py-2 min-h-[38px] shrink-0 rounded-xl border transition-colors whitespace-nowrap ${
+            className={`text-xs px-3.5 py-2 min-h-[40px] shrink-0 snap-start rounded-xl border transition-colors whitespace-nowrap ${
               selectedCategory === 'ALL'
                 ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
                 : 'border-slate-800 text-slate-400 hover:text-white'
@@ -934,7 +934,7 @@ export function LearningSystem({ initialLessonId, onClearInitialLesson }: Learni
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`text-xs px-3.5 py-2 min-h-[38px] shrink-0 rounded-xl border transition-colors whitespace-nowrap ${
+              className={`text-xs px-3.5 py-2 min-h-[40px] shrink-0 snap-start rounded-xl border transition-colors whitespace-nowrap ${
                 selectedCategory === cat
                   ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
                   : 'border-slate-800 text-slate-400 hover:text-white'

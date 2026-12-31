@@ -762,25 +762,25 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
     return (
       <div className="space-y-4 max-w-4xl mx-auto">
         {/* Call Status Bar */}
-        <div className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-3 sm:p-4 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isRinging ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 animate-pulse'}`} />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-white truncate">
-                {isRinging ? `Calling ${recruiter.company}…` : `${recruiter.company} · HR Phone Screen`}
+                {isRinging ? `Calling ${recruiter.company}…` : `${recruiter.company} · HR Screen`}
               </p>
-              <p className="text-[11px] text-slate-400 flex items-center gap-2 tabular-nums">
-                <Clock className="w-3 h-3" />
+              <p className="text-[11px] text-slate-400 flex items-center gap-1.5 sm:gap-2 tabular-nums">
+                <Clock className="w-3 h-3 shrink-0" />
                 <span>{formatCallDuration(callSeconds)}</span>
                 <span>·</span>
                 <span>
-                  Question {questionNumber} of {totalQuestions}
+                  Q{questionNumber}/{totalQuestions}
                 </span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -794,7 +794,7 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
                 }
               }}
               aria-label={voiceEnabled ? 'Mute HR voice' : 'Unmute HR voice'}
-              className="min-w-[42px] min-h-[42px] rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-slate-200 flex items-center justify-center transition"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-slate-200 flex items-center justify-center transition"
             >
               {voiceEnabled ? <Volume2 className="w-4 h-4 text-sky-300" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
             </button>
@@ -802,10 +802,11 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
               type="button"
               disabled={busy && busyLabel.includes('Reviewing')}
               onClick={handleEndCall}
-              className="min-h-[42px] px-3.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              className="min-h-[44px] px-3 sm:px-3.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
             >
-              <PhoneOff className="w-3.5 h-3.5" />
-              <span>{turns.length > 0 ? 'End & Get Verdict' : 'Hang Up'}</span>
+              <PhoneOff className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">{turns.length > 0 ? 'End' : 'Hang Up'}</span>
+              <span className="hidden sm:inline">{turns.length > 0 ? 'End & Get Verdict' : 'Hang Up'}</span>
             </button>
           </div>
         </div>
@@ -819,12 +820,12 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
         </div>
 
         {/* Recruiter Stage */}
-        <section className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
+        <section className="rounded-2xl bg-[#0b1026] border border-slate-800/80 p-4 sm:p-6 space-y-4 sm:space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4 pb-4 border-b border-slate-800/80">
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="relative shrink-0">
                 <div
-                  className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${recruiter.colorClass} flex items-center justify-center font-display text-lg font-bold text-white shadow-lg`}
+                  className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br ${recruiter.colorClass} flex items-center justify-center font-display text-base sm:text-lg font-bold text-white shadow-lg`}
                 >
                   {recruiter.avatarInitials}
                 </div>
@@ -849,7 +850,7 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
               <button
                 type="button"
                 onClick={() => speakLine(fullSpokenPrompt, recruiter, true)}
-                className="min-h-[42px] px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-xs font-medium text-slate-200 inline-flex items-center justify-center gap-1.5 shrink-0"
+                className="w-full sm:w-auto min-h-[44px] px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-xs font-medium text-slate-200 inline-flex items-center justify-center gap-1.5 shrink-0"
               >
                 <Volume2 className="w-4 h-4 text-sky-300" />
                 <span>Replay Question</span>
@@ -947,11 +948,11 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
           {/* Answer Controls */}
           {!isRinging && !busy && currentQuestion && (
             <div className="pt-3 border-t border-slate-800/80 space-y-3">
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#060918] border border-slate-800 max-w-xs">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#060918] border border-slate-800 w-full sm:max-w-xs">
                 <button
                   type="button"
                   onClick={() => setInputMode('voice')}
-                  className={`min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+                  className={`min-h-[42px] sm:min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
                     inputMode === 'voice' ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -961,7 +962,7 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
                 <button
                   type="button"
                   onClick={() => setInputMode('text')}
-                  className={`min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+                  className={`min-h-[42px] sm:min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
                     inputMode === 'text' ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -1100,51 +1101,56 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
               <p className="text-sm text-slate-200 leading-relaxed max-w-2xl">{verdict.message}</p>
             </div>
 
-            <div className="rounded-2xl bg-[#060918]/80 border border-slate-700/80 px-5 py-4 text-center shrink-0">
-              <p className="text-[11px] uppercase tracking-wider text-slate-400">Overall Score</p>
+            <div className="rounded-2xl bg-[#060918]/80 border border-slate-700/80 px-4 py-3 sm:px-5 sm:py-4 flex sm:block items-center justify-between gap-3 sm:text-center shrink-0">
+              <div className="text-left sm:text-center">
+                <p className="text-[11px] uppercase tracking-wider text-slate-400">Overall Score</p>
+                <p className="text-[11px] text-slate-500 mt-0.5 sm:hidden">{verdict.cefrLevel} · {verdict.trackLabel}</p>
+              </div>
               <p
-                className={`font-display text-3xl sm:text-4xl font-bold tabular-nums mt-0.5 ${
+                className={`font-display text-3xl sm:text-4xl font-bold tabular-nums sm:mt-0.5 ${
                   isYes ? 'text-emerald-400' : 'text-amber-300'
                 }`}
               >
                 {verdict.overallScore}%
               </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">{verdict.cefrLevel} · {verdict.trackLabel}</p>
+              <p className="hidden sm:block text-[11px] text-slate-500 mt-0.5">{verdict.cefrLevel} · {verdict.trackLabel}</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 pt-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 pt-2">
             <button
               type="button"
               onClick={handleStartCall}
-              className="min-h-[44px] px-5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition"
+              className="w-full sm:w-auto min-h-[46px] sm:min-h-[44px] px-5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition"
             >
               <PhoneCall className="w-4 h-4" />
               <span>Try Another HR Call</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                stopSpeech();
-                setStage('setup');
-              }}
-              className="min-h-[44px] px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition"
-            >
-              Change Role / Settings
-            </button>
-            {onNavigateTab && (
+            <div className="grid grid-cols-2 sm:flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
                   stopSpeech();
-                  onNavigateTab('reading');
+                  setStage('setup');
                 }}
-                className="min-h-[44px] px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition"
+                className="min-h-[44px] px-3 sm:px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition truncate"
               >
-                <BookOpenCheck className="w-4 h-4 text-sky-300" />
-                <span>Practice Reading</span>
+                Change Settings
               </button>
-            )}
+              {onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopSpeech();
+                    onNavigateTab('reading');
+                  }}
+                  className="min-h-[44px] px-3 sm:px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition truncate"
+                >
+                  <BookOpenCheck className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span className="truncate">Practice Reading</span>
+                </button>
+              )}
+            </div>
           </div>
         </section>
 

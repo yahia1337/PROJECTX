@@ -436,7 +436,7 @@ export function WorkspaceLayout({
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-30 border-b border-slate-800/70 bg-[#060918]/88 backdrop-blur-xl safe-pt">
-          <div className="h-[52px] sm:h-14 lg:h-16 px-2.5 sm:px-5 lg:px-8 max-w-7xl w-full mx-auto flex items-center justify-between gap-2 sm:gap-4">
+          <div className="h-[48px] sm:h-14 lg:h-16 px-2.5 sm:px-5 lg:px-8 max-w-7xl w-full mx-auto flex items-center justify-between gap-2 sm:gap-4">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
@@ -547,23 +547,23 @@ export function WorkspaceLayout({
 
         {/* Email verification notice for unverified email/password accounts */}
         {!isVerified && (
-          <div className="bg-amber-500/10 border-b border-amber-500/25 px-3 sm:px-4 lg:px-8 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs">
-            <p className="text-amber-200">
-              Please verify your email address to enable full cloud saving across devices.
+          <div className="bg-amber-500/10 border-b border-amber-500/25 px-3.5 sm:px-4 lg:px-8 py-2 sm:py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs">
+            <p className="text-amber-200 leading-snug">
+              Verify your email to enable full cloud saving across devices.
               {verifyMsg ? ` — ${verifyMsg}` : ''}
             </p>
-            <div className="flex items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
               <button
                 onClick={() => void handleResend()}
                 disabled={verifyBusy}
-                className="fluentra-tap min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-medium whitespace-nowrap"
+                className="fluentra-tap min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-medium whitespace-nowrap text-center"
               >
                 Resend Email
               </button>
               <button
                 onClick={() => void handleCheckVerified()}
                 disabled={verifyBusy}
-                className="fluentra-tap min-h-[40px] sm:min-h-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-amber-500/40 text-amber-100 hover:bg-amber-500/15 font-medium whitespace-nowrap"
+                className="fluentra-tap min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg border border-amber-500/40 text-amber-100 hover:bg-amber-500/15 font-medium whitespace-nowrap"
               >
                 <RefreshCw className="w-3 h-3" />
                 I&apos;ve Verified
@@ -572,17 +572,80 @@ export function WorkspaceLayout({
           </div>
         )}
 
-        <main className="flex-1 min-w-0 px-3.5 py-4 sm:p-5 lg:p-8 pb-[calc(88px+env(safe-area-inset-bottom,0px))] max-w-7xl w-full mx-auto">
+        <main className="flex-1 min-w-0 px-3.5 py-3.5 sm:p-5 lg:p-8 pb-[calc(94px+env(safe-area-inset-bottom,0px))] md:pb-[calc(88px+env(safe-area-inset-bottom,0px))] max-w-7xl w-full mx-auto">
           <div key={activeView} className="fluentra-view-enter">
             {children}
           </div>
         </main>
       </div>
 
-      {/* Bottom Navigation Bar (5 primary destinations + structured menu trigger across all screen sizes) */}
+      {/* Mobile-Only Floating Glass Thumb Dock (5 balanced destinations for effortless one-handed reach) */}
+      <nav
+        aria-label="Mobile navigation dock"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 pointer-events-none px-3 pb-[max(10px,env(safe-area-inset-bottom,0px))]"
+      >
+        <div className="pointer-events-auto max-w-md mx-auto grid grid-cols-5 h-[58px] rounded-[22px] mobile-floating-dock px-1.5 items-center">
+          {(
+            [
+              { id: 'dashboard', label: t('common.home', 'Home'), icon: LayoutDashboard },
+              { id: 'lessons', label: 'Lessons', icon: BookOpen },
+              { id: 'coach', label: 'Coach', icon: Mic },
+              { id: 'fluentrax', label: 'FluentraX', icon: NotebookPen },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id;
+            const locked = trialInfo.isExpired && PREMIUM_VIEWS.has(item.id);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={item.label}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => handleNav(locked ? 'upgrade' : item.id)}
+                className={`fluentra-tap relative flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-2xl px-1 transition-colors ${
+                  active
+                    ? 'bg-violet-500/20 text-violet-200'
+                    : locked
+                      ? 'text-slate-600'
+                      : 'text-slate-400 active:text-white'
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                <span className="text-[10px] font-semibold truncate max-w-full leading-tight">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            className={`fluentra-tap relative flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-2xl px-1 transition-colors ${
+              !['dashboard', 'lessons', 'coach', 'fluentrax'].includes(activeView)
+                ? 'bg-violet-500/20 text-violet-200'
+                : 'text-slate-400 active:text-white'
+            }`}
+            aria-label="Open all tools and settings"
+          >
+            <span className="relative">
+              <Menu className="w-[18px] h-[18px] shrink-0" />
+              {connectBadgeCount > 0 && activeView !== 'connect' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-violet-400"
+                />
+              )}
+            </span>
+            <span className="text-[10px] font-semibold leading-tight">More</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Tablet & Desktop Bottom Navigation Bar (Unchanged) */}
       <nav
         aria-label="Primary bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/80 bg-[#080d20]/90 backdrop-blur-xl safe-pb"
+        className="hidden md:block fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/80 bg-[#080d20]/90 backdrop-blur-xl safe-pb"
       >
         <div className="max-w-2xl mx-auto grid grid-cols-6 h-[60px]">
           {mobileBottomItems.map((item) => {

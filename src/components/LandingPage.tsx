@@ -138,6 +138,7 @@ export function LandingPage({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [selectedCefr, setSelectedCefr] = useState<CefrLevel>('B1');
+  const [mobilePlanTab, setMobilePlanTab] = useState<'Starter' | 'Pro Learner' | 'Teacher & Cohort'>('Pro Learner');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({});
   const [soundOn, setSoundOn] = useState(() => sound.isEnabled());
@@ -189,8 +190,17 @@ export function LandingPage({
             ))}
           </nav>
 
-          {/* Zone 3: Desktop primary action + Mobile animated hamburger trigger */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Desktop primary action + Mobile quick sign-in / animated hamburger trigger */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!isAuthenticated && (
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="sm:hidden min-h-[40px] px-2.5 text-xs font-semibold text-slate-300 active:text-white transition-colors whitespace-nowrap"
+              >
+                Sign in
+              </button>
+            )}
             <button
               onClick={handlePrimaryAction}
               className="hidden sm:inline-flex items-center justify-center px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
@@ -218,21 +228,21 @@ export function LandingPage({
 
       <main id="top">
         {/* Hero Section */}
-        <section className="hero-radial pt-6 pb-10 sm:pt-16 sm:pb-20 lg:pt-24 lg:pb-28 border-b border-slate-800/60">
+        <section className="hero-radial pt-5 pb-8 sm:pt-16 sm:pb-20 lg:pt-24 lg:pb-28 border-b border-slate-800/60">
           <div className="max-w-7xl mx-auto px-4 sm:px-6">
-            <div className="grid lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-12 items-center">
+            <div className="grid lg:grid-cols-12 gap-5 sm:gap-8 lg:gap-12 items-center">
               <motion.div
                 initial={{ opacity: 0, y: 18 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
                 className="lg:col-span-6 min-w-0"
               >
-                <p className="text-xs sm:text-sm font-medium text-sky-300 mb-2.5 sm:mb-4 tracking-wide">
+                <p className="text-[11px] sm:text-sm font-medium text-sky-300 mb-2 sm:mb-4 tracking-wide">
                   AI-Powered English Education · A1 to C1
                 </p>
                 <h1
-                  className="font-display font-bold tracking-tight text-white leading-[1.08] mb-3.5 sm:mb-6"
-                  style={{ fontSize: 'clamp(1.65rem, 5vw, 4rem)', textWrap: 'balance' }}
+                  className="font-display font-bold tracking-tight text-white leading-[1.08] mb-3 sm:mb-6"
+                  style={{ fontSize: 'clamp(1.75rem, 5vw, 4rem)', textWrap: 'balance' }}
                 >
                   Your English. Your World. Your Fluentra.
                 </h1>
@@ -241,10 +251,10 @@ export function LandingPage({
                   writing feedback, and personal progress analytics built for serious learners.
                 </p>
 
-                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-4">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-4">
                   <button
                     onClick={handlePrimaryAction}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 sm:py-3 min-h-[42px] sm:min-h-[44px] rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors whitespace-nowrap"
+                    className="fluentra-tap w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-3 min-h-[48px] sm:min-h-[44px] rounded-xl sm:rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold transition-colors whitespace-nowrap shadow-lg shadow-violet-950/40 sm:shadow-none"
                   >
                     {isAuthenticated ? 'Continue Learning' : 'Start 3-Day Free Trial'}
                     <ArrowRight className="w-4 h-4" />
@@ -252,7 +262,7 @@ export function LandingPage({
                   {!isAuthenticated && (
                     <button
                       onClick={onSignIn}
-                      className="text-sm font-medium text-slate-400 hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap px-2 py-2 min-h-[44px]"
+                      className="hidden sm:inline-flex text-sm font-medium text-slate-400 hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap px-2 py-2 min-h-[44px]"
                     >
                       Sign in
                     </button>
@@ -337,11 +347,11 @@ export function LandingPage({
               </p>
             </div>
 
-            <div className="grid md:grid-cols-3 gap-4 sm:gap-6">
+            <div className="flex overflow-x-auto no-scrollbar snap-rail gap-3.5 -mx-4 px-4 pb-2 md:mx-0 md:px-0 md:pb-0 md:grid md:grid-cols-3 md:gap-6 md:overflow-visible">
               {AI_COACHES.map((coach) => (
                 <article
                   key={coach.id}
-                  className="rounded-2xl overflow-hidden border border-slate-800 bg-[#0b1026] hover:border-violet-500/40 transition-colors flex flex-col"
+                  className="w-[78vw] max-w-[300px] shrink-0 md:w-auto md:max-w-none md:shrink rounded-2xl overflow-hidden border border-slate-800 bg-[#0b1026] hover:border-violet-500/40 transition-colors flex flex-col"
                 >
                   <div className="aspect-[16/10] sm:aspect-square overflow-hidden bg-[#0e1430] relative">
                     {!imgFailed[coach.id] && safeExternalUrl(coach.avatarUrl) ? (
@@ -368,7 +378,7 @@ export function LandingPage({
                     <p className="text-xs sm:text-sm text-slate-400 leading-relaxed mb-4 sm:mb-5 flex-1">{coach.specialty}</p>
                     <button
                       onClick={handlePrimaryAction}
-                      className="text-left text-xs font-semibold text-sky-300 hover:text-white inline-flex items-center gap-1.5 transition-colors min-h-[36px]"
+                      className="text-left text-xs font-semibold text-sky-300 hover:text-white inline-flex items-center gap-1.5 transition-colors min-h-[40px]"
                     >
                       Start conversation with {coach.name}
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -476,13 +486,13 @@ export function LandingPage({
               </h2>
             </div>
 
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
+            <div className="flex overflow-x-auto no-scrollbar snap-rail gap-3 -mx-4 px-4 pb-2 md:mx-0 md:px-0 md:pb-0 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-5 md:overflow-visible">
               {SKILL_SHOWCASE.map((skill) => {
                 const Icon = skill.icon;
                 return (
                   <div
                     key={skill.name}
-                    className={`${skill.span} rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 lg:p-7 hover:border-slate-700 transition-colors`}
+                    className={`${skill.span} w-[72vw] max-w-[272px] shrink-0 md:w-auto md:max-w-none md:shrink rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 lg:p-7 hover:border-slate-700 transition-colors`}
                   >
                     <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-violet-500/10 text-violet-300 flex items-center justify-center mb-3 sm:mb-5">
                       <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -534,11 +544,11 @@ export function LandingPage({
               <p className="text-xs text-slate-500">Illustrative sample testimonials</p>
             </div>
 
-            <div className="grid md:grid-cols-3 gap-4 sm:gap-6">
+            <div className="flex overflow-x-auto no-scrollbar snap-rail gap-3.5 -mx-4 px-4 pb-2 md:mx-0 md:px-0 md:pb-0 md:grid md:grid-cols-3 md:gap-6 md:overflow-visible">
               {SAMPLE_TESTIMONIALS.map((item) => (
                 <figure
                   key={item.name}
-                  className="rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 lg:p-7 flex flex-col justify-between"
+                  className="w-[82vw] max-w-[320px] shrink-0 md:w-auto md:max-w-none md:shrink rounded-2xl border border-slate-800 bg-[#0b1026] p-4 sm:p-6 lg:p-7 flex flex-col justify-between"
                 >
                   <blockquote className="text-xs sm:text-sm text-slate-300 leading-relaxed mb-4 sm:mb-6">
                     “{item.quote}”
@@ -555,9 +565,9 @@ export function LandingPage({
         </section>
 
         {/* Admin-Editable Pricing Section */}
-        <section id="pricing" className="py-12 sm:py-16 lg:py-24 border-b border-slate-800/60">
+        <section id="pricing" className="py-10 sm:py-16 lg:py-24 border-b border-slate-800/60">
           <div className="max-w-7xl mx-auto px-4 sm:px-6">
-            <div className="max-w-2xl mb-8 sm:mb-12">
+            <div className="max-w-2xl mb-6 sm:mb-12">
               <p className="text-xs font-medium text-violet-300 tracking-wide mb-1.5 sm:mb-2">Flexible Plans</p>
               <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-bold text-white tracking-tight mb-2 sm:mb-3">
                 Transparent pricing for learners and teams.
@@ -567,10 +577,11 @@ export function LandingPage({
               </p>
             </div>
 
-            <div className="grid md:grid-cols-3 gap-4 sm:gap-6">
-              {[
+            {(() => {
+              const plans = [
                 {
-                  name: 'Starter',
+                  name: 'Starter' as const,
+                  shortLabel: 'Starter',
                   audience: 'For independent beginners',
                   price: config.starterPriceMonthly,
                   features: [
@@ -582,7 +593,8 @@ export function LandingPage({
                   featured: false,
                 },
                 {
-                  name: 'Pro Learner',
+                  name: 'Pro Learner' as const,
+                  shortLabel: 'Pro',
                   audience: 'For rapid fluency growth',
                   price: config.proPriceMonthly,
                   features: [
@@ -594,7 +606,8 @@ export function LandingPage({
                   featured: true,
                 },
                 {
-                  name: 'Teacher & Cohort',
+                  name: 'Teacher & Cohort' as const,
+                  shortLabel: 'Team',
                   audience: 'For classrooms & schools',
                   price: config.cohortPriceMonthly,
                   features: [
@@ -605,44 +618,110 @@ export function LandingPage({
                   ],
                   featured: false,
                 },
-              ].map((plan) => (
-                <div
-                  key={plan.name}
-                  className={`rounded-2xl p-5 sm:p-7 lg:p-8 flex flex-col border ${
-                    plan.featured
-                      ? 'bg-[#101633] border-violet-500/60'
-                      : 'bg-[#0b1026] border-slate-800'
-                  }`}
-                >
-                  <p className="text-xs text-slate-400 mb-1">{plan.audience}</p>
-                  <h3 className="font-display text-lg sm:text-xl font-bold text-white mb-3 sm:mb-4">{plan.name}</h3>
-                  <div className="flex items-baseline gap-1 mb-4 sm:mb-6">
-                    <span className="font-display text-3xl sm:text-4xl font-bold text-white tabular-nums">
-                      ${plan.price}
-                    </span>
-                    <span className="text-xs text-slate-400">/ month</span>
+              ];
+              const mobileActivePlan = plans.find((p) => p.name === mobilePlanTab) || plans[1];
+
+              return (
+                <>
+                  {/* Mobile-only Interactive Plan Switcher (clean 1-card focus without vertical bloat) */}
+                  <div className="md:hidden space-y-4">
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0b1026] border border-slate-800">
+                      {plans.map((p) => (
+                        <button
+                          key={p.name}
+                          type="button"
+                          onClick={() => setMobilePlanTab(p.name)}
+                          className={`fluentra-tap min-h-[42px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                            mobilePlanTab === p.name
+                              ? 'bg-violet-600 text-white'
+                              : 'text-slate-400 active:text-white'
+                          }`}
+                        >
+                          {p.shortLabel} · ${p.price}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div
+                      key={mobileActivePlan.name}
+                      className={`fluentra-view-enter rounded-2xl p-5 flex flex-col border ${
+                        mobileActivePlan.featured
+                          ? 'bg-[#101633] border-violet-500/60'
+                          : 'bg-[#0b1026] border-slate-800'
+                      }`}
+                    >
+                      <p className="text-xs text-slate-400 mb-1">{mobileActivePlan.audience}</p>
+                      <h3 className="font-display text-xl font-bold text-white mb-3">{mobileActivePlan.name}</h3>
+                      <div className="flex items-baseline gap-1 mb-5">
+                        <span className="font-display text-3xl font-bold text-white tabular-nums">
+                          ${mobileActivePlan.price}
+                        </span>
+                        <span className="text-xs text-slate-400">/ month</span>
+                      </div>
+                      <ul className="space-y-2.5 text-xs text-slate-300 mb-6">
+                        {mobileActivePlan.features.map((f) => (
+                          <li key={f} className="flex items-start gap-2.5">
+                            <Check className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                            <span>{f}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <button
+                        onClick={handlePrimaryAction}
+                        className={`fluentra-tap w-full py-3 min-h-[46px] px-4 rounded-xl text-sm font-semibold transition-colors ${
+                          mobileActivePlan.featured
+                            ? 'bg-violet-600 hover:bg-violet-500 text-white'
+                            : 'bg-white/5 hover:bg-white/10 text-white border border-slate-700'
+                        }`}
+                      >
+                        {mobileActivePlan.price === 0 ? 'Start Free' : `Choose ${mobileActivePlan.name}`}
+                      </button>
+                    </div>
                   </div>
-                  <ul className="space-y-2.5 sm:space-y-3 text-xs sm:text-sm text-slate-300 mb-6 sm:mb-8 flex-1">
-                    {plan.features.map((f) => (
-                      <li key={f} className="flex items-start gap-2.5">
-                        <Check className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
-                        <span>{f}</span>
-                      </li>
+
+                  {/* Desktop 3-Column Pricing Grid (Unchanged) */}
+                  <div className="hidden md:grid md:grid-cols-3 gap-6">
+                    {plans.map((plan) => (
+                      <div
+                        key={plan.name}
+                        className={`rounded-2xl p-7 lg:p-8 flex flex-col border ${
+                          plan.featured
+                            ? 'bg-[#101633] border-violet-500/60'
+                            : 'bg-[#0b1026] border-slate-800'
+                        }`}
+                      >
+                        <p className="text-xs text-slate-400 mb-1">{plan.audience}</p>
+                        <h3 className="font-display text-xl font-bold text-white mb-4">{plan.name}</h3>
+                        <div className="flex items-baseline gap-1 mb-6">
+                          <span className="font-display text-4xl font-bold text-white tabular-nums">
+                            ${plan.price}
+                          </span>
+                          <span className="text-xs text-slate-400">/ month</span>
+                        </div>
+                        <ul className="space-y-3 text-sm text-slate-300 mb-8 flex-1">
+                          {plan.features.map((f) => (
+                            <li key={f} className="flex items-start gap-2.5">
+                              <Check className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                              <span>{f}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        <button
+                          onClick={handlePrimaryAction}
+                          className={`w-full py-2.5 min-h-[42px] px-4 rounded-lg text-sm font-semibold transition-colors ${
+                            plan.featured
+                              ? 'bg-violet-600 hover:bg-violet-500 text-white'
+                              : 'bg-white/5 hover:bg-white/10 text-white border border-slate-700'
+                          }`}
+                        >
+                          {plan.price === 0 ? 'Start Free' : `Choose ${plan.name}`}
+                        </button>
+                      </div>
                     ))}
-                  </ul>
-                  <button
-                    onClick={handlePrimaryAction}
-                    className={`w-full py-2.5 min-h-[42px] px-4 rounded-lg text-sm font-semibold transition-colors ${
-                      plan.featured
-                        ? 'bg-violet-600 hover:bg-violet-500 text-white'
-                        : 'bg-white/5 hover:bg-white/10 text-white border border-slate-700'
-                    }`}
-                  >
-                    {plan.price === 0 ? 'Start Free' : `Choose ${plan.name}`}
-                  </button>
-                </div>
-              ))}
-            </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </section>
 

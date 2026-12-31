@@ -127,6 +127,25 @@ button, a, [role="button"], label, select {
   transform: scale(0.97);
 }
 
+/* Mobile-only floating thumb dock & quiet surface elevation */
+.mobile-floating-dock {
+  background: rgba(10, 16, 38, 0.9);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow:
+    0 14px 38px -10px rgba(2, 6, 23, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+html.light .mobile-floating-dock {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border-color: rgba(203, 213, 225, 0.9) !important;
+  box-shadow:
+    0 14px 36px -10px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+}
+
 /* Hide scrollbars cleanly for horizontal touch-scrolling tab bars */
 .no-scrollbar {
   -ms-overflow-style: none;
