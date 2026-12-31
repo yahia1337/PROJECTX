@@ -16,8 +16,12 @@ export interface PendingOAuthReturnState {
 export const OAUTH_RETURN_STORAGE_KEY = 'fluentra_pending_oauth_return_v1';
 export const OAUTH_RETURN_TTL_MS = 10 * 60 * 1000;
 
-const IN_APP_BROWSER_RE = /FBAN|FBAV|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|Twitter|GSA\//i;
+const IN_APP_BROWSER_RE = /FBAN|FBAV|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|Twitter|GSA\/|TikTok|BytedanceWebview|LinkedInApp|;\s*wv\)/i;
 const MOBILE_UA_RE = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i;
+
+export function isInAppBrowser(env: GoogleAuthEnvironment): boolean {
+  return IN_APP_BROWSER_RE.test(env.userAgent || '');
+}
 
 export function isMobileOrInAppBrowser(env: GoogleAuthEnvironment): boolean {
   const ua = env.userAgent || '';
@@ -57,8 +61,11 @@ export function detectGoogleAuthEnvironment(): GoogleAuthEnvironment {
 export function decideGoogleAuthStrategy(env: GoogleAuthEnvironment): GoogleAuthStrategy {
   // Inside an iframe, accounts.google.com sends X-Frame-Options: DENY so top-level redirect cannot render.
   if (env.inIframe) return 'popup';
-  // Mobile browsers, standalone PWAs, and in-app WebViews cannot rely on window.opener popups.
-  if (isMobileOrInAppBrowser(env)) return 'redirect';
+  // Standalone PWAs and embedded social in-app WebViews typically block window.opener popups.
+  if (env.isStandalone || isInAppBrowser(env)) return 'redirect';
+  // Regular desktop and mobile browsers (iOS Safari, Android Chrome, Edge) should try popup first
+  // because cross-origin signInWithRedirect breaks under modern third-party storage partitioning.
+  // AuthContext automatically falls back to redirect if a popup blocker rejects the window.
   return 'popup';
 }
 

@@ -17,6 +17,7 @@ import {
 } from 'livekit-client';
 import { getCurrentIdToken } from './authFetch';
 import { computeWebRtcRoomCode } from './connectHelpers';
+import { resolveWsUrl } from './wsUrl';
 
 export { computeWebRtcRoomCode };
 
@@ -746,8 +747,7 @@ export class FluentraCallEngine {
     this.emitP2PTiles();
 
     const idToken = await getCurrentIdToken();
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/api/webrtc-signal`);
+    const ws = new WebSocket(resolveWsUrl('/api/webrtc-signal'));
     this.p2pWs = ws;
 
     const cleanCode = computeWebRtcRoomCode(roomName);

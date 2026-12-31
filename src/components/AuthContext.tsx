@@ -174,6 +174,7 @@ interface AuthContextValue {
   profile: UserProfile | null;
   platformConfig: PlatformConfig;
   authReady: boolean;
+  authResolved: boolean;
   loadingProfile: boolean;
   isAdmin: boolean;
   isTeacher: boolean;
@@ -535,6 +536,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
   const [authReady, setAuthReady] = useState(false);
+  const [authResolved, setAuthResolved] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [isAdminFlag, setIsAdminFlag] = useState(false);
   const [isTeacherFlag, setIsTeacherFlag] = useState(false);
@@ -1019,6 +1021,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let redirectSettled = !redirectLikelyPending;
     let initialAuthSeen = false;
     let hasCapturedRedirectUser = false;
+    let latestAuthUser: User | null = auth.currentUser;
+    let missedRedirectTimer: number | null = null;
 
     const maybeMarkReady = () => {
       if (!cancelled && redirectSettled && initialAuthSeen) {
@@ -1064,8 +1068,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 ts: Date.now(),
               }
             );
-          } else if (storedReturn && auth.currentUser) {
+          } else if (storedReturn && (latestAuthUser || auth.currentUser)) {
             setPendingOAuthReturn(storedReturn);
+          } else if (storedReturn) {
+            // Redirect returned without a user session (common when mobile browsers partition
+            // third-party storage). Wait briefly for auth hydration, then surface a clear error
+            // inside AuthModal instead of silently leaving the user on the homepage.
+            missedRedirectTimer = window.setTimeout(() => {
+              if (!cancelled && !latestAuthUser && !auth.currentUser) {
+                setRedirectAuthError({
+                  code: 'auth/missing-initial-state',
+                  message: 'Google sign-in redirect did not preserve browser session state.',
+                });
+              }
+            }, 350);
           }
         })
         .catch((err) => {
@@ -1082,7 +1098,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (cancelled) return;
+      latestAuthUser = nextUser;
+      if (nextUser && missedRedirectTimer !== null) {
+        window.clearTimeout(missedRedirectTimer);
+        missedRedirectTimer = null;
+      }
       setUser(nextUser);
+      setAuthResolved(true);
       if (nextUser) {
         if (hasCapturedRedirectUser) {
           authActivationSourceRef.current = 'google_login';
@@ -1106,6 +1128,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       cancelled = true;
+      if (missedRedirectTimer !== null) {
+        window.clearTimeout(missedRedirectTimer);
+      }
       window.clearTimeout(authReadyFailsafeTimer);
       window.clearInterval(resyncTimer);
       window.removeEventListener('online', onReconnectOrFocus);
@@ -1650,6 +1675,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profile,
         platformConfig,
         authReady,
+        authResolved,
         loadingProfile,
         isAdmin: isAdminFlag,
         isTeacher: isTeacherFlag,

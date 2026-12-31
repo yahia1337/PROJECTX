@@ -6,6 +6,8 @@
  * - Includes real-time local & remote audio level meters
  */
 
+import { resolveWsUrl } from './wsUrl';
+
 export type WebRtcConnectionState =
   | 'idle'
   | 'connecting'
@@ -50,8 +52,7 @@ const ICE_SERVERS: RTCConfiguration = {
 };
 
 function getSignalWsUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/api/webrtc-signal`;
+  return resolveWsUrl('/api/webrtc-signal');
 }
 
 function preferOpusCodec(sdp: string): string {

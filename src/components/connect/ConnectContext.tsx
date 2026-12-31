@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { useAuth } from '../AuthContext';
 import { getCurrentIdToken } from '../../lib/authFetch';
+import { resolveWsUrl } from '../../lib/wsUrl';
 import {
   createCallSession,
   ensureMyE2eePublicKey,
@@ -472,8 +473,7 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
       const idToken = await getCurrentIdToken();
       if (!idToken || disposed) return;
 
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/api/connect-ws`);
+      const ws = new WebSocket(resolveWsUrl('/api/connect-ws'));
       wsRef.current = ws;
 
       ws.onopen = () => {

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './components/AuthContext';
 import { FluentraIntro } from './components/FluentraIntro';
@@ -58,7 +58,72 @@ const JobInterviewLab = lazy(() =>
   import('./components/JobInterviewLab').then((m) => ({ default: m.JobInterviewLab }))
 );
 
-const PREMIUM_WORKSPACE_VIEWS = new Set<WorkspaceView>(['lessons', 'reading', 'coach', 'interview', 'callcenter', 'writing', 'ielts']);
+const PREMIUM_WORKSPACE_VIEWS = new Set<WorkspaceView>([
+  'lessons',
+  'reading',
+  'coach',
+  'interview',
+  'callcenter',
+  'writing',
+  'ielts',
+]);
+
+const WORKSPACE_VIEW_SET = new Set<WorkspaceView>([
+  'dashboard',
+  'lessons',
+  'reading',
+  'coach',
+  'interview',
+  'callcenter',
+  'connect',
+  'writing',
+  'ielts',
+  'progress',
+  'upgrade',
+  'teacher',
+  'admin',
+  'settings',
+]);
+
+function parseWorkspaceRoute(pathname: string): { inWorkspace: boolean; view: WorkspaceView } {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  if (!clean || clean === '/') {
+    return { inWorkspace: false, view: 'dashboard' };
+  }
+  const segment = clean.slice(1).split('/')[0] as WorkspaceView;
+  if (WORKSPACE_VIEW_SET.has(segment)) {
+    return { inWorkspace: true, view: segment };
+  }
+  return { inWorkspace: false, view: 'dashboard' };
+}
+
+function getInitialRoute(): { inWorkspace: boolean; view: WorkspaceView } {
+  if (typeof window === 'undefined') {
+    return { inWorkspace: false, view: 'dashboard' };
+  }
+  return parseWorkspaceRoute(window.location.pathname);
+}
+
+function syncBrowserUrl(
+  inWorkspace: boolean,
+  view: WorkspaceView,
+  mode: 'push' | 'replace' = 'replace'
+): void {
+  if (typeof window === 'undefined') return;
+  const targetPath = inWorkspace ? `/${view}` : '/';
+  const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (currentPath === targetPath) return;
+  const nextUrl = `${targetPath}${window.location.search}${window.location.hash}`;
+  try {
+    if (mode === 'push') {
+      window.history.pushState({}, '', nextUrl);
+    } else {
+      window.history.replaceState({}, '', nextUrl);
+    }
+  } catch {
+    // Ignore history restrictions cleanly on restricted mobile WebViews
+  }
+}
 
 function WorkspaceRouteSkeleton() {
   return (
@@ -75,11 +140,23 @@ function WorkspaceRouteSkeleton() {
   );
 }
 
+function AuthInitializingScreen({ label = 'Checking your session…' }: { label?: string }) {
+  return (
+    <div className="min-h-screen bg-[#060918] flex items-center justify-center p-6">
+      <div className="flex flex-col items-center gap-3 text-slate-400">
+        <div className="w-7 h-7 rounded-full border-2 border-slate-700 border-t-violet-400 animate-spin" />
+        <span className="text-xs tracking-wide">{label}</span>
+      </div>
+    </div>
+  );
+}
+
 function FluentraApp() {
   const {
     user,
     profile,
     authReady,
+    authResolved,
     platformConfig,
     isTeacher,
     isAdmin,
@@ -88,10 +165,12 @@ function FluentraApp() {
     pendingOAuthReturn,
     consumeOAuthReturn,
   } = useAuth();
-  const [showIntro, setShowIntro] = useState(true);
-  const [inWorkspace, setInWorkspace] = useState(false);
-  const [activeView, setActiveView] = useState<WorkspaceView>('dashboard');
+  const [showIntro, setShowIntro] = useState(() => !getInitialRoute().inWorkspace);
+  const [inWorkspace, setInWorkspace] = useState<boolean>(() => getInitialRoute().inWorkspace);
+  const [activeView, setActiveView] = useState<WorkspaceView>(() => getInitialRoute().view);
+  const [pendingLoginRedirect, setPendingLoginRedirect] = useState(false);
   const [pendingLessonId, setPendingLessonId] = useState<string | null>(null);
+  const hadUserRef = useRef(false);
   const [checkoutReturn, setCheckoutReturn] = useState<{
     status: 'success' | 'cancelled' | 'portal_return';
     sessionId?: string;
@@ -117,6 +196,7 @@ function FluentraApp() {
     open: false,
     mode: 'login',
   });
+  const [loginFlowError, setLoginFlowError] = useState('');
 
   const { joinCallByInvite } = useConnect();
 
@@ -134,9 +214,71 @@ function FluentraApp() {
     return () => window.removeEventListener('click', handleGlobalClick, true);
   }, []);
 
+  // Keep workspace route state synced with browser Back/Forward navigation
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseWorkspaceRoute(window.location.pathname);
+      setInWorkspace(parsed.inWorkspace);
+      setActiveView(parsed.view);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Firebase onAuthStateChanged is the single source of truth for protected route access & post-login redirects.
+  // Never redirect away from /dashboard (or any protected route) while auth is still initializing.
+  useEffect(() => {
+    if (user) {
+      hadUserRef.current = true;
+      if (pendingLoginRedirect) {
+        setPendingLoginRedirect(false);
+        setLoginFlowError('');
+        setShowIntro(false);
+        setInWorkspace(true);
+        setActiveView('dashboard');
+        syncBrowserUrl(true, 'dashboard', 'replace');
+      } else if (inWorkspace) {
+        syncBrowserUrl(true, activeView, 'replace');
+      }
+      return;
+    }
+
+    if (!authResolved) {
+      return;
+    }
+
+    // Only redirect once Firebase onAuthStateChanged has confirmed the user is signed out.
+    if (pendingLoginRedirect) {
+      return;
+    }
+
+    if (inWorkspace || hadUserRef.current) {
+      hadUserRef.current = false;
+      setInWorkspace(false);
+      syncBrowserUrl(false, 'dashboard', 'replace');
+    }
+  }, [user, authResolved, pendingLoginRedirect, inWorkspace, activeView]);
+
+  // Safety timeout: if a login action succeeded but onAuthStateChanged never confirmed a user
+  // (e.g. blocked browser storage), return to the sign-in modal with a visible error instead of
+  // silently bouncing the user back to the homepage.
+  useEffect(() => {
+    if (!pendingLoginRedirect || user) return;
+    const timer = window.setTimeout(() => {
+      setPendingLoginRedirect(false);
+      setInWorkspace(false);
+      syncBrowserUrl(false, 'dashboard', 'replace');
+      setLoginFlowError(
+        'Sign-in completed, but your browser did not confirm the session. Please make sure cookies and site storage are enabled, then try again.'
+      );
+      setAuthModal({ open: true, mode: 'login' });
+    }, 8_000);
+    return () => window.clearTimeout(timer);
+  }, [pendingLoginRedirect, user]);
+
   // Automatically route Stripe Checkout & Billing Portal return URLs once authenticated
   useEffect(() => {
-    if (!authReady || !user || !checkoutReturn) return;
+    if (!authResolved || !user || !checkoutReturn) return;
     const params = new URLSearchParams(window.location.search);
     if (params.has('checkout') || params.has('session_id')) {
       params.delete('checkout');
@@ -146,11 +288,12 @@ function FluentraApp() {
     }
     setInWorkspace(true);
     setActiveView('upgrade');
-  }, [authReady, user, checkoutReturn]);
+    syncBrowserUrl(true, 'upgrade', 'replace');
+  }, [authResolved, user, checkoutReturn]);
 
   // Automatically handle ?connectInvite=... call invite deep links once authenticated
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authResolved || !user) return;
     const params = new URLSearchParams(window.location.search);
     const inviteCode = params.get('connectInvite');
     if (inviteCode && inviteCode.startsWith('fc_')) {
@@ -159,13 +302,14 @@ function FluentraApp() {
       window.history.replaceState({}, '', nextUrl);
       setInWorkspace(true);
       setActiveView('connect');
+      syncBrowserUrl(true, 'connect', 'replace');
       void joinCallByInvite(inviteCode).catch(() => null);
     }
-  }, [authReady, user, joinCallByInvite]);
+  }, [authResolved, user, joinCallByInvite]);
 
   // Automatically restore original URL and enter workspace when returning from Google OAuth redirect
   useEffect(() => {
-    if (!authReady || !user || !pendingOAuthReturn) return;
+    if (!authResolved || !user || !pendingOAuthReturn) return;
     const restored = consumeOAuthReturn();
     if (!restored) return;
     if (
@@ -180,11 +324,16 @@ function FluentraApp() {
       }
     }
     setShowIntro(false);
+    setPendingLoginRedirect(false);
     if (restored.returnToWorkspace) {
+      const parsed = parseWorkspaceRoute(restored.returnPath.split('?')[0] || '/');
+      const nextView = parsed.inWorkspace ? parsed.view : 'dashboard';
       setInWorkspace(true);
+      setActiveView(nextView);
+      syncBrowserUrl(true, nextView, 'replace');
     }
     setAuthModal((prev) => (prev.open ? { ...prev, open: false } : prev));
-  }, [authReady, user, pendingOAuthReturn, consumeOAuthReturn]);
+  }, [authResolved, user, pendingOAuthReturn, consumeOAuthReturn]);
 
   // Surface OAuth redirect errors immediately inside AuthModal so the user can see the reason and retry
   useEffect(() => {
@@ -198,30 +347,65 @@ function FluentraApp() {
     if (!inWorkspace || !user || !trialInfo.isExpired) return;
     if (PREMIUM_WORKSPACE_VIEWS.has(activeView)) {
       setActiveView('upgrade');
+      syncBrowserUrl(true, 'upgrade', 'replace');
     }
   }, [inWorkspace, user, trialInfo.isExpired, activeView]);
 
-  const handleOpenDashboard = () => {
+  const handleAuthSuccess = useCallback(() => {
+    setLoginFlowError('');
+    setShowIntro(false);
+    if (user) {
+      setPendingLoginRedirect(false);
+      setInWorkspace(true);
+      setActiveView('dashboard');
+      syncBrowserUrl(true, 'dashboard', 'replace');
+    } else {
+      // Wait for Firebase onAuthStateChanged to emit the authenticated user before pushing /dashboard
+      setPendingLoginRedirect(true);
+    }
+  }, [user]);
+
+  const handleOpenDashboard = useCallback(() => {
+    setShowIntro(false);
+    if (!user) {
+      setAuthModal({ open: true, mode: 'login' });
+      return;
+    }
+    setPendingLoginRedirect(false);
     setInWorkspace(true);
     setActiveView('dashboard');
-  };
+    syncBrowserUrl(true, 'dashboard', 'push');
+  }, [user]);
 
-  const handleNavigate = (nextView: WorkspaceView) => {
-    if (trialInfo.isExpired && PREMIUM_WORKSPACE_VIEWS.has(nextView)) {
-      setActiveView('upgrade');
-      return;
-    }
-    setActiveView(nextView);
-  };
+  const handleGoHome = useCallback(() => {
+    setPendingLoginRedirect(false);
+    setInWorkspace(false);
+    syncBrowserUrl(false, 'dashboard', 'push');
+  }, []);
 
-  const handleStartLesson = (lessonId: string) => {
-    if (trialInfo.isExpired) {
-      setActiveView('upgrade');
-      return;
-    }
-    setPendingLessonId(lessonId);
-    setActiveView('lessons');
-  };
+  const handleNavigate = useCallback(
+    (nextView: WorkspaceView) => {
+      const targetView =
+        trialInfo.isExpired && PREMIUM_WORKSPACE_VIEWS.has(nextView) ? 'upgrade' : nextView;
+      setActiveView(targetView);
+      syncBrowserUrl(true, targetView, 'push');
+    },
+    [trialInfo.isExpired]
+  );
+
+  const handleStartLesson = useCallback(
+    (lessonId: string) => {
+      if (trialInfo.isExpired) {
+        setActiveView('upgrade');
+        syncBrowserUrl(true, 'upgrade', 'push');
+        return;
+      }
+      setPendingLessonId(lessonId);
+      setActiveView('lessons');
+      syncBrowserUrl(true, 'lessons', 'push');
+    },
+    [trialInfo.isExpired]
+  );
 
   const safeView: WorkspaceView =
     activeView === 'admin' && !isAdmin
@@ -242,6 +426,8 @@ function FluentraApp() {
     }
   };
 
+  const waitingForProtectedAuth = (inWorkspace || pendingLoginRedirect) && !user && (!authResolved || pendingLoginRedirect);
+
   return (
     <>
       {sharedScorecardId ? (
@@ -251,21 +437,16 @@ function FluentraApp() {
             onExit={handleDismissSharedScorecard}
           />
         </Suspense>
+      ) : waitingForProtectedAuth ? (
+        <AuthInitializingScreen
+          label={pendingLoginRedirect ? 'Signing you in…' : 'Loading workspace…'}
+        />
       ) : inWorkspace && user ? (
-        <Suspense
-          fallback={
-            <div className="min-h-screen bg-[#060918] flex items-center justify-center p-6">
-              <div className="flex flex-col items-center gap-3 text-slate-400">
-                <div className="w-7 h-7 rounded-full border-2 border-slate-700 border-t-violet-400 animate-spin" />
-                <span className="text-xs tracking-wide">Loading workspace…</span>
-              </div>
-            </div>
-          }
-        >
+        <Suspense fallback={<AuthInitializingScreen label="Loading workspace…" />}>
           <WorkspaceLayout
             activeView={safeView}
             onChangeView={handleNavigate}
-            onGoHome={() => setInWorkspace(false)}
+            onGoHome={handleGoHome}
           >
             <Suspense fallback={<WorkspaceRouteSkeleton />}>
               {safeView === 'dashboard' && (
@@ -328,8 +509,10 @@ function FluentraApp() {
           <AuthModal
             open={authModal.open}
             initialMode={authModal.mode}
+            initialError={loginFlowError}
+            onClearInitialError={() => setLoginFlowError('')}
             onClose={() => setAuthModal((p) => ({ ...p, open: false }))}
-            onSuccess={handleOpenDashboard}
+            onSuccess={handleAuthSuccess}
           />
         </>
       )}

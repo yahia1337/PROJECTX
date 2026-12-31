@@ -30,6 +30,8 @@ function evaluatePasswordStrength(pw: string): { score: number; label: string; c
 interface AuthModalProps {
   open: boolean;
   initialMode?: AuthMode;
+  initialError?: string;
+  onClearInitialError?: () => void;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -42,7 +44,14 @@ function formatAuthError(err: unknown): string {
   });
 }
 
-export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: AuthModalProps) {
+export function AuthModal({
+  open,
+  initialMode = 'login',
+  initialError,
+  onClearInitialError,
+  onClose,
+  onSuccess,
+}: AuthModalProps) {
   const {
     signInGoogle,
     signInEmail,
@@ -104,6 +113,12 @@ export function AuthModal({ open, initialMode = 'login', onClose, onSuccess }: A
     }
     clearRedirectAuthError();
   }, [open, redirectAuthError, clearRedirectAuthError]);
+
+  useEffect(() => {
+    if (!open || !initialError) return;
+    setError(initialError);
+    onClearInitialError?.();
+  }, [open, initialError, onClearInitialError]);
 
   useEffect(() => {
     if (!lockoutUntil) {

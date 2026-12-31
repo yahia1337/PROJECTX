@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { createServer } from 'http';
 import type { IncomingMessage } from 'http';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import compression from 'compression';
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
@@ -39,7 +39,9 @@ import { buildCallCenterSystemPrompt, type CustomerProfile } from './src/lib/cal
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+const parsedPort = Number(process.env.PORT);
+const PORT = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 8080;
+const HOST = '0.0.0.0';
 const isProduction = process.env.NODE_ENV === 'production';
 
 // Server-only Gemini API key reader: trims whitespace & accidental wrapping quotes (common in Render/cloud env pastes)
@@ -1992,7 +1994,7 @@ app.use(
 // Stage 1: Secure Access (HTTPS enforcement + HSTS + hardened headers; iframe-safe for AI Studio & Render)
 app.use((req: Request, res: Response, next: NextFunction) => {
   const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-  if (isProduction && forwardedProto === 'http' && req.headers.host) {
+  if (isProduction && forwardedProto === 'http' && req.headers.host && req.path !== '/api/health') {
     res.redirect(301, `https://${req.headers.host}${req.originalUrl}`);
     return;
   }
@@ -6456,6 +6458,12 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    if (!existsSync(indexHtmlPath)) {
+      throw new Error(
+        `Vite production build not found at ${indexHtmlPath}. Run "npm run build" before starting in production.`
+      );
+    }
     app.use(
       express.static(distPath, {
         setHeaders: (res, filePath) => {
@@ -6467,7 +6475,7 @@ async function startServer() {
     );
     app.get('*', (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.sendFile(indexHtmlPath);
     });
   }
 
@@ -6477,9 +6485,32 @@ async function startServer() {
     console.error('[server] Unhandled promise rejection (kept process alive):', reason instanceof Error ? reason.message : reason);
   });
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    console.error(`[server] Failed to bind ${HOST}:${PORT}:`, err.message);
+    process.exit(1);
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[server] Received ${signal}, shutting down gracefully...`);
+    const forceExitTimer = setTimeout(() => {
+      console.warn('[server] Forced exit after graceful shutdown timeout.');
+      process.exit(0);
+    }, 10_000);
+    forceExitTimer.unref();
+    httpServer.close(() => {
+      clearTimeout(forceExitTimer);
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+
+  httpServer.listen(PORT, HOST, () => {
     console.log(
-      `Fluentra server running on http://localhost:${PORT} (Live API at /api/live-coach, WebRTC signaling at /api/webrtc-signal)`
+      `Fluentra server listening on http://${HOST}:${PORT} (mode=${isProduction ? 'production' : 'development'}, Live API at /api/live-coach, WebRTC signaling at /api/webrtc-signal)`
     );
   });
 }

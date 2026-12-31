@@ -8,6 +8,7 @@
  */
 
 import { getCurrentIdToken } from './authFetch';
+import { resolveWsUrl } from './wsUrl';
 import type { InterviewConfigPayload } from './interviewRoleplay';
 import type { CustomerProfile } from './callCenterEngine';
 
@@ -48,8 +49,7 @@ export interface GeminiLiveCallbacks {
 }
 
 export function getLiveCoachWsUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/api/live-coach`;
+  return resolveWsUrl('/api/live-coach');
 }
 
 export class GeminiLiveClient {

@@ -608,7 +608,7 @@ async function runTests() {
       assert.notEqual(optResp.status, 405);
     });
 
-    await check('Google Auth flow chooses popup on desktop/iframe, redirect on mobile browsers, and safely handles fallbacks, return URLs, and error codes', () => {
+    await check('Google Auth flow chooses popup on desktop/mobile browsers/iframe, redirect on standalone PWA and in-app WebViews, and safely handles fallbacks, return URLs, and error codes', () => {
       // Desktop Chrome & Edge -> popup
       assert.equal(
         decideGoogleAuthStrategy({
@@ -629,7 +629,7 @@ async function runTests() {
         'popup'
       );
 
-      // Android Chrome, iOS Safari, iPadOS Safari, standalone PWA, in-app WebViews -> redirect
+      // Standard Android Chrome, iOS Safari, and iPadOS Safari -> popup first (avoids cross-origin redirect storage loss)
       assert.equal(
         decideGoogleAuthStrategy({
           userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
@@ -637,7 +637,7 @@ async function runTests() {
           inIframe: false,
           maxTouchPoints: 5,
         }),
-        'redirect'
+        'popup'
       );
       assert.equal(
         decideGoogleAuthStrategy({
@@ -646,7 +646,7 @@ async function runTests() {
           inIframe: false,
           maxTouchPoints: 5,
         }),
-        'redirect'
+        'popup'
       );
       assert.equal(
         decideGoogleAuthStrategy({
@@ -655,12 +655,22 @@ async function runTests() {
           inIframe: false,
           maxTouchPoints: 5,
         }),
-        'redirect'
+        'popup'
       );
+      // Standalone PWA & in-app WebViews -> redirect
       assert.equal(
         decideGoogleAuthStrategy({
           userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 Instagram',
           isStandalone: true,
+          inIframe: false,
+          maxTouchPoints: 5,
+        }),
+        'redirect'
+      );
+      assert.equal(
+        decideGoogleAuthStrategy({
+          userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+          isStandalone: false,
           inIframe: false,
           maxTouchPoints: 5,
         }),
