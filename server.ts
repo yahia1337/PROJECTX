@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { createServer } from 'http';
 import type { IncomingMessage } from 'http';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readFileSync, statSync } from 'fs';
 import compression from 'compression';
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
@@ -2320,18 +2320,20 @@ app.get('/api/time', (_req: Request, res: Response) => {
   });
 });
 
-let cachedProdBuildMeta: { buildId: string; builtAt: string | null } | null = null;
+const DEV_SERVER_BOOT_ID = `dev-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+let cachedProdBuildMeta: { buildId: string; builtAt: string | null; mtimeMs: number } | null = null;
 function getProductionBuildMeta(): { buildId: string; builtAt: string | null } {
   if (!isProduction) {
-    return { buildId: 'dev', builtAt: null };
-  }
-  if (cachedProdBuildMeta) {
-    return cachedProdBuildMeta;
+    return { buildId: DEV_SERVER_BOOT_ID, builtAt: null };
   }
   const distDir = path.resolve(__dirname, 'dist');
   const metaPath = path.join(distDir, 'build-meta.json');
   if (existsSync(metaPath)) {
     try {
+      const mtimeMs = statSync(metaPath).mtimeMs;
+      if (cachedProdBuildMeta && cachedProdBuildMeta.mtimeMs === mtimeMs) {
+        return { buildId: cachedProdBuildMeta.buildId, builtAt: cachedProdBuildMeta.builtAt };
+      }
       const parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as {
         buildId?: unknown;
         builtAt?: unknown;
@@ -2340,8 +2342,9 @@ function getProductionBuildMeta(): { buildId: string; builtAt: string | null } {
         cachedProdBuildMeta = {
           buildId: parsed.buildId.trim(),
           builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : null,
+          mtimeMs,
         };
-        return cachedProdBuildMeta;
+        return { buildId: cachedProdBuildMeta.buildId, builtAt: cachedProdBuildMeta.builtAt };
       }
     } catch {
       // Fall back to index.html fingerprint below
@@ -2350,10 +2353,14 @@ function getProductionBuildMeta(): { buildId: string; builtAt: string | null } {
   const indexPath = path.join(distDir, 'index.html');
   if (existsSync(indexPath)) {
     try {
+      const mtimeMs = statSync(indexPath).mtimeMs;
+      if (cachedProdBuildMeta && cachedProdBuildMeta.mtimeMs === mtimeMs) {
+        return { buildId: cachedProdBuildMeta.buildId, builtAt: cachedProdBuildMeta.builtAt };
+      }
       const html = readFileSync(indexPath, 'utf8');
       const digest = createHash('sha256').update(html).digest('hex').slice(0, 12);
-      cachedProdBuildMeta = { buildId: `html-${digest}`, builtAt: null };
-      return cachedProdBuildMeta;
+      cachedProdBuildMeta = { buildId: `html-${digest}`, builtAt: null, mtimeMs };
+      return { buildId: cachedProdBuildMeta.buildId, builtAt: null };
     } catch {
       // Ignore read failures
     }
@@ -6547,6 +6554,27 @@ async function startServer() {
   validateStartupConfig();
   const httpServer = createServer(app);
   if (!isProduction) {
+    // Prevent mobile browsers & reverse proxies from caching app source modules or HTML in dev mode
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      const reqPath = req.path || '/';
+      if (!reqPath.startsWith('/node_modules/') && !reqPath.startsWith('/@vite/')) {
+        delete req.headers['if-none-match'];
+        delete req.headers['if-modified-since'];
+        const origSetHeader = res.setHeader.bind(res);
+        res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+          const lower = name.toLowerCase();
+          if (lower === 'cache-control') {
+            return origSetHeader(name, 'no-store, no-cache, must-revalidate, max-age=0');
+          }
+          if (lower === 'etag' || lower === 'last-modified') {
+            return res;
+          }
+          return origSetHeader(name, value);
+        }) as typeof res.setHeader;
+        applyNoStoreHeaders(res);
+      }
+      next();
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {

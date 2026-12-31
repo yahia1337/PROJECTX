@@ -1,14 +1,16 @@
 declare const __FLUENTRA_BUILD_ID__: string | undefined;
 
 const SYNC_RELOAD_AT_KEY = 'fluentra_sync_reload_at';
-const SYNC_RELOAD_TARGET_KEY = 'fluentra_sync_target_build';
 const CHUNK_RELOAD_KEY = 'fluentra_chunk_reload_at';
-const MIN_CHECK_INTERVAL_MS = 45_000;
-const RELOAD_COOLDOWN_MS = 30_000;
+const DEV_BOOT_SESSION_KEY = 'fluentra_dev_boot_id';
+const MIN_CHECK_INTERVAL_MS = 5_000;
+const RELOAD_COOLDOWN_MS = 8_000;
+const HEARTBEAT_POLL_MS = 20_000;
 
 let listenersInstalled = false;
 let checkInFlight = false;
 let lastCheckedAt = 0;
+let devBaselineBootId: string | null = null;
 
 export function getClientBuildId(): string {
   if (typeof __FLUENTRA_BUILD_ID__ === 'string' && __FLUENTRA_BUILD_ID__.trim()) {
@@ -77,7 +79,28 @@ function hasPendingOAuthCallbackParams(): boolean {
   }
 }
 
-export async function performCacheBustReload(targetBuildId = 'asset-refresh'): Promise<boolean> {
+async function preEvictBrowserHtmlCache(targetUrl: string): Promise<void> {
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 1_500) : null;
+    await fetch(targetUrl, {
+      method: 'GET',
+      cache: 'reload',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'text/html',
+        'Cache-Control': 'no-cache, no-store',
+        Pragma: 'no-cache',
+      },
+      ...(controller ? { signal: controller.signal } : {}),
+    }).catch(() => null);
+    if (timer !== null) window.clearTimeout(timer);
+  } catch {
+    // Proceed cleanly to location replace
+  }
+}
+
+export async function performCacheBustReload(_targetBuildId = 'asset-refresh'): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   if (hasPendingOAuthCallbackParams()) return false;
@@ -85,32 +108,25 @@ export async function performCacheBustReload(targetBuildId = 'asset-refresh'): P
   try {
     const now = Date.now();
     const lastAt = Number(window.sessionStorage.getItem(SYNC_RELOAD_AT_KEY) || 0);
-    const lastTarget = window.sessionStorage.getItem(SYNC_RELOAD_TARGET_KEY) || '';
     if (Number.isFinite(lastAt) && now - lastAt < RELOAD_COOLDOWN_MS) {
       return false;
     }
-    if (targetBuildId && targetBuildId !== 'asset-refresh' && lastTarget === targetBuildId && now - lastAt < 120_000) {
-      return false;
-    }
     window.sessionStorage.setItem(SYNC_RELOAD_AT_KEY, String(now));
-    window.sessionStorage.setItem(SYNC_RELOAD_TARGET_KEY, targetBuildId);
     window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
   } catch {
     // Proceed cleanly if storage is blocked
   }
 
+  const nextUrl = buildCacheBustedUrl();
   await clearLegacyServiceWorkersAndCaches();
-  window.location.replace(buildCacheBustedUrl());
+  await preEvictBrowserHtmlCache(nextUrl);
+  window.location.replace(nextUrl);
   return true;
 }
 
 export async function checkForNewBuild(force = false): Promise<void> {
   if (typeof window === 'undefined') return;
-  if (!import.meta.env.PROD) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-
-  const clientBuild = getClientBuildId();
-  if (!clientBuild || clientBuild === 'dev') return;
 
   const now = Date.now();
   if (checkInFlight) return;
@@ -130,7 +146,38 @@ export async function checkForNewBuild(force = false): Promise<void> {
     if (!res.ok) return;
     const data = (await res.json().catch(() => null)) as { buildId?: unknown } | null;
     const serverBuild = typeof data?.buildId === 'string' ? data.buildId.trim() : '';
-    if (serverBuild && serverBuild !== 'dev' && serverBuild !== 'unknown' && serverBuild !== clientBuild) {
+    if (!serverBuild || serverBuild === 'unknown') return;
+
+    if (!import.meta.env.PROD) {
+      // Dev mode: track server boot ID so restarting the dev server auto-refreshes mobile preview tabs
+      if (!devBaselineBootId) {
+        let storedBoot: string | null = null;
+        try {
+          storedBoot = window.sessionStorage.getItem(DEV_BOOT_SESSION_KEY);
+          window.sessionStorage.setItem(DEV_BOOT_SESSION_KEY, serverBuild);
+        } catch {
+          // Ignore storage restrictions
+        }
+        devBaselineBootId = serverBuild;
+        if (storedBoot && storedBoot !== serverBuild) {
+          await performCacheBustReload(serverBuild);
+        }
+        return;
+      }
+      if (serverBuild !== devBaselineBootId) {
+        try {
+          window.sessionStorage.setItem(DEV_BOOT_SESSION_KEY, serverBuild);
+        } catch {
+          // Ignore
+        }
+        await performCacheBustReload(serverBuild);
+      }
+      return;
+    }
+
+    const clientBuild = getClientBuildId();
+    if (!clientBuild || clientBuild === 'dev') return;
+    if (serverBuild !== clientBuild) {
       await performCacheBustReload(serverBuild);
     }
   } catch {
@@ -161,7 +208,7 @@ export function initMobileSyncListeners(): void {
       if (!target) return;
       if (target.tagName === 'SCRIPT' || (target.tagName === 'LINK' && (target as HTMLLinkElement).rel === 'stylesheet')) {
         const src = (target as HTMLScriptElement).src || (target as HTMLLinkElement).href || '';
-        if (src.includes('/assets/')) {
+        if (src.includes('/assets/') || src.includes('/src/')) {
           void performCacheBustReload('asset-load-error');
         }
       }
@@ -169,12 +216,18 @@ export function initMobileSyncListeners(): void {
     true
   );
 
-  // Critical for iOS Safari / iOS Chrome bfcache restoration when resuming an open tab after deploy
+  // Critical for iOS Safari & Chrome iOS when resuming or switching back to an open tab
   window.addEventListener('pageshow', (ev) => {
-    if (ev.persisted) {
-      void clearLegacyServiceWorkersAndCaches();
-      void checkForNewBuild(true);
-    }
+    void clearLegacyServiceWorkersAndCaches();
+    void checkForNewBuild(ev.persisted);
+  });
+
+  window.addEventListener('focus', () => {
+    void checkForNewBuild(false);
+  });
+
+  window.addEventListener('online', () => {
+    void checkForNewBuild(true);
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -183,8 +236,15 @@ export function initMobileSyncListeners(): void {
     }
   });
 
+  // Periodic background poll while tab is visible so mobile stays synced without manual hard refresh
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      void checkForNewBuild(false);
+    }
+  }, HEARTBEAT_POLL_MS);
+
   // Initial check shortly after mount so cached HTML immediately upgrades to the latest deploy
   window.setTimeout(() => {
     void checkForNewBuild(true);
-  }, 800);
+  }, 500);
 }
