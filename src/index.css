@@ -29,19 +29,102 @@ html {
   color: #f1f5f9;
   overflow-x: hidden;
   overflow-x: clip;
+  overscroll-behavior-y: none;
   -webkit-text-size-adjust: 100%;
 }
 
 body {
   overflow-x: hidden;
   overflow-x: clip;
+  overscroll-behavior-y: none;
   min-height: 100vh;
   min-height: 100dvh;
   -webkit-tap-highlight-color: transparent;
 }
 
-button, a, [role="button"] {
+button, a, [role="button"], label, select {
   touch-action: manipulation;
+}
+
+:where(button, a, input, textarea, select, [role="button"]):focus-visible {
+  outline: 2px solid rgba(139, 92, 246, 0.72);
+  outline-offset: 2px;
+}
+
+/* Smooth momentum scrolling & horizontal snap rails for touch devices */
+.momentum-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.snap-rail {
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+.snap-rail > * {
+  scroll-snap-align: start;
+}
+
+/* Compositor-only premium settling animations (<= 280ms) */
+@keyframes fluentraViewEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fluentraSheetUp {
+  from {
+    opacity: 0.7;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fluentraBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.fluentra-view-enter {
+  animation: fluentraViewEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.fluentra-sheet-up {
+  animation: fluentraSheetUp 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.fluentra-backdrop-in {
+  animation: fluentraBackdropIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity;
+}
+
+.fluentra-tap {
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease;
+}
+
+.fluentra-tap:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 /* Hide scrollbars cleanly for horizontal touch-scrolling tab bars */
@@ -68,7 +151,8 @@ button, a, [role="button"] {
 /* Prevent iOS Safari auto-zoom when typing in text inputs without bloating compact selects */
 @media (max-width: 639px) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="file"]),
-  textarea {
+  textarea,
+  select {
     font-size: 16px !important;
   }
 }

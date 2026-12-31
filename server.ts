@@ -34,6 +34,7 @@ import type { InterviewConfigPayload } from './src/lib/interviewRoleplay.ts';
 import { registerConnectRoutes } from './server/connect/connectRoutes.ts';
 import { attachConnectWebSocket, resetConnectWsForTests } from './server/connect/connectWs.ts';
 import { registerCallCenterRoutes } from './server/callCenterService.ts';
+import { registerFluentraXRoutes } from './server/fluentraxService.ts';
 import { buildCallCenterSystemPrompt, type CustomerProfile } from './src/lib/callCenterEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2359,6 +2360,7 @@ registerConnectRoutes({
 
 // Fluentra Call Center Simulator 2.0 (15 calls daily limit, timezone reset, customer engine)
 const callCenterRateLimit = createRateLimiter('call_center_api', 90, 60_000);
+
 registerCallCenterRoutes(
   app,
   {
@@ -2527,6 +2529,36 @@ app.post('/api/admin/security-alerts/ack', adminRateLimit, requireAdminAuth, (re
 // Stage 7 & 8 route guards for AI endpoints (classroom/NAT-friendly IP ceiling; per-UID quotas still strictly enforced)
 const aiStandardLimit = createRateLimiter('ai_standard', 60, 60_000);
 const aiTurnLimit = createRateLimiter('ai_turn', 120, 60_000);
+
+// FluentraX — Spontaneous Interview Question Navigation AI & Detailed PDF Dossier Engine
+registerFluentraXRoutes(
+  app,
+  {
+    createInteraction: async (params) => {
+      refreshGeminiClientsIfNeeded();
+      return (await ai.interactions.create(
+        params as unknown as Parameters<typeof ai.interactions.create>[0]
+      )) as unknown as { output_text?: string };
+    },
+    assertAllowedModel,
+    ensureApiKey,
+    refreshClientsIfNeeded: refreshGeminiClientsIfNeeded,
+  },
+  {
+    sanitizePromptInput,
+    sanitizeString,
+    wrapUntrustedInput,
+    rejectIfPromptInjection,
+    containsSensitiveOutputLeak,
+    sanitizeTurnAudioPayload,
+  },
+  {
+    rateLimit: aiStandardLimit,
+    requireAuth: requireFirebaseAuth,
+    requireTrial: requireActiveTrialOrSubscription,
+    trackAiCall,
+  }
+);
 
 // Fair FIFO concurrency limiter for AI HTTP calls so traffic spikes queue smoothly instead of triggering 429 storms
 const MAX_CONCURRENT_AI_CALLS = 24;

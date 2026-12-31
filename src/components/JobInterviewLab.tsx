@@ -22,6 +22,11 @@ import {
 } from 'lucide-react';
 import { authFetch } from '../lib/authFetch';
 import {
+  speakInterviewLine,
+  stopInterviewVoice,
+  unlockInterviewAudio,
+} from '../lib/interviewVoice';
+import {
   HR_JOB_TRACKS,
   HR_MOOD_OPTIONS,
   UNEXPECTED_CURVEBALL_EXAMPLES,
@@ -96,6 +101,7 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
   const [callSeconds, setCallSeconds] = useState(0);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [isHrSpeaking, setIsHrSpeaking] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
   const [turns, setTurns] = useState<HrConversationTurn[]>([]);
   const [currentGreeting, setCurrentGreeting] = useState('');
@@ -140,31 +146,41 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
   }, [userCefrLevel, stage]);
 
   const stopSpeech = useCallback(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopInterviewVoice();
     setIsHrSpeaking(false);
   }, []);
 
   const speakLine = useCallback(
     (text: string, persona?: HrRecruiterPersona | null, force = false) => {
       if (!force && !voiceEnabled) return;
-      if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) return;
-      try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        const target = persona || recruiter;
-        utterance.lang = target?.accentHint || 'en-US';
-        utterance.pitch = target?.voicePitch ?? 1.0;
-        const baseRate = cefrLevel === 'A2' ? 0.88 : cefrLevel === 'B1' ? 0.94 : 1.0;
-        utterance.rate = Math.max(0.8, Math.min(1.12, baseRate + (target?.voiceRateOffset ?? 0)));
-        utterance.onstart = () => setIsHrSpeaking(true);
-        utterance.onend = () => setIsHrSpeaking(false);
-        utterance.onerror = () => setIsHrSpeaking(false);
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        setIsHrSpeaking(false);
+      if (!text.trim()) return;
+      if (force) {
+        unlockInterviewAudio();
+        setAutoplayBlocked(false);
       }
+      const target = persona || recruiter;
+      const baseRate = cefrLevel === 'A2' ? 0.88 : cefrLevel === 'B1' ? 0.94 : 1.0;
+      const rate = Math.max(0.8, Math.min(1.12, baseRate + (target?.voiceRateOffset ?? 0)));
+      const pitch = target?.voicePitch ?? 1.0;
+      const voice = pitch < 0.96 ? 'Puck' : 'Kore';
+
+      void speakInterviewLine({
+        text,
+        voice,
+        style: `Natural, clear ${target?.moodLabel || 'professional'} HR recruiter speaking on a live phone interview`,
+        lang: target?.accentHint || 'en-US',
+        pitch,
+        rate,
+        onStart: () => {
+          setIsHrSpeaking(true);
+          setAutoplayBlocked(false);
+        },
+        onEnd: () => setIsHrSpeaking(false),
+        onAutoplayBlocked: () => {
+          setIsHrSpeaking(false);
+          setAutoplayBlocked(true);
+        },
+      });
     },
     [voiceEnabled, recruiter, cefrLevel]
   );
@@ -202,9 +218,7 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
       if (ringTimerRef.current) window.clearTimeout(ringTimerRef.current);
       abortRef.current?.abort();
       streamRef.current?.getTracks().forEach((t) => t.stop());
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopInterviewVoice();
     };
   }, []);
 
@@ -215,6 +229,8 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
 
   const handleStartCall = () => {
     stopSpeech();
+    unlockInterviewAudio();
+    setAutoplayBlocked(false);
     setError('');
     setPendingRetryPayload(null);
     setTypedAnswer('');
@@ -352,6 +368,7 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
     }
 
     abortRef.current?.abort();
+    unlockInterviewAudio();
     cancelledByUserRef.current = false;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -506,6 +523,7 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
   };
 
   const stopRecording = () => {
+    unlockInterviewAudio();
     if (mediaRecorderRef.current && isRecording) {
       mediaRecorderRef.current.stop();
       setIsRecording(false);
@@ -768,7 +786,12 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
               onClick={() => {
                 const next = !voiceEnabled;
                 setVoiceEnabled(next);
-                if (!next) stopSpeech();
+                if (next) {
+                  unlockInterviewAudio();
+                  setAutoplayBlocked(false);
+                } else {
+                  stopSpeech();
+                }
               }}
               aria-label={voiceEnabled ? 'Mute HR voice' : 'Unmute HR voice'}
               className="min-w-[42px] min-h-[42px] rounded-xl bg-white/5 hover:bg-white/10 border border-slate-700 text-slate-200 flex items-center justify-center transition"
@@ -856,6 +879,16 @@ export function JobInterviewLab({ userId, userCefrLevel, onNavigateTab }: JobInt
                   <p className="font-display text-base sm:text-lg font-semibold text-white leading-relaxed">
                     &ldquo;{currentQuestion}&rdquo;
                   </p>
+                  {autoplayBlocked && voiceEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => speakLine(fullSpokenPrompt, recruiter, true)}
+                      className="fluentra-tap mt-2 min-h-[40px] px-3.5 rounded-xl bg-sky-500/15 border border-sky-500/40 text-sky-200 text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>Tap to hear question (browser paused auto-play)</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

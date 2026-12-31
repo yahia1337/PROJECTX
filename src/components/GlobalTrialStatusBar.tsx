@@ -33,7 +33,7 @@ export function GlobalTrialStatusBar({ onNavigate }: GlobalTrialStatusBarProps) 
         role="timer"
         aria-live="off"
         data-testid="global-trial-status-bar"
-        className={`relative border-t px-3 sm:px-4 lg:px-8 py-1.5 sm:py-2 transition-colors ${
+        className={`relative border-t px-3 sm:px-4 lg:px-8 py-1 sm:py-1.5 transition-colors ${
           urgent
             ? 'border-amber-500/40 bg-gradient-to-r from-[#1c1324] via-[#12132c] to-[#0a0f24]'
             : warning
@@ -130,7 +130,7 @@ export function GlobalTrialStatusBar({ onNavigate }: GlobalTrialStatusBarProps) 
           <button
             type="button"
             onClick={() => onNavigate('upgrade')}
-            className="px-3 py-1 rounded-md bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="fluentra-tap min-h-[36px] px-3.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
           >
             Subscribe
           </button>

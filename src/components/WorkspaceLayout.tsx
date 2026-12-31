@@ -18,6 +18,7 @@ import {
   Menu,
   Mic,
   Moon,
+  NotebookPen,
   PenTool,
   RefreshCw,
   Settings,
@@ -44,6 +45,7 @@ export type WorkspaceView =
   | 'reading'
   | 'coach'
   | 'interview'
+  | 'fluentrax'
   | 'callcenter'
   | 'connect'
   | 'writing'
@@ -67,6 +69,7 @@ const VIEW_LABELS: Record<WorkspaceView, string> = {
   reading: 'Improve Your Reading',
   coach: 'AI Speaking Coach',
   interview: 'Job Interview',
+  fluentrax: 'FluentraX',
   callcenter: 'Call Center Shift',
   connect: 'Fluentra Connect',
   writing: 'Writing Lab',
@@ -78,7 +81,7 @@ const VIEW_LABELS: Record<WorkspaceView, string> = {
   settings: 'Settings & Preferences',
 };
 
-const PREMIUM_VIEWS = new Set<WorkspaceView>(['lessons', 'reading', 'coach', 'interview', 'callcenter', 'writing', 'ielts']);
+const PREMIUM_VIEWS = new Set<WorkspaceView>(['lessons', 'reading', 'coach', 'interview', 'fluentrax', 'callcenter', 'writing', 'ielts']);
 
 export function WorkspaceLayout({
   activeView,
@@ -113,6 +116,13 @@ export function WorkspaceLayout({
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [langMenuOpen]);
+
+  // Smoothly reset viewport to top whenever switching workspace views
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [activeView]);
 
   // Navigation drawer: lock background scroll & dismiss on Escape
   useEffect(() => {
@@ -153,6 +163,7 @@ export function WorkspaceLayout({
       title: 'Practice & Exams',
       items: [
         { id: 'coach', label: t('nav.coach', 'Speaking Coach'), icon: Mic, show: true },
+        { id: 'fluentrax', label: 'FluentraX', icon: NotebookPen, show: true },
         { id: 'interview', label: t('nav.interview', 'Job Interview'), icon: Briefcase, show: true },
         { id: 'callcenter', label: 'Call Center Shift', icon: Headphones, show: true },
         { id: 'ielts', label: t('nav.ielts', 'IELTS Navigator'), icon: Compass, show: true },
@@ -259,7 +270,7 @@ export function WorkspaceLayout({
         </button>
       </div>
 
-      <nav className="flex-1 min-h-0 px-3 py-3 sm:px-3.5 sm:py-4 space-y-5 overflow-y-auto overscroll-contain">
+      <nav className="flex-1 min-h-0 px-3 py-3 sm:px-3.5 sm:py-4 space-y-5 overflow-y-auto momentum-scroll">
         {navSections.map((section) => {
           const visibleItems = section.items.filter((item) => item.show);
           if (visibleItems.length === 0) return null;
@@ -276,7 +287,7 @@ export function WorkspaceLayout({
                   <button
                     key={item.id}
                     onClick={() => handleNav(locked ? 'upgrade' : item.id)}
-                    className={`relative w-full flex items-center justify-between gap-2 px-3 py-2.5 min-h-[44px] rounded-xl text-[13px] font-medium transition-colors whitespace-nowrap ${
+                    className={`fluentra-tap relative w-full flex items-center justify-between gap-2 px-3 py-2.5 min-h-[44px] rounded-xl text-[13px] font-medium whitespace-nowrap ${
                       active
                         ? 'bg-violet-600/20 text-white border border-violet-500/35'
                         : locked
@@ -424,8 +435,8 @@ export function WorkspaceLayout({
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 border-b border-slate-800/70 bg-[#060918]/90 backdrop-blur-md safe-pt">
-          <div className="h-14 lg:h-16 px-3 sm:px-5 lg:px-8 max-w-7xl w-full mx-auto flex items-center justify-between gap-2 sm:gap-4">
+        <header className="sticky top-0 z-30 border-b border-slate-800/70 bg-[#060918]/88 backdrop-blur-xl safe-pt">
+          <div className="h-[52px] sm:h-14 lg:h-16 px-2.5 sm:px-5 lg:px-8 max-w-7xl w-full mx-auto flex items-center justify-between gap-2 sm:gap-4">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
@@ -545,14 +556,14 @@ export function WorkspaceLayout({
               <button
                 onClick={() => void handleResend()}
                 disabled={verifyBusy}
-                className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-medium transition-colors whitespace-nowrap"
+                className="fluentra-tap min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-medium whitespace-nowrap"
               >
                 Resend Email
               </button>
               <button
                 onClick={() => void handleCheckVerified()}
                 disabled={verifyBusy}
-                className="inline-flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-md border border-amber-500/40 text-amber-100 hover:bg-amber-500/15 font-medium transition-colors whitespace-nowrap"
+                className="fluentra-tap min-h-[40px] sm:min-h-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-amber-500/40 text-amber-100 hover:bg-amber-500/15 font-medium whitespace-nowrap"
               >
                 <RefreshCw className="w-3 h-3" />
                 I&apos;ve Verified
@@ -561,17 +572,19 @@ export function WorkspaceLayout({
           </div>
         )}
 
-        <main className="flex-1 min-w-0 px-3.5 py-4 sm:p-5 lg:p-8 pb-[calc(84px+env(safe-area-inset-bottom,0px))] max-w-7xl w-full mx-auto">
-          {children}
+        <main className="flex-1 min-w-0 px-3.5 py-4 sm:p-5 lg:p-8 pb-[calc(88px+env(safe-area-inset-bottom,0px))] max-w-7xl w-full mx-auto">
+          <div key={activeView} className="fluentra-view-enter">
+            {children}
+          </div>
         </main>
       </div>
 
       {/* Bottom Navigation Bar (5 primary destinations + structured menu trigger across all screen sizes) */}
       <nav
         aria-label="Primary bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/80 bg-[#080d20]/95 backdrop-blur-md safe-pb"
+        className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/80 bg-[#080d20]/90 backdrop-blur-xl safe-pb"
       >
-        <div className="max-w-2xl mx-auto grid grid-cols-6 h-[62px]">
+        <div className="max-w-2xl mx-auto grid grid-cols-6 h-[60px]">
           {mobileBottomItems.map((item) => {
             const Icon = item.icon;
             const active = activeView === item.id;
@@ -581,15 +594,16 @@ export function WorkspaceLayout({
                 key={item.id}
                 type="button"
                 aria-label={item.ariaLabel || item.label}
+                aria-current={active ? 'page' : undefined}
                 onClick={() => handleNav(locked ? 'upgrade' : item.id)}
-                className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-0.5 transition-colors active:scale-95 ${
+                className={`fluentra-tap relative flex flex-col items-center justify-center gap-1 min-h-[48px] px-0.5 ${
                   active ? 'text-violet-300' : locked ? 'text-slate-600' : 'text-slate-400 active:text-white'
                 }`}
               >
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 w-7 h-0.5 rounded-full bg-violet-400"
+                    className="absolute top-0 w-8 h-[2.5px] rounded-full bg-violet-400"
                   />
                 )}
                 <Icon className="w-[18px] h-[18px] shrink-0" />
@@ -602,7 +616,7 @@ export function WorkspaceLayout({
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-0.5 transition-colors active:scale-95 ${
+            className={`fluentra-tap relative flex flex-col items-center justify-center gap-1 min-h-[48px] px-0.5 ${
               isDrawerSecondaryActive ? 'text-violet-300' : 'text-slate-400 active:text-white'
             }`}
             aria-label="Open full navigation menu"
@@ -610,7 +624,7 @@ export function WorkspaceLayout({
             {isDrawerSecondaryActive && (
               <span
                 aria-hidden="true"
-                className="absolute top-0 w-7 h-0.5 rounded-full bg-violet-400"
+                className="absolute top-0 w-8 h-[2.5px] rounded-full bg-violet-400"
               />
             )}
             <span className="relative">

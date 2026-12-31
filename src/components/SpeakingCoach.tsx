@@ -161,6 +161,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   const [notesError, setNotesError] = useState('');
   const [textDraft, setTextDraft] = useState('');
   const [showTextBox, setShowTextBox] = useState(false);
+  const [subtitleExpanded, setSubtitleExpanded] = useState(false);
   const [mobileLiveView, setMobileLiveView] = useState<'stage' | 'chat'>('stage');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -193,6 +194,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   const phaseRef = useRef<StudioPhase>('lobby');
   const interviewConfigRef = useRef<InterviewConfigPayload>({ mode: 'normal' });
   const interviewFeedbackPrefRef = useRef<InterviewFeedbackMode>('real_interview');
+  const subtitleBoxRef = useRef<HTMLDivElement | null>(null);
   const inFlightTurnPromisesRef = useRef<Set<Promise<void>>>(new Set());
   const createdAudioUrlsRef = useRef<string[]>([]);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
@@ -277,6 +279,13 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, liveStudentText, liveCoachText, panelTab]);
+
+  // Keep the live subtitle teleprompter pinned to the newest streamed words
+  useEffect(() => {
+    const el = subtitleBoxRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [liveCoachText, liveStudentText, messages.length, subtitleExpanded]);
 
   const stopAllHardware = useCallback(() => {
     liveReadyRef.current = false;
@@ -2142,7 +2151,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       <div className="grid lg:grid-cols-12 gap-4 sm:gap-5">
         {/* Left: Reactive Voice Orb Stage & 5 Live Skill Bars */}
         <section
-          className={`lg:col-span-7 min-w-0 rounded-2xl border border-slate-800 bg-gradient-to-b from-[#0d1330] via-[#0a0f24] to-[#080c1e] p-3.5 sm:p-6 flex-col justify-between min-h-[350px] sm:min-h-[520px] ${
+          className={`lg:col-span-7 min-w-0 rounded-2xl border border-slate-800 bg-gradient-to-b from-[#0d1330] via-[#0a0f24] to-[#080c1e] p-3.5 sm:p-6 flex-col gap-3 sm:gap-4 min-h-[340px] sm:min-h-[520px] ${
             mobileLiveView === 'stage' ? 'flex' : 'hidden lg:flex'
           }`}
         >
@@ -2185,9 +2194,9 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
           </div>
 
           {/* Centerpiece Acoustic Orb + Optional Live Camera Feed PiP */}
-          <div className="relative flex-1 flex flex-col items-center justify-center py-3 sm:py-8">
+          <div className="relative flex-1 flex flex-col items-center justify-center gap-3 sm:gap-5 py-1 sm:py-5">
             {cameraEnabled && (
-              <div className="absolute top-1 right-0 w-24 sm:w-40 aspect-[4/3] rounded-xl overflow-hidden border border-sky-400/50 bg-[#050814] shadow-2xl z-10">
+              <div className="absolute top-0 right-0 w-20 sm:w-40 aspect-[4/3] rounded-xl overflow-hidden border border-sky-400/50 bg-[#050814] shadow-2xl z-10">
                 <video
                   ref={cameraVideoRef}
                   autoPlay
@@ -2201,7 +2210,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
                 </span>
               </div>
             )}
-            <div className="relative w-36 h-36 sm:w-56 sm:h-56 flex items-center justify-center">
+            <div className="relative w-24 h-24 sm:w-48 sm:h-48 flex items-center justify-center shrink-0">
               {/* Outer pulsing halo (lighter blur on phones for smooth 60fps) */}
               <motion.div
                 animate={{
@@ -2221,7 +2230,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
               <motion.div
                 animate={{ scale: ringScale }}
                 transition={{ type: 'spring', stiffness: 220, damping: 22 }}
-                className={`absolute inset-2.5 sm:inset-3 rounded-full border ${
+                className={`absolute inset-1.5 sm:inset-3 rounded-full border ${
                   orbState === 'speaking'
                     ? 'border-violet-400/50'
                     : orbState === 'interrupted'
@@ -2233,7 +2242,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
               <motion.div
                 animate={{ scale: 0.96 + activeEnergy * 0.28 }}
                 transition={{ type: 'spring', stiffness: 260, damping: 24 }}
-                className={`absolute inset-6 sm:inset-8 rounded-full border-2 ${
+                className={`absolute inset-4 sm:inset-7 rounded-full border-2 ${
                   orbState === 'speaking'
                     ? 'border-violet-300/60'
                     : orbState === 'muted'
@@ -2242,7 +2251,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
                 }`}
               />
               {/* Core Portrait Orb */}
-              <div className="relative w-24 h-24 sm:w-36 sm:h-36 rounded-full overflow-hidden border-2 border-white/25 shadow-2xl">
+              <div className="relative w-16 h-16 sm:w-32 sm:h-32 rounded-full overflow-hidden border-2 border-white/25 shadow-2xl">
                 <img
                   src={safeExternalUrl(selectedCoach.avatarUrl)}
                   alt={selectedCoach.name}
@@ -2250,44 +2259,101 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
                   className="w-full h-full object-cover object-top"
                 />
                 {orbState === 'speaking' && (
-                  <div className="absolute inset-0 bg-violet-600/15 flex items-end justify-center pb-2 sm:pb-2.5">
-                    <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white drop-shadow" />
+                  <div className="absolute inset-0 bg-violet-600/15 flex items-end justify-center pb-1.5 sm:pb-2.5">
+                    <Volume2 className="w-3 h-3 sm:w-4 sm:h-4 text-white drop-shadow" />
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Live Caption Line directly under the orb */}
-            <div className="mt-2.5 sm:mt-4 min-h-[42px] sm:min-h-[56px] max-w-md text-center px-2 sm:px-4 flex items-center justify-center">
-              {liveCoachText ? (
-                <p className="text-xs sm:text-sm text-violet-100 leading-relaxed line-clamp-2 transition-opacity duration-200">
-                  {liveCoachText}
-                </p>
-              ) : liveStudentText ? (
-                <p className="text-xs sm:text-sm text-sky-200 leading-relaxed line-clamp-2 transition-opacity duration-200">
-                  &ldquo;{liveStudentText}&rdquo;
-                </p>
-              ) : (
-                <p className="text-[11px] sm:text-xs text-slate-500">
-                  Just speak like a real call — interrupt {selectedCoach.name} anytime by talking (or press Space).
-                </p>
-              )}
-            </div>
+            {/* Dedicated Scrollable Live Subtitle Box (never truncates or crowds the screen) */}
+            {(() => {
+              const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+              const showingCoach = Boolean(liveCoachText);
+              const showingStudent = !showingCoach && Boolean(liveStudentText);
+              const captionText = liveCoachText || liveStudentText || lastMsg?.text || '';
+              const speakerLabel = showingCoach
+                ? selectedCoach.name
+                : showingStudent
+                  ? 'You'
+                  : lastMsg
+                    ? lastMsg.role === 'assistant'
+                      ? selectedCoach.name
+                      : 'You'
+                    : 'Live Subtitles';
+              const isCoachSpeaker = showingCoach || (!showingStudent && lastMsg?.role === 'assistant');
+              const canExpand = captionText.length > 90;
+
+              return (
+                <div className="w-full max-w-xl rounded-xl bg-[#070b1d]/95 border border-slate-800/90 px-3.5 py-2.5 sm:px-4 sm:py-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span
+                      className={`font-semibold truncate ${
+                        captionText
+                          ? isCoachSpeaker
+                            ? 'text-violet-300'
+                            : 'text-sky-300'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {speakerLabel}
+                    </span>
+                    {canExpand && (
+                      <button
+                        type="button"
+                        onClick={() => setSubtitleExpanded((v) => !v)}
+                        className="fluentra-tap text-[11px] font-medium text-slate-400 hover:text-white px-1.5 py-0.5 rounded shrink-0"
+                      >
+                        {subtitleExpanded ? 'Compact' : 'Full text'}
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    ref={subtitleBoxRef}
+                    aria-live="polite"
+                    className={`overflow-y-auto momentum-scroll pr-1 transition-[max-height] duration-200 ${
+                      subtitleExpanded
+                        ? 'max-h-[300px] sm:max-h-[320px] min-h-[120px]'
+                        : 'min-h-[108px] sm:min-h-[116px] max-h-[176px] sm:max-h-[196px]'
+                    }`}
+                  >
+                    {captionText ? (
+                      <p
+                        className={`text-[15px] leading-relaxed break-words ${
+                          isCoachSpeaker ? 'text-slate-100' : 'text-sky-100'
+                        }`}
+                      >
+                        {!isCoachSpeaker ? `“${captionText}”` : captionText}
+                      </p>
+                    ) : (
+                      <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                        Just speak like a real call — full live subtitles appear here as {selectedCoach.name} talks.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
-          {/* 5 Live Tracked Skill Bars */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-2.5 pt-3 sm:pt-4 border-t border-slate-800/80 mb-3.5 sm:mb-5">
+          {/* 5 Live Tracked Skill Bars (compact 1-row strip on mobile, full cards on desktop) */}
+          <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5 pt-2.5 sm:pt-3.5 border-t border-slate-800/80">
             {SKILL_META.map((sk) => {
               const val = skillScores[sk.key];
+              const shortLabel = sk.label.slice(0, 4);
               return (
-                <div key={sk.key} className="last:col-span-2 sm:last:col-span-1 rounded-lg bg-[#070c1e] border border-slate-800/80 p-2 sm:p-2.5">
-                  <div className="flex items-center justify-between text-[10px] mb-1 sm:mb-1.5">
-                    <span className="text-slate-400 truncate">{sk.label}</span>
+                <div
+                  key={sk.key}
+                  className="rounded-lg bg-[#070c1e] border border-slate-800/80 px-1.5 py-1.5 sm:p-2.5 text-center sm:text-left min-w-0"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[10px] gap-0.5 sm:mb-1.5">
+                    <span className="text-slate-400 truncate sm:hidden">{shortLabel}</span>
+                    <span className="text-slate-400 truncate hidden sm:inline">{sk.label}</span>
                     <span className="font-mono font-semibold text-white tabular-nums">
                       {val > 0 ? val : '—'}
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div className="mt-1 sm:mt-0 h-1 sm:h-1.5 rounded-full bg-slate-800 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all duration-500 ${sk.color}`}
                       style={{ width: `${val}%` }}
@@ -2298,58 +2364,64 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
             })}
           </div>
 
-          {/* Primary Call Controls */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-center gap-2 sm:gap-3">
-            <button
-              onClick={toggleMute}
-              disabled={phase === 'connecting'}
-              className={`inline-flex items-center justify-center gap-2 px-3.5 sm:px-5 py-3 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold border transition-colors ${
-                muted
-                  ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
-                  : 'bg-[#121a3a] border-slate-700 text-white hover:border-violet-400'
-              }`}
-            >
-              {muted ? <MicOff className="w-4 h-4 shrink-0" /> : <Mic className="w-4 h-4 shrink-0" />}
-              <span>{muted ? 'Unmute' : 'Mute Mic'}</span>
-            </button>
+          {/* Primary Call Controls (4-column icon toolbar on mobile to keep screen open & clean) */}
+          <div className="space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-2.5">
+            <div className="grid grid-cols-4 gap-1.5 sm:contents">
+              <button
+                onClick={toggleMute}
+                disabled={phase === 'connecting'}
+                className={`fluentra-tap flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1.5 sm:px-5 py-2 sm:py-2.5 min-h-[52px] sm:min-h-[44px] rounded-xl text-[10px] sm:text-sm font-semibold border ${
+                  muted
+                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                    : 'bg-[#121a3a] border-slate-700 text-white hover:border-violet-400'
+                }`}
+              >
+                {muted ? <MicOff className="w-4 h-4 shrink-0" /> : <Mic className="w-4 h-4 shrink-0" />}
+                <span className="truncate">{muted ? 'Unmute' : 'Mic'}</span>
+              </button>
 
-            <button
-              onClick={() => void toggleCameraFeed()}
-              disabled={phase !== 'live' || cameraBusy}
-              className={`inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-3 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold border transition-colors disabled:opacity-40 ${
-                cameraEnabled
-                  ? 'bg-sky-500/20 border-sky-400/60 text-sky-100'
-                  : 'bg-[#121a3a] border-slate-700 text-slate-200 hover:border-sky-400 hover:text-white'
-              }`}
-              title="Share live camera feed for multimodal coaching"
-            >
-              {cameraEnabled ? <Video className="w-4 h-4 text-sky-300 shrink-0" /> : <VideoOff className="w-4 h-4 shrink-0" />}
-              <span>{cameraBusy ? 'Starting...' : cameraEnabled ? 'Camera On' : 'Camera'}</span>
-            </button>
+              <button
+                onClick={() => void toggleCameraFeed()}
+                disabled={phase !== 'live' || cameraBusy}
+                className={`fluentra-tap flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1.5 sm:px-4 py-2 sm:py-2.5 min-h-[52px] sm:min-h-[44px] rounded-xl text-[10px] sm:text-sm font-semibold border disabled:opacity-40 ${
+                  cameraEnabled
+                    ? 'bg-sky-500/20 border-sky-400/60 text-sky-100'
+                    : 'bg-[#121a3a] border-slate-700 text-slate-200 hover:border-sky-400 hover:text-white'
+                }`}
+                title="Share live camera feed for multimodal coaching"
+              >
+                {cameraEnabled ? <Video className="w-4 h-4 text-sky-300 shrink-0" /> : <VideoOff className="w-4 h-4 shrink-0" />}
+                <span className="truncate">{cameraBusy ? 'Start…' : cameraEnabled ? 'Cam On' : 'Camera'}</span>
+              </button>
 
-            <button
-              onClick={handleManualInterrupt}
-              disabled={phase !== 'live'}
-              className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-3 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold bg-[#121a3a] border border-slate-700 text-slate-200 hover:border-sky-400 hover:text-white transition-colors disabled:opacity-40"
-              title="Pause teacher immediately so you can speak"
-            >
-              <Hand className="w-4 h-4 text-sky-300 shrink-0" />
-              <span>Interrupt</span>
-            </button>
+              <button
+                onClick={handleManualInterrupt}
+                disabled={phase !== 'live'}
+                className="fluentra-tap flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1.5 sm:px-4 py-2 sm:py-2.5 min-h-[52px] sm:min-h-[44px] rounded-xl text-[10px] sm:text-sm font-semibold bg-[#121a3a] border border-slate-700 text-slate-200 hover:border-sky-400 hover:text-white disabled:opacity-40"
+                title="Pause teacher immediately so you can speak"
+              >
+                <Hand className="w-4 h-4 text-sky-300 shrink-0" />
+                <span className="truncate">Interrupt</span>
+              </button>
 
-            <button
-              onClick={() => setShowTextBox((v) => !v)}
-              disabled={phase !== 'live'}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-3 min-h-[44px] rounded-xl text-xs font-medium bg-[#080d20] border border-slate-700 text-slate-300 hover:text-white transition-colors disabled:opacity-40"
-              title="Type a message in noisy environments"
-            >
-              <MessageSquareText className="w-4 h-4 shrink-0" />
-              <span className="sm:hidden">Type</span>
-            </button>
+              <button
+                onClick={() => setShowTextBox((v) => !v)}
+                disabled={phase !== 'live'}
+                className={`fluentra-tap flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1.5 sm:px-3.5 py-2 sm:py-2.5 min-h-[52px] sm:min-h-[44px] rounded-xl text-[10px] sm:text-xs font-medium border disabled:opacity-40 ${
+                  showTextBox
+                    ? 'bg-violet-600/20 border-violet-500/50 text-white'
+                    : 'bg-[#080d20] border-slate-700 text-slate-300 hover:text-white'
+                }`}
+                title="Type a message in noisy environments"
+              >
+                <MessageSquareText className="w-4 h-4 shrink-0" />
+                <span className="truncate">Type</span>
+              </button>
+            </div>
 
             <button
               onClick={() => void finalizeAndSummarize()}
-              className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] rounded-xl text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors"
+              className="fluentra-tap w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[46px] sm:min-h-[44px] rounded-xl text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white"
             >
               <PhoneOff className="w-4 h-4 shrink-0" />
               <span>End &amp; Report</span>

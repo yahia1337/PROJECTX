@@ -57,12 +57,16 @@ const ReadingPronunciationLab = lazy(() =>
 const JobInterviewLab = lazy(() =>
   import('./components/JobInterviewLab').then((m) => ({ default: m.JobInterviewLab }))
 );
+const FluentraXEngine = lazy(() =>
+  import('./components/fluentrax/FluentraXEngine').then((m) => ({ default: m.FluentraXEngine }))
+);
 
 const PREMIUM_WORKSPACE_VIEWS = new Set<WorkspaceView>([
   'lessons',
   'reading',
   'coach',
   'interview',
+  'fluentrax',
   'callcenter',
   'writing',
   'ielts',
@@ -74,6 +78,7 @@ const WORKSPACE_VIEW_SET = new Set<WorkspaceView>([
   'reading',
   'coach',
   'interview',
+  'fluentrax',
   'callcenter',
   'connect',
   'writing',
@@ -467,6 +472,13 @@ function FluentraApp() {
                   userId={user?.uid}
                   userCefrLevel={profile?.cefrLevel}
                   onNavigateTab={(tab) => handleNavigate(tab as WorkspaceView)}
+                />
+              )}
+              {safeView === 'fluentrax' && (
+                <FluentraXEngine
+                  userId={user?.uid}
+                  userName={profile?.displayName}
+                  userCefrLevel={profile?.cefrLevel}
                 />
               )}
               {safeView === 'callcenter' && (
