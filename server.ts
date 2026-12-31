@@ -33,6 +33,11 @@ import {
 import type { InterviewConfigPayload } from './src/lib/interviewRoleplay.ts';
 import { registerConnectRoutes } from './server/connect/connectRoutes.ts';
 import { attachConnectWebSocket, resetConnectWsForTests } from './server/connect/connectWs.ts';
+import {
+  attachMeetWebSocket,
+  registerMeetingLinkRoutes,
+  resetMeetingLinksForTests,
+} from './server/connect/meetingLinks.ts';
 import { registerCallCenterRoutes } from './server/callCenterService.ts';
 import { registerFluentraXRoutes } from './server/fluentraxService.ts';
 import { buildCallCenterSystemPrompt, type CustomerProfile } from './src/lib/callCenterEngine.ts';
@@ -2419,6 +2424,19 @@ registerConnectRoutes({
   firebaseProjectId: FIREBASE_PROJECT_ID,
   firebaseDatabaseId: FIREBASE_DATABASE_ID,
   isIsolatedTestMode,
+});
+
+// Zoom-Style Meeting Links & Guest Invitations (/api/meetings/* + /api/meet-ws)
+const meetingCreateRateLimit = createRateLimiter('meet_create', 20, 60_000);
+const meetingJoinRateLimit = createRateLimiter('meet_join', 30, 60_000);
+registerMeetingLinkRoutes({
+  app,
+  requireFirebaseAuth,
+  verifyIdToken: verifyFirebaseTokenString,
+  createRateLimiter: meetingCreateRateLimit,
+  joinRateLimiter: meetingJoinRateLimit,
+  isIsolatedTestMode,
+  getClientIp,
 });
 
 // Fluentra Call Center Simulator 2.0 (15 calls daily limit, timezone reset, customer engine)
@@ -6476,6 +6494,7 @@ export function resetSecurityStateForTests() {
   trialStateCache.clear();
   trialService.resetForTests();
   resetConnectWsForTests();
+  resetMeetingLinksForTests();
   uidDailySpeakingLedger.clear();
   activeLiveSessionsByUid.clear();
   securityEvents.length = 0;
@@ -6522,6 +6541,15 @@ export function createFluentraHttpServer(
   attachConnectWebSocket({
     httpServer,
     verifyIdToken: verifyFirebaseTokenString,
+    isAllowedOrigin,
+    checkRateLimit,
+    getClientIp,
+    recordSecurityEvent: (cat, sev, ip, reqPath, detail) =>
+      recordSecurityEvent(cat as SecurityEventCategory, sev, ip, reqPath, detail),
+    isIsolatedTestMode,
+  });
+  attachMeetWebSocket({
+    httpServer,
     isAllowedOrigin,
     checkRateLimit,
     getClientIp,

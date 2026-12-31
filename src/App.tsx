@@ -7,6 +7,11 @@ import { AuthModal } from './components/AuthModal';
 import type { WorkspaceView } from './components/WorkspaceLayout';
 import { ConnectProvider, useConnect } from './components/connect/ConnectContext';
 import { sound } from './lib/sound';
+import { MEETING_ID_RE, type MeetingRouteStage } from './types/meeting';
+
+const MeetRouterView = lazy(() =>
+  import('./components/meet/MeetRouterView').then((m) => ({ default: m.MeetRouterView }))
+);
 
 const WorkspaceLayout = lazy(() =>
   import('./components/WorkspaceLayout').then((m) => ({ default: m.WorkspaceLayout }))
@@ -90,6 +95,24 @@ const WORKSPACE_VIEW_SET = new Set<WorkspaceView>([
   'settings',
 ]);
 
+function parseMeetRoute(
+  pathname: string
+): { meetingId: string; stage: MeetingRouteStage } | null {
+  const parts = pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+  if (parts[0]?.toLowerCase() !== 'meet' || !parts[1]) return null;
+  const meetingId = parts[1];
+  if (!MEETING_ID_RE.test(meetingId)) return null;
+  const sub = parts[2]?.toLowerCase();
+  const stage: MeetingRouteStage =
+    sub === 'lobby' ? 'lobby' : sub === 'room' ? 'room' : 'entry';
+  return { meetingId, stage };
+}
+
+function getInitialMeetRoute(): { meetingId: string; stage: MeetingRouteStage } | null {
+  if (typeof window === 'undefined') return null;
+  return parseMeetRoute(window.location.pathname);
+}
+
 function parseWorkspaceRoute(pathname: string): { inWorkspace: boolean; view: WorkspaceView } {
   const clean = pathname.replace(/\/+$/, '').toLowerCase();
   if (!clean || clean === '/') {
@@ -170,7 +193,13 @@ function FluentraApp() {
     pendingOAuthReturn,
     consumeOAuthReturn,
   } = useAuth();
-  const [showIntro, setShowIntro] = useState(() => !getInitialRoute().inWorkspace);
+  const [meetRoute, setMeetRoute] = useState<{
+    meetingId: string;
+    stage: MeetingRouteStage;
+  } | null>(() => getInitialMeetRoute());
+  const [showIntro, setShowIntro] = useState(
+    () => !getInitialMeetRoute() && !getInitialRoute().inWorkspace
+  );
   const [inWorkspace, setInWorkspace] = useState<boolean>(() => getInitialRoute().inWorkspace);
   const [activeView, setActiveView] = useState<WorkspaceView>(() => getInitialRoute().view);
   const [pendingLoginRedirect, setPendingLoginRedirect] = useState(false);
@@ -219,9 +248,15 @@ function FluentraApp() {
     return () => window.removeEventListener('click', handleGlobalClick, true);
   }, []);
 
-  // Keep workspace route state synced with browser Back/Forward navigation
+  // Keep workspace & meeting route state synced with browser Back/Forward navigation
   useEffect(() => {
     const handlePopState = () => {
+      const nextMeet = parseMeetRoute(window.location.pathname);
+      setMeetRoute(nextMeet);
+      if (nextMeet) {
+        setShowIntro(false);
+        return;
+      }
       const parsed = parseWorkspaceRoute(window.location.pathname);
       setInWorkspace(parsed.inWorkspace);
       setActiveView(parsed.view);
@@ -233,6 +268,12 @@ function FluentraApp() {
   // Firebase onAuthStateChanged is the single source of truth for protected route access & post-login redirects.
   // Never redirect away from /dashboard (or any protected route) while auth is still initializing.
   useEffect(() => {
+    if (meetRoute) {
+      // Public Zoom-style meeting links preserve their URL for both guests and signed-in users.
+      if (user) hadUserRef.current = true;
+      return;
+    }
+
     if (user) {
       hadUserRef.current = true;
       if (pendingLoginRedirect) {
@@ -262,7 +303,7 @@ function FluentraApp() {
       setInWorkspace(false);
       syncBrowserUrl(false, 'dashboard', 'replace');
     }
-  }, [user, authResolved, pendingLoginRedirect, inWorkspace, activeView]);
+  }, [meetRoute, user, authResolved, pendingLoginRedirect, inWorkspace, activeView]);
 
   // Safety timeout: if a login action succeeded but onAuthStateChanged never confirmed a user
   // (e.g. blocked browser storage), return to the sign-in modal with a visible error instead of
@@ -359,6 +400,12 @@ function FluentraApp() {
   const handleAuthSuccess = useCallback(() => {
     setLoginFlowError('');
     setShowIntro(false);
+    if (meetRoute) {
+      // Keep users inside the meeting link they opened when signing in
+      setPendingLoginRedirect(false);
+      setAuthModal((prev) => ({ ...prev, open: false }));
+      return;
+    }
     if (user) {
       setPendingLoginRedirect(false);
       setInWorkspace(true);
@@ -367,6 +414,37 @@ function FluentraApp() {
     } else {
       // Wait for Firebase onAuthStateChanged to emit the authenticated user before pushing /dashboard
       setPendingLoginRedirect(true);
+    }
+  }, [meetRoute, user]);
+
+  const handleNavigateMeetStage = useCallback(
+    (nextStage: MeetingRouteStage, replace = false) => {
+      if (!meetRoute) return;
+      const suffix = nextStage === 'entry' ? '' : `/${nextStage}`;
+      const nextPath = `/meet/${encodeURIComponent(meetRoute.meetingId)}${suffix}`;
+      try {
+        if (replace) {
+          window.history.replaceState({}, '', nextPath);
+        } else {
+          window.history.pushState({}, '', nextPath);
+        }
+      } catch {
+        // Ignore restricted WebView history errors
+      }
+      setMeetRoute({ meetingId: meetRoute.meetingId, stage: nextStage });
+    },
+    [meetRoute]
+  );
+
+  const handleExitMeetRoute = useCallback(() => {
+    setMeetRoute(null);
+    if (user) {
+      setInWorkspace(true);
+      setActiveView('connect');
+      syncBrowserUrl(true, 'connect', 'push');
+    } else {
+      setInWorkspace(false);
+      syncBrowserUrl(false, 'dashboard', 'push');
     }
   }, [user]);
 
@@ -435,7 +513,38 @@ function FluentraApp() {
 
   return (
     <>
-      {sharedScorecardId ? (
+      {meetRoute ? (
+        <>
+          <Suspense fallback={<AuthInitializingScreen label="Opening meeting…" />}>
+            <MeetRouterView
+              meetingId={meetRoute.meetingId}
+              stage={meetRoute.stage}
+              currentUser={
+                user
+                  ? {
+                      uid: user.uid,
+                      displayName: profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Fluentra Member',
+                      email: user.email || undefined,
+                      avatarUrl: user.photoURL || undefined,
+                    }
+                  : null
+              }
+              authReady={authResolved}
+              onNavigateStage={handleNavigateMeetStage}
+              onOpenAuth={() => setAuthModal({ open: true, mode: 'login' })}
+              onExitToApp={handleExitMeetRoute}
+            />
+          </Suspense>
+          <AuthModal
+            open={authModal.open}
+            initialMode={authModal.mode}
+            initialError={loginFlowError}
+            onClearInitialError={() => setLoginFlowError('')}
+            onClose={() => setAuthModal((p) => ({ ...p, open: false }))}
+            onSuccess={handleAuthSuccess}
+          />
+        </>
+      ) : sharedScorecardId ? (
         <Suspense fallback={<WorkspaceRouteSkeleton />}>
           <PublicScorecardView
             scorecardId={sharedScorecardId}
