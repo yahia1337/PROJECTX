@@ -514,7 +514,12 @@ export function VideoCallModal() {
       await engineRef.current.stopScreenShare();
     } else {
       setErrorBanner('');
-      await engineRef.current.startScreenShare();
+      const started = await engineRef.current.startScreenShare();
+      if (!started && screenSupport.inIframe) {
+        setErrorBanner((prev) =>
+          prev || 'Screen sharing is restricted inside embedded preview frames. Open Fluentra in a standalone tab to share your screen.'
+        );
+      }
     }
   };
 
@@ -805,16 +810,17 @@ export function VideoCallModal() {
         <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
           <span>{errorBanner}</span>
           <div className="flex items-center gap-2 shrink-0">
-            {screenSupport.inIframe && /embedded|frame|standalone|permissions policy/i.test(errorBanner) && (
-              <a
-                href={typeof window !== 'undefined' ? window.location.href : '#'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold whitespace-nowrap"
-              >
-                Open in New Tab
-              </a>
-            )}
+            {screenSupport.inIframe &&
+              /embedded|frame|standalone|permissions policy|restricted|screen sharing/i.test(errorBanner) && (
+                <a
+                  href={typeof window !== 'undefined' ? window.location.href : '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold whitespace-nowrap"
+                >
+                  Open in New Tab
+                </a>
+              )}
             <button type="button" onClick={() => setErrorBanner('')} className="text-amber-300 hover:text-white">
               <X className="w-4 h-4" />
             </button>

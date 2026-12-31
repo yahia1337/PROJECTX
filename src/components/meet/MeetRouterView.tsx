@@ -18,6 +18,7 @@ import {
   Mic,
   MicOff,
   MonitorUp,
+  MoreHorizontal,
   PhoneOff,
   Rows3,
   Send,
@@ -159,7 +160,9 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
   const [handRaised, setHandRaised] = useState(false);
   const [viewMode, setViewMode] = useState<'gallery' | 'speaker'>('gallery');
   const [sidePanel, setSidePanel] = useState<'none' | 'participants' | 'chat'>('none');
-  const [openMenu, setOpenMenu] = useState<'none' | 'info' | 'security' | 'audio' | 'video' | 'leave'>('none');
+  const [openMenu, setOpenMenu] = useState<
+    'none' | 'info' | 'security' | 'audio' | 'video' | 'leave' | 'more' | 'share'
+  >('none');
   const [unreadChat, setUnreadChat] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [terminalMessage, setTerminalMessage] = useState<{
@@ -522,9 +525,31 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
 
   const handleToggleScreenShare = async () => {
     if (!clientRef.current) return;
-    const active = await clientRef.current.toggleScreenShare();
-    setScreenSharing(active);
+    try {
+      const active = await clientRef.current.toggleScreenShare();
+      setScreenSharing(active);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      showToast(msg || 'Screen sharing is unavailable on this device or browser.');
+    }
   };
+
+  // Auto-initiate screen sharing if joined via Direct Share action (?share=true)
+  useEffect(() => {
+    if (stage !== 'room' || !clientRef.current) return;
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('share') === 'true' && connState === 'connected' && !screenSharing) {
+        const cleanUrl = window.location.pathname;
+        window.history.replaceState({}, '', cleanUrl);
+        void clientRef.current.startScreenShare().then((ok) => {
+          if (ok) setScreenSharing(true);
+        });
+      }
+    } catch {
+      // ignore URL inspection errors
+    }
+  }, [stage, connState, screenSharing]);
 
   const handleToggleHand = () => {
     if (!clientRef.current) return;
@@ -1081,7 +1106,7 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
             <button
               type="button"
               onClick={() => setSidePanel('participants')}
-              className="rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 whitespace-nowrap"
+              className="rounded-md bg-amber-500 px-2 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 whitespace-nowrap"
             >
               Admit ({waitingList.length})
             </button>
@@ -1089,18 +1114,27 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
           <button
             type="button"
             onClick={() => setViewMode((v) => (v === 'gallery' ? 'speaker' : 'gallery'))}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-medium text-slate-200 hover:bg-white/[0.09] whitespace-nowrap"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 text-[11px] font-medium text-slate-200 hover:bg-white/[0.09] whitespace-nowrap"
             title="Switch View"
           >
             {viewMode === 'gallery' ? (
               <>
-                <Rows3 className="h-3.5 w-3.5" /> Speaker
+                <Rows3 className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Speaker</span>
               </>
             ) : (
               <>
-                <LayoutGrid className="h-3.5 w-3.5" /> Gallery
+                <LayoutGrid className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Gallery</span>
               </>
             )}
+          </button>
+          {/* Mobile Top-Right Red End/Leave (Zoom Mobile Standard) */}
+          <button
+            type="button"
+            onClick={() => toggleMenu('leave')}
+            className="flex sm:hidden h-7 items-center gap-1 rounded-md bg-[#E02828] px-2.5 text-[11px] font-bold text-white transition hover:bg-[#F03838]"
+          >
+            <span>{isHost ? 'End' : 'Leave'}</span>
+            <ChevronDown className="h-3 w-3" />
           </button>
         </div>
 
@@ -1163,8 +1197,18 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
           }}
         >
           {toast && (
-            <div className="pointer-events-none fixed left-1/2 top-14 z-50 -translate-x-1/2 rounded-lg bg-black/85 px-3.5 py-2 text-xs font-medium text-white shadow-xl">
-              {toast}
+            <div className="fixed left-1/2 top-14 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-white/10 bg-[#14171D]/95 px-4 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md">
+              <span>{toast}</span>
+              {/new (browser )?tab|embedded|standalone/i.test(toast) && (
+                <a
+                  href={typeof window !== 'undefined' ? window.location.href : '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-lg bg-[#0E72ED] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#1A7FF5] whitespace-nowrap"
+                >
+                  Open in New Tab
+                </a>
+              )}
             </div>
           )}
 
@@ -1438,8 +1482,78 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
 
       {/* Authentic Zoom Bottom Control Bar */}
       <footer className="relative z-40 flex h-16 shrink-0 items-center justify-between border-t border-white/[0.08] bg-[#181A1E] px-2 sm:px-4">
-        {/* Left: Audio & Video + Caret Menus */}
-        <div className="relative flex items-center gap-0.5 sm:gap-1">
+        {/* Mobile Zoom 5-Action Bottom Toolbar (< sm screens) */}
+        <div className="flex sm:hidden w-full items-center justify-around">
+          {/* 1. Mute / Unmute */}
+          <button
+            type="button"
+            onClick={() => void handleToggleMic()}
+            className={`flex min-h-[48px] min-w-[54px] flex-col items-center justify-center rounded-xl px-1 transition active:bg-white/[0.1] ${
+              micMuted ? 'text-[#E02828]' : 'text-slate-200'
+            }`}
+          >
+            {micMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+            <span className="mt-1 text-[10px] font-medium">{micMuted ? 'Unmute' : 'Mute'}</span>
+          </button>
+
+          {/* 2. Video */}
+          <button
+            type="button"
+            onClick={() => void handleToggleCam()}
+            className={`flex min-h-[48px] min-w-[54px] flex-col items-center justify-center rounded-xl px-1 transition active:bg-white/[0.1] ${
+              camOff ? 'text-[#E02828]' : 'text-slate-200'
+            }`}
+          >
+            {camOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
+            <span className="mt-1 text-[10px] font-medium">{camOff ? 'Start Video' : 'Stop Video'}</span>
+          </button>
+
+          {/* 3. Share */}
+          <button
+            type="button"
+            onClick={() => toggleMenu('share')}
+            className={`flex min-h-[48px] min-w-[54px] flex-col items-center justify-center rounded-xl px-1 text-emerald-400 transition active:bg-white/[0.1] ${
+              screenSharing ? 'bg-emerald-500/15' : ''
+            }`}
+          >
+            <MonitorUp className="h-5 w-5" />
+            <span className="mt-1 text-[10px] font-medium">
+              {screenSharing ? 'Sharing' : 'Share'}
+            </span>
+          </button>
+
+          {/* 4. Participants */}
+          <button
+            type="button"
+            onClick={() => setSidePanel((p) => (p === 'participants' ? 'none' : 'participants'))}
+            className={`relative flex min-h-[48px] min-w-[54px] flex-col items-center justify-center rounded-xl px-1 text-slate-200 transition active:bg-white/[0.1] ${
+              sidePanel === 'participants' ? 'bg-white/[0.12]' : ''
+            }`}
+          >
+            <Users className="h-5 w-5" />
+            <span className="mt-1 text-[10px] tabular-nums font-medium">
+              Participants ({participants.length || tiles.length})
+            </span>
+          </button>
+
+          {/* 5. More */}
+          <button
+            type="button"
+            onClick={() => toggleMenu('more')}
+            className={`relative flex min-h-[48px] min-w-[54px] flex-col items-center justify-center rounded-xl px-1 text-slate-200 transition active:bg-white/[0.1] ${
+              openMenu === 'more' ? 'bg-white/[0.12]' : ''
+            }`}
+          >
+            <MoreHorizontal className="h-5 w-5" />
+            <span className="mt-1 text-[10px] font-medium">More</span>
+            {(unreadChat > 0 || handRaised) && (
+              <span className="absolute right-2.5 top-1.5 h-2 w-2 rounded-full bg-[#0E72ED]" />
+            )}
+          </button>
+        </div>
+
+        {/* Desktop Zoom Web Toolbar (>= sm screens) */}
+        <div className="hidden sm:flex items-center gap-1">
           <div className="flex items-center">
             <button
               type="button"
@@ -1451,7 +1565,7 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
               ) : (
                 <Mic className="h-5 w-5" />
               )}
-              <span className="mt-1 hidden text-[10px] sm:inline">
+              <span className="mt-1 text-[10px]">
                 {micMuted ? 'Unmute' : 'Mute'}
               </span>
             </button>
@@ -1459,7 +1573,7 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
               <button
                 type="button"
                 onClick={() => toggleMenu('audio')}
-                className="hidden h-8 w-5 items-center justify-center rounded text-slate-400 hover:bg-white/[0.08] hover:text-white sm:flex"
+                className="h-8 w-5 items-center justify-center rounded text-slate-400 hover:bg-white/[0.08] hover:text-white flex"
                 aria-label="Select Microphone"
               >
                 <ChevronUp className="h-3.5 w-3.5" />
@@ -1478,7 +1592,7 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
               ) : (
                 <Video className="h-5 w-5" />
               )}
-              <span className="mt-1 hidden text-[10px] sm:inline">
+              <span className="mt-1 text-[10px]">
                 {camOff ? 'Start Video' : 'Stop Video'}
               </span>
             </button>
@@ -1486,59 +1600,17 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
               <button
                 type="button"
                 onClick={() => toggleMenu('video')}
-                className="hidden h-8 w-5 items-center justify-center rounded text-slate-400 hover:bg-white/[0.08] hover:text-white sm:flex"
+                className="h-8 w-5 items-center justify-center rounded text-slate-400 hover:bg-white/[0.08] hover:text-white flex"
                 aria-label="Select Camera"
               >
                 <ChevronUp className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
-
-          {openMenu === 'audio' && (
-            <div className="absolute bottom-16 left-0 z-50 w-64 rounded-xl border border-white/10 bg-[#1B1F24] p-2 text-xs shadow-2xl">
-              <p className="px-2 py-1 text-[11px] font-semibold text-slate-400">Select Microphone</p>
-              {audioInputs.map((d, i) => (
-                <button
-                  key={d.deviceId || i}
-                  type="button"
-                  onClick={() => {
-                    setSelectedAudioId(d.deviceId);
-                    void clientRef.current?.switchDevice('audioinput', d.deviceId);
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-slate-200 hover:bg-[#0E72ED] hover:text-white"
-                >
-                  <span className="truncate">{d.label || `Microphone ${i + 1}`}</span>
-                  {selectedAudioId === d.deviceId && <Check className="h-3.5 w-3.5 shrink-0" />}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {openMenu === 'video' && (
-            <div className="absolute bottom-16 left-16 z-50 w-64 rounded-xl border border-white/10 bg-[#1B1F24] p-2 text-xs shadow-2xl">
-              <p className="px-2 py-1 text-[11px] font-semibold text-slate-400">Select Camera</p>
-              {videoInputs.map((d, i) => (
-                <button
-                  key={d.deviceId || i}
-                  type="button"
-                  onClick={() => {
-                    setSelectedVideoId(d.deviceId);
-                    void clientRef.current?.switchDevice('videoinput', d.deviceId);
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-slate-200 hover:bg-[#0E72ED] hover:text-white"
-                >
-                  <span className="truncate">{d.label || `Camera ${i + 1}`}</span>
-                  {selectedVideoId === d.deviceId && <Check className="h-3.5 w-3.5 shrink-0" />}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
 
-        {/* Center: Security, Participants, Chat, Share Screen, Hand, Invite */}
-        <div className="relative flex items-center gap-0.5 sm:gap-1.5">
+        {/* Center (Desktop only): Security, Participants, Chat, Share Screen, Hand, Invite */}
+        <div className="relative hidden sm:flex items-center gap-1 sm:gap-1.5">
           {isModerator && (
             <button
               type="button"
@@ -1549,7 +1621,7 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
               title="Security"
             >
               <ShieldCheck className="h-5 w-5" />
-              <span className="mt-1 hidden text-[10px] sm:inline">Security</span>
+              <span className="mt-1 text-[10px]">Security</span>
             </button>
           )}
 
@@ -1562,7 +1634,7 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
             title="Participants"
           >
             <Users className="h-5 w-5" />
-            <span className="mt-1 hidden text-[10px] tabular-nums sm:inline">
+            <span className="mt-1 text-[10px] tabular-nums">
               Participants ({participants.length || tiles.length})
             </span>
           </button>
@@ -1576,7 +1648,7 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
             title="Chat"
           >
             <MessageSquare className="h-5 w-5" />
-            <span className="mt-1 hidden text-[10px] sm:inline">Chat</span>
+            <span className="mt-1 text-[10px]">Chat</span>
             {unreadChat > 0 && (
               <span className="absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#0E72ED] px-1 text-[9px] font-bold text-white tabular-nums">
                 {unreadChat}
@@ -1587,13 +1659,13 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
           <button
             type="button"
             onClick={() => void handleToggleScreenShare()}
-            className={`flex min-h-[48px] min-w-[44px] flex-col items-center justify-center rounded-lg px-2 transition hover:bg-white/[0.08] ${
-              screenSharing ? 'text-emerald-400' : 'text-emerald-400'
+            className={`flex min-h-[48px] min-w-[44px] flex-col items-center justify-center rounded-lg px-2 transition hover:bg-white/[0.08] text-emerald-400 ${
+              screenSharing ? 'bg-emerald-500/15' : ''
             }`}
             title="Share Screen"
           >
             <MonitorUp className="h-5 w-5" />
-            <span className="mt-1 hidden text-[10px] font-medium sm:inline">
+            <span className="mt-1 text-[10px] font-medium">
               {screenSharing ? 'Stop Share' : 'Share Screen'}
             </span>
           </button>
@@ -1607,93 +1679,22 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
             title="Raise Hand"
           >
             <Hand className="h-5 w-5" />
-            <span className="mt-1 hidden text-[10px] sm:inline">Raise Hand</span>
+            <span className="mt-1 text-[10px]">Raise Hand</span>
           </button>
 
           <button
             type="button"
             onClick={() => setInviteOpen(true)}
-            className="hidden min-h-[48px] min-w-[44px] flex-col items-center justify-center rounded-lg px-2 text-slate-200 transition hover:bg-white/[0.08] sm:flex"
+            className="flex min-h-[48px] min-w-[44px] flex-col items-center justify-center rounded-lg px-2 text-slate-200 transition hover:bg-white/[0.08]"
             title="Invite"
           >
             <UserPlus className="h-5 w-5" />
             <span className="mt-1 text-[10px]">Invite</span>
           </button>
-
-          {/* Zoom Security Popover */}
-          {openMenu === 'security' && isModerator && (
-            <div className="absolute bottom-16 left-0 z-50 w-64 rounded-xl border border-white/10 bg-[#1B1F24] p-2 text-xs shadow-2xl">
-              <p className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-400">
-                Meeting Security
-              </p>
-              <label className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/[0.06]">
-                <span>Lock Meeting</span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(roomState?.locked)}
-                  onChange={(e) => void handleHostSetting({ locked: e.target.checked })}
-                  className="h-4 w-4 accent-[#0E72ED]"
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/[0.06]">
-                <span>Enable Waiting Room</span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(roomState?.waitingRoomEnabled)}
-                  onChange={(e) =>
-                    void handleHostSetting({ waitingRoomEnabled: e.target.checked })
-                  }
-                  className="h-4 w-4 accent-[#0E72ED]"
-                />
-              </label>
-              {isHost && (
-                <>
-                  <label className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/[0.06]">
-                    <span>Allow Guests</span>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(roomState?.allowGuests && !roomState?.requireAuth)}
-                      onChange={(e) =>
-                        void handleHostSetting({
-                          allowGuests: e.target.checked,
-                          ...(e.target.checked ? { requireAuth: false } : {}),
-                        })
-                      }
-                      className="h-4 w-4 accent-[#0E72ED]"
-                    />
-                  </label>
-                  <label className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/[0.06]">
-                    <span>Require Sign-In</span>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(roomState?.requireAuth)}
-                      onChange={(e) =>
-                        void handleHostSetting({
-                          requireAuth: e.target.checked,
-                          ...(e.target.checked ? { allowGuests: false } : {}),
-                        })
-                      }
-                      className="h-4 w-4 accent-[#0E72ED]"
-                    />
-                  </label>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  clientRef.current?.muteAll();
-                  setOpenMenu('none');
-                }}
-                className="mt-1 flex w-full items-center gap-2 rounded-lg border-t border-white/[0.08] px-2.5 py-2 text-left text-slate-200 hover:bg-white/[0.06]"
-              >
-                <VolumeX className="h-3.5 w-3.5" /> Mute All Participants
-              </button>
-            </div>
-          )}
         </div>
 
-        {/* Far Right: Zoom Red Leave / End Button */}
-        <div className="relative flex items-center">
+        {/* Far Right (Desktop only): Zoom Red Leave / End Button */}
+        <div className="relative hidden sm:flex items-center">
           {isHost ? (
             <>
               <button
@@ -1729,11 +1730,355 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
               onClick={handleLeaveRoom}
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#E02828] px-3.5 text-xs font-semibold text-white transition hover:bg-[#F03838]"
             >
-              <PhoneOff className="h-3.5 w-3.5 sm:hidden" />
               <span>Leave</span>
             </button>
           )}
         </div>
+
+        {/* Popovers & Drawers */}
+        {openMenu === 'audio' && (
+          <div className="absolute bottom-16 left-2 sm:left-4 z-50 w-64 rounded-xl border border-white/10 bg-[#1B1F24] p-2 text-xs shadow-2xl">
+            <p className="px-2 py-1 text-[11px] font-semibold text-slate-400">Select Microphone</p>
+            {audioInputs.map((d, i) => (
+              <button
+                key={d.deviceId || i}
+                type="button"
+                onClick={() => {
+                  setSelectedAudioId(d.deviceId);
+                  void clientRef.current?.switchDevice('audioinput', d.deviceId);
+                  setOpenMenu('none');
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-slate-200 hover:bg-[#0E72ED] hover:text-white"
+              >
+                <span className="truncate">{d.label || `Microphone ${i + 1}`}</span>
+                {selectedAudioId === d.deviceId && <Check className="h-3.5 w-3.5 shrink-0" />}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'video' && (
+          <div className="absolute bottom-16 left-16 z-50 w-64 rounded-xl border border-white/10 bg-[#1B1F24] p-2 text-xs shadow-2xl">
+            <p className="px-2 py-1 text-[11px] font-semibold text-slate-400">Select Camera</p>
+            {videoInputs.map((d, i) => (
+              <button
+                key={d.deviceId || i}
+                type="button"
+                onClick={() => {
+                  setSelectedVideoId(d.deviceId);
+                  void clientRef.current?.switchDevice('videoinput', d.deviceId);
+                  setOpenMenu('none');
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-slate-200 hover:bg-[#0E72ED] hover:text-white"
+              >
+                <span className="truncate">{d.label || `Camera ${i + 1}`}</span>
+                {selectedVideoId === d.deviceId && <Check className="h-3.5 w-3.5 shrink-0" />}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'security' && isModerator && (
+          <div className="absolute bottom-16 left-1/2 -translate-x-1/2 sm:left-24 sm:translate-x-0 z-50 w-64 rounded-xl border border-white/10 bg-[#1B1F24] p-2 text-xs shadow-2xl">
+            <p className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-400">
+              Meeting Security
+            </p>
+            <label className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/[0.06]">
+              <span>Lock Meeting</span>
+              <input
+                type="checkbox"
+                checked={Boolean(roomState?.locked)}
+                onChange={(e) => void handleHostSetting({ locked: e.target.checked })}
+                className="h-4 w-4 accent-[#0E72ED]"
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/[0.06]">
+              <span>Enable Waiting Room</span>
+              <input
+                type="checkbox"
+                checked={Boolean(roomState?.waitingRoomEnabled)}
+                onChange={(e) =>
+                  void handleHostSetting({ waitingRoomEnabled: e.target.checked })
+                }
+                className="h-4 w-4 accent-[#0E72ED]"
+              />
+            </label>
+            {isHost && (
+              <>
+                <label className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/[0.06]">
+                  <span>Allow Guests</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(roomState?.allowGuests && !roomState?.requireAuth)}
+                    onChange={(e) =>
+                      void handleHostSetting({
+                        allowGuests: e.target.checked,
+                        ...(e.target.checked ? { requireAuth: false } : {}),
+                      })
+                    }
+                    className="h-4 w-4 accent-[#0E72ED]"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 hover:bg-white/[0.06]">
+                  <span>Require Sign-In</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(roomState?.requireAuth)}
+                    onChange={(e) =>
+                      void handleHostSetting({
+                        requireAuth: e.target.checked,
+                        ...(e.target.checked ? { allowGuests: false } : {}),
+                      })
+                    }
+                    className="h-4 w-4 accent-[#0E72ED]"
+                  />
+                </label>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                clientRef.current?.muteAll();
+                setOpenMenu('none');
+              }}
+              className="mt-1 flex w-full items-center gap-2 rounded-lg border-t border-white/[0.08] px-2.5 py-2 text-left text-slate-200 hover:bg-white/[0.06]"
+            >
+              <VolumeX className="h-3.5 w-3.5" /> Mute All Participants
+            </button>
+          </div>
+        )}
+
+        {/* Mobile Leave/End Confirmation Sheet */}
+        {openMenu === 'leave' && (
+          <div
+            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 sm:hidden backdrop-blur-sm"
+            onClick={() => setOpenMenu('none')}
+          >
+            <div
+              className="w-full rounded-t-2xl border-t border-white/10 bg-[#181B20] p-4 text-slate-100 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-3 mb-3">
+                <span className="text-sm font-semibold text-white">
+                  {isHost ? 'End or Leave Meeting' : 'Leave Meeting'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu('none')}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {isHost && (
+                  <button
+                    type="button"
+                    onClick={() => void handleEndForEveryone()}
+                    className="flex w-full min-h-[46px] items-center justify-center rounded-xl bg-[#E02828] px-4 text-xs font-semibold text-white hover:bg-[#F03838]"
+                  >
+                    End Meeting for All
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleLeaveRoom}
+                  className="flex w-full min-h-[46px] items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] px-4 text-xs font-medium text-white hover:bg-white/[0.12]"
+                >
+                  Leave Meeting
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Zoom More Bottom Sheet */}
+        {openMenu === 'more' && (
+          <div
+            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 sm:hidden backdrop-blur-sm"
+            onClick={() => setOpenMenu('none')}
+          >
+            <div
+              className="w-full rounded-t-2xl border-t border-white/10 bg-[#181B20] p-4 text-slate-100 shadow-2xl max-h-[75dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-3 mb-3">
+                <span className="text-sm font-semibold text-white">Meeting Options</span>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu('none')}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSidePanel('chat');
+                    setOpenMenu('none');
+                  }}
+                  className="flex w-full min-h-[44px] items-center justify-between rounded-xl px-3 py-2.5 text-left text-slate-200 hover:bg-white/[0.06] active:bg-white/[0.1]"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <MessageSquare className="h-4 w-4 text-[#0E72ED]" />
+                    <span>In-Meeting Chat</span>
+                  </div>
+                  {unreadChat > 0 && (
+                    <span className="rounded-full bg-[#0E72ED] px-2 py-0.5 text-[10px] font-bold text-white">
+                      {unreadChat}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleToggleHand();
+                    setOpenMenu('none');
+                  }}
+                  className="flex w-full min-h-[44px] items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-slate-200 hover:bg-white/[0.06] active:bg-white/[0.1]"
+                >
+                  <Hand className={`h-4 w-4 ${handRaised ? 'text-amber-400' : 'text-slate-400'}`} />
+                  <span>{handRaised ? 'Lower Hand' : 'Raise Hand'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInviteOpen(true);
+                    setOpenMenu('none');
+                  }}
+                  className="flex w-full min-h-[44px] items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-slate-200 hover:bg-white/[0.06] active:bg-white/[0.1]"
+                >
+                  <UserPlus className="h-4 w-4 text-emerald-400" />
+                  <span>Invite Contacts & Copy Link</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode((v) => (v === 'gallery' ? 'speaker' : 'gallery'));
+                    setOpenMenu('none');
+                  }}
+                  className="flex w-full min-h-[44px] items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-slate-200 hover:bg-white/[0.06] active:bg-white/[0.1]"
+                >
+                  <Rows3 className="h-4 w-4 text-[#6BA8FF]" />
+                  <span>Switch to {viewMode === 'gallery' ? 'Speaker View' : 'Gallery View'}</span>
+                </button>
+
+                {isModerator && (
+                  <div className="border-t border-white/[0.08] pt-2 mt-2">
+                    <p className="px-3 py-1 text-[11px] font-semibold text-slate-400">Host Tools</p>
+                    <label className="flex min-h-[42px] cursor-pointer items-center justify-between rounded-xl px-3 py-2 hover:bg-white/[0.06]">
+                      <span>Lock Meeting</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(roomState?.locked)}
+                        onChange={(e) => void handleHostSetting({ locked: e.target.checked })}
+                        className="h-4 w-4 accent-[#0E72ED]"
+                      />
+                    </label>
+                    <label className="flex min-h-[42px] cursor-pointer items-center justify-between rounded-xl px-3 py-2 hover:bg-white/[0.06]">
+                      <span>Waiting Room</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(roomState?.waitingRoomEnabled)}
+                        onChange={(e) => void handleHostSetting({ waitingRoomEnabled: e.target.checked })}
+                        className="h-4 w-4 accent-[#0E72ED]"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clientRef.current?.muteAll();
+                        setOpenMenu('none');
+                        showToast('All participants muted');
+                      }}
+                      className="flex w-full min-h-[42px] items-center gap-2 rounded-xl px-3 py-2 text-rose-300 hover:bg-white/[0.06]"
+                    >
+                      <VolumeX className="h-4 w-4" /> Mute All Participants
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Zoom Share Sheet */}
+        {openMenu === 'share' && (
+          <div
+            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 sm:hidden backdrop-blur-sm"
+            onClick={() => setOpenMenu('none')}
+          >
+            <div
+              className="w-full rounded-t-2xl border-t border-white/10 bg-[#181B20] p-4 text-slate-100 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-3 mb-3">
+                <span className="text-sm font-semibold text-white">Share Content</span>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu('none')}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu('none');
+                    void handleToggleScreenShare();
+                  }}
+                  className="flex w-full min-h-[48px] items-center gap-3 rounded-xl bg-white/[0.04] px-3.5 py-2.5 text-left text-white hover:bg-white/[0.08] active:bg-white/[0.12]"
+                >
+                  <MonitorUp className="h-5 w-5 text-emerald-400" />
+                  <div>
+                    <p className="font-semibold">{screenSharing ? 'Stop Screen Sharing' : 'Share Screen'}</p>
+                    <p className="text-[11px] text-slate-400">Broadcast your device display or window</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu('none');
+                    void handleCopyLink();
+                  }}
+                  className="flex w-full min-h-[48px] items-center gap-3 rounded-xl bg-white/[0.04] px-3.5 py-2.5 text-left text-white hover:bg-white/[0.08] active:bg-white/[0.12]"
+                >
+                  <Link2 className="h-5 w-5 text-[#0E72ED]" />
+                  <div>
+                    <p className="font-semibold">Copy Meeting Link</p>
+                    <p className="text-[11px] text-slate-400">Share direct invitation URL</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu('none');
+                    void handleShareInvite();
+                  }}
+                  className="flex w-full min-h-[48px] items-center gap-3 rounded-xl bg-white/[0.04] px-3.5 py-2.5 text-left text-white hover:bg-white/[0.08] active:bg-white/[0.12]"
+                >
+                  <Share2 className="h-5 w-5 text-amber-400" />
+                  <div>
+                    <p className="font-semibold">Share Invitation</p>
+                    <p className="text-[11px] text-slate-400">Use native mobile share menu or apps</p>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </footer>
 
       {/* Invite Modal */}

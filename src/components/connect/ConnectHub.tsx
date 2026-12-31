@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   Link2,
   MessageSquare,
+  MonitorUp,
   Phone,
   Plus,
   Search,
@@ -74,6 +75,9 @@ export function ConnectHub() {
   const [isAiLearningRoom, setIsAiLearningRoom] = useState(false);
   const [inviteJoinInput, setInviteJoinInput] = useState('');
   const [joinError, setJoinError] = useState('');
+  const [shareScreenModalOpen, setShareScreenModalOpen] = useState(false);
+  const [shareScreenInput, setShareScreenInput] = useState('');
+  const [shareScreenError, setShareScreenError] = useState('');
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowClock(new Date()), 30_000);
@@ -104,6 +108,11 @@ export function ConnectHub() {
         m.type.toLowerCase().includes(q)
     );
   }, [myMeetings, meetingSearch]);
+
+  const personalMeeting = useMemo(
+    () => myMeetings.find((m) => m.type === 'personal'),
+    [myMeetings]
+  );
 
   const navigateToMeetingRoute = useCallback((meetingId: string) => {
     const path = `/meet/${encodeURIComponent(meetingId)}`;
@@ -188,20 +197,72 @@ export function ConnectHub() {
     }
   };
 
+  const handleShareScreenSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const clean = shareScreenInput.trim();
+    if (!clean) {
+      setShareScreenError('Please enter a Meeting ID or invite link.');
+      return;
+    }
+    const meetId = extractMeetingIdFromInput(clean);
+    if (!meetId) {
+      setShareScreenError('Invalid Meeting ID or link format.');
+      return;
+    }
+    setShareScreenError('');
+    setShareScreenModalOpen(false);
+    setShareScreenInput('');
+    navigateToMeetingRoute(`${meetId}?share=true`);
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-24 sm:pb-6">
       {/* Clean Zoom-style Top Bar */}
       <div className="flex flex-col gap-3 rounded-2xl border border-white/[0.08] bg-[#14171D] p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-4">
-        <div className="min-w-0">
-          <h1 className="text-base font-semibold tracking-tight text-white sm:text-lg">
-            Fluentra Connect
-          </h1>
-          <p className="text-xs text-slate-400">
-            Meetings, calls, messages &amp; speaking groups
-          </p>
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-[#0E72ED] to-[#6BA8FF] text-sm font-bold text-white shadow-md">
+            {user.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt=""
+                className="h-full w-full rounded-xl object-cover"
+              />
+            ) : (
+              (profile?.displayName || user.displayName || 'U').slice(0, 1).toUpperCase()
+            )}
+            <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#14171D] bg-emerald-500" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="truncate text-base font-semibold tracking-tight text-white sm:text-lg">
+              Fluentra Connect
+            </h1>
+            <p className="truncate text-xs text-slate-400">
+              {profile?.displayName || user.displayName || 'Learner'} · Online
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Search inside Zoom / Meetings */}
+        <div className="relative flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            value={meetingSearch}
+            onChange={(e) => setMeetingSearch(e.target.value)}
+            placeholder="Search inside Zoom / meetings..."
+            className="min-h-[40px] w-full rounded-xl border border-white/10 bg-[#0D0F13] pl-9 pr-8 text-xs text-white placeholder-slate-500 outline-none transition focus:border-[#0E72ED]"
+          />
+          {meetingSearch && (
+            <button
+              type="button"
+              onClick={() => setMeetingSearch('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -224,8 +285,8 @@ export function ConnectHub() {
         </div>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+      {/* Desktop Navigation Tabs (Hidden on Mobile, replaced by Zoom mobile bottom nav) */}
+      <div className="hidden grid-cols-3 gap-1.5 sm:grid sm:grid-cols-6">
         {tabs.map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
@@ -234,7 +295,7 @@ export function ConnectHub() {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-medium transition sm:min-h-[42px] sm:flex-row sm:gap-1.5 sm:text-xs whitespace-nowrap ${
+              className={`relative flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-medium transition whitespace-nowrap ${
                 active
                   ? 'border-[#0E72ED]/50 bg-[#0E72ED]/15 text-white'
                   : 'border-white/[0.07] bg-[#14171D] text-slate-400 hover:border-white/15 hover:text-white'
@@ -243,7 +304,7 @@ export function ConnectHub() {
               <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#6BA8FF]' : 'text-slate-400'}`} />
               <span className="max-w-full truncate">{item.label}</span>
               {typeof item.badge === 'number' && item.badge > 0 && (
-                <span className="absolute right-1.5 top-1.5 rounded-full bg-[#0E72ED] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums sm:static">
+                <span className="rounded-full bg-[#0E72ED] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
                   {item.badge}
                 </span>
               )}
@@ -262,32 +323,33 @@ export function ConnectHub() {
         <div className="space-y-4">
           {/* Authentic Zoom Workplace Home 2-Column Dashboard */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            {/* Left Column: Zoom 2x2 Action Tiles + Join by ID */}
-            <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#14171D] p-5 lg:col-span-5">
-              <div className="mx-auto grid w-full max-w-xs grid-cols-2 gap-x-6 gap-y-5 py-2">
+            {/* Left Column: Zoom 4 Action Tiles + Personal Room + Join by ID */}
+            <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#14171D] p-4 sm:p-5 lg:col-span-5">
+              {/* Zoom 4 Action Buttons (1 row of 4 on mobile, 2x2 on desktop) */}
+              <div className="grid grid-cols-4 gap-2 sm:grid-cols-2 sm:gap-x-6 sm:gap-y-5 max-w-sm mx-auto w-full py-1 sm:py-2">
                 <button
                   type="button"
                   onClick={() => {
                     setCreateMeetingInitialType('instant');
                     setCreateMeetingOpen(true);
                   }}
-                  className="group flex flex-col items-center gap-2 text-center"
+                  className="group flex flex-col items-center gap-1.5 sm:gap-2 text-center"
                 >
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#F26D21] text-white shadow-md transition-transform group-hover:scale-105">
-                    <Video className="h-7 w-7" />
+                  <div className="flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-2xl bg-[#F26D21] text-white shadow-md transition-transform group-hover:scale-105 active:scale-95">
+                    <Video className="h-6 w-6 sm:h-7 sm:w-7" />
                   </div>
-                  <span className="text-xs font-medium text-slate-200">New Meeting</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-slate-200">New Meeting</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setShowJoinInput((s) => !s)}
-                  className="group flex flex-col items-center gap-2 text-center"
+                  className="group flex flex-col items-center gap-1.5 sm:gap-2 text-center"
                 >
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#0E72ED] text-white shadow-md transition-transform group-hover:scale-105">
-                    <Plus className="h-7 w-7" />
+                  <div className="flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-2xl bg-[#0E72ED] text-white shadow-md transition-transform group-hover:scale-105 active:scale-95">
+                    <Plus className="h-6 w-6 sm:h-7 sm:w-7" />
                   </div>
-                  <span className="text-xs font-medium text-slate-200">Join</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-slate-200">Join</span>
                 </button>
 
                 <button
@@ -296,31 +358,77 @@ export function ConnectHub() {
                     setCreateMeetingInitialType('scheduled');
                     setCreateMeetingOpen(true);
                   }}
-                  className="group flex flex-col items-center gap-2 text-center"
+                  className="group flex flex-col items-center gap-1.5 sm:gap-2 text-center"
                 >
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#0E72ED] text-white shadow-md transition-transform group-hover:scale-105">
-                    <Calendar className="h-7 w-7" />
+                  <div className="flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-2xl bg-[#0E72ED] text-white shadow-md transition-transform group-hover:scale-105 active:scale-95">
+                    <Calendar className="h-6 w-6 sm:h-7 sm:w-7" />
                   </div>
-                  <span className="text-xs font-medium text-slate-200">Schedule</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-slate-200">Schedule</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setCreateMeetingInitialType('personal');
-                    setCreateMeetingOpen(true);
-                  }}
-                  className="group flex flex-col items-center gap-2 text-center"
+                  onClick={() => setShareScreenModalOpen(true)}
+                  className="group flex flex-col items-center gap-1.5 sm:gap-2 text-center"
+                  title="Share Screen directly into meeting"
                 >
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#0E72ED] text-white shadow-md transition-transform group-hover:scale-105">
-                    <Users className="h-7 w-7" />
+                  <div className="flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-2xl bg-[#0E72ED] text-white shadow-md transition-transform group-hover:scale-105 active:scale-95">
+                    <MonitorUp className="h-6 w-6 sm:h-7 sm:w-7" />
                   </div>
-                  <span className="text-xs font-medium text-slate-200">Personal Room</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-slate-200">Share Screen</span>
                 </button>
               </div>
 
+              {/* Personal Meeting Room (PMI) Card */}
+              <div className="mt-4 rounded-xl border border-white/[0.07] bg-[#0D0F13] p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-white truncate">Personal Meeting Room</p>
+                    <p className="mt-0.5 text-slate-400 font-mono text-[11px]">
+                      PMI: {personalMeeting?.meetingId || 'Create personal room'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {personalMeeting && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (await copyTextSafe(buildMeetingUrl(personalMeeting.meetingId, 'entry'))) {
+                            setCopiedMeetingBadge(`pmi_${personalMeeting.meetingId}`);
+                            window.setTimeout(() => setCopiedMeetingBadge(null), 1800);
+                          }
+                        }}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/10 px-2 text-[11px] text-slate-300 hover:text-white"
+                        title="Copy Personal Room Link"
+                      >
+                        {copiedMeetingBadge === `pmi_${personalMeeting.meetingId}` ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span className="hidden sm:inline">Copy</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (personalMeeting) {
+                          navigateToMeetingRoute(personalMeeting.meetingId);
+                        } else {
+                          setCreateMeetingInitialType('personal');
+                          setCreateMeetingOpen(true);
+                        }
+                      }}
+                      className="inline-flex h-7 items-center rounded-lg bg-[#0E72ED] px-3 text-[11px] font-semibold text-white hover:bg-[#1A7FF5]"
+                    >
+                      {personalMeeting ? 'Start' : 'Set Up'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               {/* Quick Join by Link or Meeting ID */}
-              <div className="mt-5 border-t border-white/[0.07] pt-4">
+              <div className="mt-4 border-t border-white/[0.07] pt-4">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -835,6 +943,152 @@ export function ConnectHub() {
           navigateToMeetingRoute(meetingId);
         }}
       />
+
+      {/* Zoom Share Screen to Meeting Modal */}
+      {shareScreenModalOpen && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="share-screen-title"
+        >
+          <div className="relative flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#181B20] text-slate-100 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0E72ED] text-white">
+                  <MonitorUp className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 id="share-screen-title" className="text-sm font-semibold text-white">
+                    Share Screen to Meeting
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Share your screen directly into a Zoom room
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShareScreenModalOpen(false);
+                  setShareScreenError('');
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/[0.06] hover:text-white"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <form onSubmit={handleShareScreenSubmit} className="space-y-3">
+                <label className="block text-xs font-medium text-slate-300">
+                  Meeting ID or Sharing Link
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    value={shareScreenInput}
+                    onChange={(e) => {
+                      setShareScreenInput(e.target.value);
+                      setShareScreenError('');
+                    }}
+                    autoFocus
+                    placeholder="Enter ID or paste link"
+                    className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0D0F13] px-3.5 text-xs text-white placeholder-slate-500 outline-none focus:border-[#0E72ED]"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#0E72ED] px-4 text-xs font-semibold text-white transition hover:bg-[#1A7FF5]"
+                  >
+                    <MonitorUp className="h-4 w-4" />
+                    <span>Share</span>
+                  </button>
+                </div>
+                {shareScreenError && (
+                  <p className="text-xs text-rose-300">{shareScreenError}</p>
+                )}
+              </form>
+
+              {myMeetings.length > 0 && (
+                <div className="border-t border-white/[0.08] pt-3.5">
+                  <p className="mb-2 text-xs font-medium text-slate-400">
+                    Or select an upcoming meeting:
+                  </p>
+                  <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                    {myMeetings.map((m) => (
+                      <div
+                        key={m.meetingId}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#111317] p-2.5 transition hover:border-white/15"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-white">{m.title}</p>
+                          <p className="font-mono text-[11px] text-slate-400">
+                            ID: {m.meetingId}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShareScreenModalOpen(false);
+                            navigateToMeetingRoute(`${m.meetingId}?share=true`);
+                          }}
+                          className="shrink-0 rounded-lg bg-[#0E72ED] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#1A7FF5]"
+                        >
+                          Share Now
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between border-t border-white/[0.08] pt-3 text-xs text-slate-400">
+                <span>Need a new meeting room?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShareScreenModalOpen(false);
+                    setCreateMeetingInitialType('instant');
+                    setCreateMeetingOpen(true);
+                  }}
+                  className="font-medium text-[#6BA8FF] hover:underline"
+                >
+                  Start instant meeting
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Zoom Mobile App Fixed Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-around border-t border-white/10 bg-[#14171D]/95 px-2 py-1.5 shadow-2xl backdrop-blur-md sm:hidden pb-safe"
+      >
+        {tabs.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`relative flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl px-1 text-[10px] font-medium transition ${
+                active ? 'text-[#0E72ED]' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Icon className={`h-5 w-5 ${active ? 'text-[#0E72ED]' : 'text-slate-400'}`} />
+              <span className="truncate">{item.label}</span>
+              {typeof item.badge === 'number' && item.badge > 0 && (
+                <span className="absolute right-2 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#0E72ED] px-1 text-[9px] font-bold text-white tabular-nums">
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

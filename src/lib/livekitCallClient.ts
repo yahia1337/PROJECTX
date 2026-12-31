@@ -107,20 +107,20 @@ export function checkScreenShareSupport(): {
       return {
         supported: false,
         inIframe,
-        reason: 'iOS Safari does not support web screen sharing. Please use a desktop browser.',
+        reason: 'Screen sharing is not supported by iOS phone browsers. Please join on desktop Chrome, Edge, or Safari to share your screen.',
       };
     }
     if (isAndroid) {
       return {
         supported: false,
         inIframe,
-        reason: 'Screen sharing is not supported in this mobile browser. Try Chrome or Edge on desktop.',
+        reason: 'Screen sharing is not supported by mobile phone browsers. Try Chrome or Edge on desktop.',
       };
     }
     return {
       supported: false,
       inIframe,
-      reason: 'Your browser does not support screen sharing. Try the latest Chrome or Edge.',
+      reason: 'Your browser does not support screen sharing. Try the latest Chrome or Edge on desktop.',
     };
   }
 
@@ -138,7 +138,7 @@ export function checkScreenShareSupport(): {
           blockedByPolicy: true,
           inIframe,
           reason: inIframe
-            ? 'Screen sharing is blocked inside this embedded preview frame. Open Fluentra in a new browser tab to share your screen.'
+            ? 'Screen sharing is restricted inside this embedded window. Open Fluentra in a new browser tab to share your screen.'
             : 'Screen sharing is blocked by this page’s browser permissions policy.',
         };
       }
@@ -154,27 +154,35 @@ function classifyScreenShareError(err: unknown): { state: ScreenShareState; mess
   const name = err instanceof Error ? err.name : '';
   const msg = err instanceof Error ? err.message : String(err || '');
   const lower = msg.toLowerCase();
+  const inIframe = (() => {
+    try {
+      return typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
 
   if (
     lower.includes('permissions policy') ||
     lower.includes('feature policy') ||
-    lower.includes('disallowed by permissions')
+    lower.includes('disallowed') ||
+    (inIframe && (name === 'NotAllowedError' || name === 'SecurityError'))
   ) {
     return {
       state: 'denied',
-      message: 'Screen sharing is blocked by this embedded window. Open Fluentra in a standalone browser tab to share your screen.',
+      message: 'Screen sharing is restricted inside embedded preview frames. Open Fluentra in a standalone browser tab to share your screen.',
     };
   }
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'AbortError') {
     return {
       state: 'denied',
-      message: 'Screen sharing permission was canceled or denied.',
+      message: 'Screen sharing permission was canceled or denied in browser prompt.',
     };
   }
   if (name === 'NotSupportedError') {
     return {
       state: 'unsupported',
-      message: 'Screen sharing is not supported by this browser or device.',
+      message: 'Screen sharing is not supported by this browser or mobile device.',
     };
   }
   if (name === 'NotFoundError') {

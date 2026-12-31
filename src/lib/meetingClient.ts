@@ -1344,6 +1344,15 @@ export class MeetingSessionClient {
 
   public async startScreenShare(): Promise<boolean> {
     if (this.screenSharing) return true;
+
+    const inIframe = (() => {
+      try {
+        return typeof window !== 'undefined' && window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
     if (this.livekitRoom && this.livekitConfigured) {
       try {
         await this.livekitRoom.localParticipant.setScreenShareEnabled(true, {
@@ -1359,8 +1368,22 @@ export class MeetingSessionClient {
         this.emitTiles();
         return true;
       } catch (err) {
-        if (!(err instanceof Error && err.name === 'NotAllowedError')) {
-          this.callbacks.onError('Could not start screen sharing.');
+        const name = err instanceof Error ? err.name : '';
+        const msg = err instanceof Error ? err.message : String(err || '');
+        const lower = msg.toLowerCase();
+        if (
+          lower.includes('permissions policy') ||
+          lower.includes('feature policy') ||
+          lower.includes('disallowed') ||
+          (inIframe && (name === 'NotAllowedError' || name === 'SecurityError'))
+        ) {
+          this.callbacks.onError(
+            'Screen sharing is restricted inside embedded preview frames. Open this meeting in a new browser tab to share your screen.'
+          );
+        } else if (name === 'NotAllowedError' || name === 'AbortError') {
+          this.callbacks.onError('Screen sharing was canceled or denied.');
+        } else {
+          this.callbacks.onError('Could not start screen sharing: ' + (msg || 'unknown error'));
         }
         return false;
       }
@@ -1371,18 +1394,41 @@ export class MeetingSessionClient {
       !navigator.mediaDevices ||
       typeof navigator.mediaDevices.getDisplayMedia !== 'function'
     ) {
-      this.callbacks.onError('Screen sharing is not supported in this browser.');
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(ua);
+      if (isMobile) {
+        this.callbacks.onError(
+          'Mobile phone browsers do not support web screen broadcast. Please join on desktop Chrome or Edge to share your screen.'
+        );
+      } else {
+        this.callbacks.onError('Screen sharing is not supported in this browser. Please try desktop Chrome, Edge, or Safari.');
+      }
       return false;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 15, max: 30 } },
-        audio: false,
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 15, max: 30 } },
+          audio: false,
+        });
+      } catch (err1) {
+        const errName = err1 instanceof Error ? err1.name : '';
+        if (errName === 'TypeError' || errName === 'OverconstrainedError' || errName === 'NotSupportedError') {
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: false,
+          });
+        } else {
+          throw err1;
+        }
+      }
+
       const vTrack = stream.getVideoTracks()[0];
       if (!vTrack) {
         stream.getTracks().forEach((t) => t.stop());
+        this.callbacks.onError('No video track was captured from screen share.');
         return false;
       }
       this.localScreenStream = stream;
@@ -1400,8 +1446,22 @@ export class MeetingSessionClient {
       this.emitTiles();
       return true;
     } catch (err) {
-      if (!(err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'AbortError'))) {
-        this.callbacks.onError('Screen sharing was canceled or is unavailable.');
+      const name = err instanceof Error ? err.name : '';
+      const msg = err instanceof Error ? err.message : String(err || '');
+      const lower = msg.toLowerCase();
+      if (
+        lower.includes('permissions policy') ||
+        lower.includes('feature policy') ||
+        lower.includes('disallowed') ||
+        (inIframe && (name === 'NotAllowedError' || name === 'SecurityError'))
+      ) {
+        this.callbacks.onError(
+          'Screen sharing is restricted inside embedded preview frames. Open this meeting in a new browser tab to share your screen.'
+        );
+      } else if (name === 'NotAllowedError' || name === 'AbortError') {
+        this.callbacks.onError('Screen sharing permission was canceled or denied.');
+      } else {
+        this.callbacks.onError('Screen sharing failed: ' + (msg || 'unknown error'));
       }
       return false;
     }
