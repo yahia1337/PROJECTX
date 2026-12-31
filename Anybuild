@@ -1,0 +1,31 @@
+# Wasmer Anybuild configuration for Project X (Fluentra full-stack Vite + Express).
+# Forces the Express backend runtime instead of static-web-server auto-detection.
+# Bun is used for installation and the Vite build; esbuild bundles server.ts to
+# plain ESM JavaScript because the Wasmer Node runtime does not run Bun scripts.
+# Keep NODE_ENV dynamic at runtime so Express serves the production dist correctly.
+
+load("//anybuild/tools:node.bzl", "node_build", "node_config", "node_serve")
+
+config = node_config(
+    schema = 1,
+    commands = {
+        "start": "node server.js",
+    },
+    node_package_manager = "bun",
+    bun_version = "1",
+    node_server = "express",
+    node_version = "24",
+    node_build_command = "bun run build && ./node_modules/.bin/esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
+    edgejs_precompile = False,
+)
+
+build = node_build(config)
+
+node_serve(
+    config,
+    build,
+    name = "projectx",
+    extra_env = {
+        "NODE_ENV": "production",
+    },
+)
