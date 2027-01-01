@@ -55,6 +55,7 @@ import {
   type MeetingMediaTile,
   type StoredMeetingSession,
 } from '../../lib/meetingClient';
+import { safeExternalUrl } from '../../lib/sanitize';
 
 interface MeetRouterViewProps {
   meetingId: string;
@@ -725,9 +726,9 @@ export const MeetRouterView: React.FC<MeetRouterViewProps> = ({
         <main className="flex flex-1 items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#1B1F24] p-6 shadow-2xl sm:p-7">
             <div className="flex items-center gap-3.5">
-              {meeting.hostAvatarUrl ? (
+              {safeExternalUrl(meeting.hostAvatarUrl, '') ? (
                 <img
-                  src={meeting.hostAvatarUrl}
+                  src={safeExternalUrl(meeting.hostAvatarUrl, '')}
                   alt={meeting.hostName}
                   className="h-11 w-11 rounded-full border border-white/10 object-cover"
                 />

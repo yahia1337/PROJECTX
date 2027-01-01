@@ -163,6 +163,11 @@ export function getOrCreateShiftState(
       recentProblemCategories: [],
       recentCalls: [],
     };
+    while (shiftCache.size >= 1000) {
+      const oldestKey = shiftCache.keys().next().value;
+      if (!oldestKey) break;
+      shiftCache.delete(oldestKey);
+    }
     shiftCache.set(shiftKey, state);
   } else {
     // Keep nextResetMs up to date
@@ -183,6 +188,11 @@ export function recordCallInShift(
   call: CallCenterCallRecord
 ): CallCenterShiftState {
   const shift = getOrCreateShiftState(uid, timeZone);
+  while (activeCallsMap.size >= 500) {
+    const oldestKey = activeCallsMap.keys().next().value;
+    if (!oldestKey) break;
+    activeCallsMap.delete(oldestKey);
+  }
   activeCallsMap.set(call.id, call);
 
   // Check if call was already recorded in recentCalls
@@ -342,6 +352,11 @@ export function registerCallCenterRoutes(
         updatedAt: new Date().toISOString(),
       };
 
+      while (activeCallsMap.size >= 500) {
+        const oldestKey = activeCallsMap.keys().next().value;
+        if (!oldestKey) break;
+        activeCallsMap.delete(oldestKey);
+      }
       activeCallsMap.set(callId, callRecord);
       res.setHeader('Cache-Control', 'no-store');
       res.json({
@@ -748,6 +763,10 @@ Also provide:
     requireFirebaseAuth,
     async (req: CallCenterAuthenticatedRequest, res: Response) => {
       const uid = req.authUser?.uid;
+      if (!uid) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
       const callId = typeof req.body?.callId === 'string' ? req.body.callId.trim() : '';
       const clientTz = typeof req.body?.timeZone === 'string' ? req.body.timeZone : 'UTC';
 
@@ -757,7 +776,7 @@ Also provide:
         recordCallInShift(uid, clientTz, call);
       }
 
-      const shift = getOrCreateShiftState(uid || 'unknown', clientTz);
+      const shift = getOrCreateShiftState(uid, clientTz);
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         ok: true,

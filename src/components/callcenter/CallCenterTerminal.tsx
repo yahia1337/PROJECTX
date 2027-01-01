@@ -575,7 +575,7 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
             timeZone: detectedTimezone,
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) {
           throw new Error(data.error || 'Failed to dispatch incoming call.');
         }
@@ -716,7 +716,7 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Customer line dropped.');
       }
@@ -783,7 +783,7 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Failed to complete call quality review.');
       }

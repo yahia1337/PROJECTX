@@ -726,24 +726,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         let adminStatus = isBootstrapped;
         let teacherStatus = isBootstrapped;
 
-        if (firebaseUser.emailVerified) {
-          try {
-            const [adminSnap, teacherSnap] = await Promise.all([
-              getDoc(doc(db, 'admins', firebaseUser.uid)),
-              getDoc(doc(db, 'teachers', firebaseUser.uid)),
-            ]);
-            if (adminSnap.exists()) adminStatus = true;
-            if (teacherSnap.exists() || adminStatus) teacherStatus = true;
-          } catch {
-            // Allowlist check may be absent for regular students
-          }
-        }
+        const userRef = doc(db, 'users', firebaseUser.uid);
+
+        // Fetch role allowlists and user profile in parallel to halve sign-in DB latency
+        const [roleResults, snap] = await Promise.all([
+          firebaseUser.emailVerified
+            ? Promise.all([
+                getDoc(doc(db, 'admins', firebaseUser.uid)).catch(() => null),
+                getDoc(doc(db, 'teachers', firebaseUser.uid)).catch(() => null),
+              ])
+            : Promise.resolve<[null, null]>([null, null]),
+          getDoc(userRef),
+        ]);
+
+        const [adminSnap, teacherSnap] = roleResults;
+        if (adminSnap?.exists()) adminStatus = true;
+        if (teacherSnap?.exists() || adminStatus) teacherStatus = true;
 
         setIsAdminFlag(adminStatus);
         setIsTeacherFlag(teacherStatus);
-
-        const userRef = doc(db, 'users', firebaseUser.uid);
-        const snap = await getDoc(userRef);
 
         if (snap.exists()) {
           remoteDocExistsRef.current = true;
@@ -754,38 +755,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setIsTeacherFlag(true);
           }
 
-          // Silently backfill legacy user documents missing newly required schema fields
+          // Combine legacy schema repair and trial-field backfill into a single atomic updateDoc write
           if (firebaseUser.emailVerified) {
             const repairPatch = buildLegacyRepairPatch(raw, normalized, firebaseUser);
+            const missingTrialFields =
+              !('hasUsedTrial' in raw) &&
+              !('trialStartedAt' in raw) &&
+              !('trialStatus' in raw);
+            if (missingTrialFields) {
+              repairPatch.trialStatus = 'not_started';
+              repairPatch.trialStartedAt = null;
+              repairPatch.trialExpiresAt = null;
+              repairPatch.subscriptionStatus =
+                normalized.subscriptionPlan === 'pro' || normalized.subscriptionPlan === 'cohort'
+                  ? 'active'
+                  : 'trial';
+              repairPatch.hasUsedTrial = false;
+            }
             if (Object.keys(repairPatch).length > 0) {
               repairPatch.updatedAt = serverTimestamp();
               try {
                 await updateDoc(userRef, repairPatch);
               } catch (repairErr) {
                 console.warn('Could not backfill legacy profile fields:', repairErr);
-              }
-            }
-
-            // Dedicated atomic backfill for legacy accounts missing trial fields (never overwrites existing trial data)
-            if (
-              !('hasUsedTrial' in raw) &&
-              !('trialStartedAt' in raw) &&
-              !('trialStatus' in raw)
-            ) {
-              try {
-                await updateDoc(userRef, {
-                  trialStatus: 'not_started',
-                  trialStartedAt: null,
-                  trialExpiresAt: null,
-                  subscriptionStatus:
-                    normalized.subscriptionPlan === 'pro' || normalized.subscriptionPlan === 'cohort'
-                      ? 'active'
-                      : 'trial',
-                  hasUsedTrial: false,
-                  updatedAt: serverTimestamp(),
-                });
-              } catch {
-                // Keep safe client fallback if legacy doc has mismatched schema
               }
             }
           }
@@ -886,9 +878,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ source }),
               });
+              let activatedNowByApi = false;
               let handledByApi = false;
               if (res.ok) {
-                const payload = (await res.json()) as {
+                const payload = (await res.json().catch(() => ({}))) as {
                   activatedNow?: boolean;
                   reason?: string;
                   entitlements?: SubscriptionEntitlements;
@@ -902,6 +895,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 }
                 if (payload.activatedNow) {
                   handledByApi = true;
+                  activatedNowByApi = true;
                   setTrialJustStarted(true);
                 } else if (
                   payload.reason &&
@@ -913,6 +907,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 }
               }
 
+              const shouldConfirmDoc = !handledByApi || activatedNowByApi;
               if (!handledByApi) {
                 const freshServerNowMs = await syncServerTime();
                 const expiresAtTs = Timestamp.fromMillis(freshServerNowMs + TRIAL_DURATION_MS - 60_000);
@@ -927,15 +922,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 setTrialJustStarted(true);
               }
 
-              const confirmedSnap = await getDoc(doc(db, 'users', firebaseUser.uid));
-              if (confirmedSnap.exists()) {
-                updateProfileState(
-                  normalizeLoadedProfile(
-                    confirmedSnap.data() as Record<string, unknown>,
-                    firebaseUser,
-                    isBootstrapped
-                  )
-                );
+              if (shouldConfirmDoc) {
+                const confirmedSnap = await getDoc(doc(db, 'users', firebaseUser.uid));
+                if (confirmedSnap.exists()) {
+                  updateProfileState(
+                    normalizeLoadedProfile(
+                      confirmedSnap.data() as Record<string, unknown>,
+                      firebaseUser,
+                      isBootstrapped
+                    )
+                  );
+                }
               }
             } catch (autoErr) {
               console.warn('Automatic post-auth trial activation deferred:', autoErr);
@@ -1264,8 +1261,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const cleanName = sanitizeText(name, 80) || 'Learner';
       const cleanEmail = sanitizeText(email, 160);
       const detectedTz = detectDeviceTimezone();
-      await updateProfile(cred.user, { displayName: cleanName });
-      await sendEmailVerification(cred.user);
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => null);
+      try {
+        await sendEmailVerification(cred.user);
+      } catch (verifyErr) {
+        console.warn('Initial verification email could not be sent immediately:', verifyErr);
+      }
       remoteDocExistsRef.current = false;
       updateProfileState({
         uid: cred.user.uid,
@@ -1324,7 +1325,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await reload(auth.currentUser);
     const verified = Boolean(auth.currentUser.emailVerified);
     if (verified) {
-      setUser({ ...auth.currentUser } as User);
+      // Preserve the real Firebase User class instance so prototype methods (getIdToken, reload, etc.) stay intact
+      setUser(auth.currentUser);
+      await auth.currentUser.getIdToken(true).catch(() => null);
       await loadProfileAndRoles(auth.currentUser, profileRef.current?.cefrLevel);
     }
     return verified;

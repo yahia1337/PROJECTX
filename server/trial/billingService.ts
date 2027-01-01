@@ -291,6 +291,7 @@ export async function createStripeCheckoutSession(params: {
       Authorization: `Bearer ${secretKey}`,
       'Content-Type': 'application/x-www-form-urlencoded',
     },
+    signal: AbortSignal.timeout(12_000),
     body: form.toString(),
   });
 
@@ -327,6 +328,7 @@ export async function retrieveStripeCheckoutSession(
   const resp = await fetch(url, {
     method: 'GET',
     headers: { Authorization: `Bearer ${secretKey}` },
+    signal: AbortSignal.timeout(10_000),
   });
   const json = (await resp.json().catch(() => ({}))) as {
     id?: string;
@@ -409,6 +411,7 @@ export async function createStripePortalSession(
       Authorization: `Bearer ${secretKey}`,
       'Content-Type': 'application/x-www-form-urlencoded',
     },
+    signal: AbortSignal.timeout(10_000),
     body: form.toString(),
   });
   const json = (await resp.json().catch(() => ({}))) as {

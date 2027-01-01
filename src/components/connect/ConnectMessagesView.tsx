@@ -62,6 +62,36 @@ interface DecryptedMessageView {
   status: 'e2ee_ok' | 'legacy_plain' | 'missing_key' | 'tampered';
 }
 
+const SAFE_RASTER_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+]);
+
+const SAFE_DOWNLOAD_MIMES = new Set([
+  ...SAFE_RASTER_IMAGE_MIMES,
+  'application/pdf',
+  'text/plain',
+  'application/json',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/ogg',
+  'audio/webm',
+  'video/mp4',
+  'video/webm',
+]);
+
+function normalizeAttachmentMime(raw: string | undefined, allowImageOnly: boolean): string {
+  const clean = (raw || '').split(';')[0].trim().toLowerCase();
+  if (allowImageOnly) {
+    return SAFE_RASTER_IMAGE_MIMES.has(clean) ? clean : 'application/octet-stream';
+  }
+  return SAFE_DOWNLOAD_MIMES.has(clean) ? clean : 'application/octet-stream';
+}
+
 function AttachmentPreview({
   attachmentId,
   attachmentName,
@@ -80,9 +110,10 @@ function AttachmentPreview({
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [attachError, setAttachError] = useState('');
+  const loadedUrlRef = useRef<string | null>(null);
 
   const loadAttachment = async () => {
-    if (loadedUrl || loading) return;
+    if (loadedUrlRef.current || loading) return;
     setLoading(true);
     setAttachError('');
     try {
@@ -116,10 +147,13 @@ function AttachmentPreview({
         bytes.byteOffset,
         bytes.byteOffset + bytes.byteLength
       ) as ArrayBuffer;
-      const blob = new Blob([bufferCopy], {
-        type: doc.mimeType || attachmentMime || 'application/octet-stream',
-      });
+      const safeMime = normalizeAttachmentMime(doc.mimeType || attachmentMime, isImage);
+      const blob = new Blob([bufferCopy], { type: safeMime });
+      if (loadedUrlRef.current) {
+        URL.revokeObjectURL(loadedUrlRef.current);
+      }
       const url = URL.createObjectURL(blob);
+      loadedUrlRef.current = url;
       setLoadedUrl(url);
     } catch {
       setAttachError('Unable to decrypt attachment.');
@@ -128,14 +162,20 @@ function AttachmentPreview({
     }
   };
 
+  const canPreviewImage =
+    isImage && SAFE_RASTER_IMAGE_MIMES.has((attachmentMime || '').split(';')[0].trim().toLowerCase());
+
   useEffect(() => {
-    if (isImage) {
+    if (canPreviewImage) {
       void loadAttachment();
     }
     return () => {
-      if (loadedUrl) URL.revokeObjectURL(loadedUrl);
+      if (loadedUrlRef.current) {
+        URL.revokeObjectURL(loadedUrlRef.current);
+        loadedUrlRef.current = null;
+      }
     };
-  }, [attachmentId, isImage, fileKeyB64, fileIvB64]);
+  }, [attachmentId, canPreviewImage, fileKeyB64, fileIvB64]);
 
   if (attachError) {
     return (
@@ -145,9 +185,9 @@ function AttachmentPreview({
     );
   }
 
-  if (isImage) {
+  if (canPreviewImage) {
     return loadedUrl ? (
-      <a href={loadedUrl} download={attachmentName || 'image.jpg'} className="block mt-2">
+      <a href={loadedUrl} download={attachmentName || 'image.png'} className="block mt-2">
         <img
           src={loadedUrl}
           alt={attachmentName || 'Shared image'}
@@ -161,29 +201,33 @@ function AttachmentPreview({
     );
   }
 
+  if (loadedUrl) {
+    return (
+      <a
+        href={loadedUrl}
+        download={attachmentName || 'attachment'}
+        className="mt-2 px-3 py-2 rounded-xl bg-black/25 hover:bg-black/40 border border-slate-700/80 inline-flex items-center gap-2 text-xs text-slate-200"
+      >
+        <FileText className="w-4 h-4 text-sky-400 shrink-0" />
+        <span className="truncate max-w-[180px]">{attachmentName || 'Encrypted file'}</span>
+        <span className="text-emerald-300 underline inline-flex items-center gap-1 ml-1">
+          <Download className="w-3.5 h-3.5" />
+          Save
+        </span>
+      </a>
+    );
+  }
+
   return (
     <button
       type="button"
-      onClick={async () => {
-        if (!loadedUrl) await loadAttachment();
-      }}
-      className="mt-2 px-3 py-2 rounded-xl bg-black/25 hover:bg-black/40 border border-slate-700/80 flex items-center gap-2 text-xs text-slate-200"
+      onClick={() => void loadAttachment()}
+      disabled={loading}
+      className="mt-2 px-3 py-2 rounded-xl bg-black/25 hover:bg-black/40 border border-slate-700/80 flex items-center gap-2 text-xs text-slate-200 disabled:opacity-60"
     >
       <FileText className="w-4 h-4 text-sky-400 shrink-0" />
       <span className="truncate max-w-[180px]">{attachmentName || 'Encrypted file'}</span>
-      {loadedUrl ? (
-        <a
-          href={loadedUrl}
-          download={attachmentName || 'attachment'}
-          className="text-emerald-300 underline flex items-center gap-1 ml-1"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <Download className="w-3.5 h-3.5" />
-          Save
-        </a>
-      ) : (
-        <Download className="w-3.5 h-3.5 text-slate-400" />
-      )}
+      <Download className="w-3.5 h-3.5 text-slate-400" />
     </button>
   );
 }

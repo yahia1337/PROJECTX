@@ -1196,6 +1196,7 @@ async function verifyFirebaseTokenString(rawToken: string): Promise<VerifiedFire
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken: token }),
+        signal: AbortSignal.timeout(6_000),
       }
     );
     if (!resp.ok) return null;
@@ -1215,6 +1216,11 @@ async function verifyFirebaseTokenString(rawToken: string): Promise<VerifiedFire
       const now = Date.now();
       for (const [k, v] of verifiedTokenCache) {
         if (v.expiresAt <= now) verifiedTokenCache.delete(k);
+      }
+      while (verifiedTokenCache.size >= 1000) {
+        const oldestKey = verifiedTokenCache.keys().next().value;
+        if (!oldestKey) break;
+        verifiedTokenCache.delete(oldestKey);
       }
     }
 
@@ -1242,6 +1248,7 @@ async function checkFirestoreDocExists(collection: string, docId: string, idToke
     const resp = await fetch(url, {
       method: 'GET',
       headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(5_000),
     });
     return resp.ok;
   } catch {
@@ -1260,19 +1267,34 @@ async function resolveServerUserRole(
     return await activeTestHooks.resolveRole(user);
   }
 
+  const now = Date.now();
   const cached = roleCache.get(user.uid);
-  if (cached && cached.expiresAt > Date.now()) {
+  if (cached && cached.expiresAt > now) {
     return cached.role;
   }
 
-  let resolved: 'admin' | 'teacher' | 'student' = 'student';
-  if (await checkFirestoreDocExists('admins', user.uid, rawToken)) {
-    resolved = 'admin';
-  } else if (await checkFirestoreDocExists('teachers', user.uid, rawToken)) {
-    resolved = 'teacher';
-  }
+  // Parallelize admin & teacher allowlist checks to halve uncached RBAC latency
+  const [isAdminDoc, isTeacherDoc] = await Promise.all([
+    checkFirestoreDocExists('admins', user.uid, rawToken),
+    checkFirestoreDocExists('teachers', user.uid, rawToken),
+  ]);
+  const resolved: 'admin' | 'teacher' | 'student' = isAdminDoc
+    ? 'admin'
+    : isTeacherDoc
+      ? 'teacher'
+      : 'student';
 
-  roleCache.set(user.uid, { role: resolved, expiresAt: Date.now() + 60_000 });
+  if (roleCache.size >= 1000) {
+    for (const [k, v] of roleCache) {
+      if (v.expiresAt <= now) roleCache.delete(k);
+    }
+    while (roleCache.size >= 1000) {
+      const oldestKey = roleCache.keys().next().value;
+      if (!oldestKey) break;
+      roleCache.delete(oldestKey);
+    }
+  }
+  roleCache.set(user.uid, { role: resolved, expiresAt: now + 60_000 });
   return resolved;
 }
 
@@ -1347,6 +1369,7 @@ const trialService = createTrialService({
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIREBASE_DATABASE_ID)}/documents/platformConfig/settings`;
       const resp = await fetch(url, {
         headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(5_000),
       });
       if (!resp.ok) return { proMonthlyUsd: 19, cohortMonthlyUsd: 49 };
       const json = (await resp.json()) as {
@@ -1486,6 +1509,7 @@ async function resolveServerTrialState(
     const resp = await fetch(url, {
       method: 'GET',
       headers: { Authorization: `Bearer ${rawToken}` },
+      signal: AbortSignal.timeout(5_000),
     });
 
     if (resp.status === 404) {
@@ -1548,6 +1572,16 @@ async function resolveServerTrialState(
         ? Math.max(0, Math.min(maxTtl, effectiveExpiresMs - serverNowMs))
         : maxTtl;
     if (expiryCap > 0) {
+      if (trialStateCache.size >= 1000) {
+        for (const [k, v] of trialStateCache) {
+          if (v.expiresAt <= serverNowMs) trialStateCache.delete(k);
+        }
+        while (trialStateCache.size >= 1000) {
+          const oldestKey = trialStateCache.keys().next().value;
+          if (!oldestKey) break;
+          trialStateCache.delete(oldestKey);
+        }
+      }
       trialStateCache.set(user.uid, { state: resolvedState, expiresAt: serverNowMs + expiryCap });
     }
     return resolvedState;
@@ -1582,6 +1616,16 @@ function recordUidSpeakingElapsed(uid: string, elapsedSec: number) {
   const today = getTodayDateString();
   const prev = uidDailySpeakingLedger.get(uid);
   const base = prev && prev.date === today ? prev.usedSeconds : 0;
+  if (uidDailySpeakingLedger.size >= 1000) {
+    for (const [k, v] of uidDailySpeakingLedger) {
+      if (v.date !== today) uidDailySpeakingLedger.delete(k);
+    }
+    while (uidDailySpeakingLedger.size >= 1500) {
+      const oldestKey = uidDailySpeakingLedger.keys().next().value;
+      if (!oldestKey) break;
+      uidDailySpeakingLedger.delete(oldestKey);
+    }
+  }
   uidDailySpeakingLedger.set(uid, {
     date: today,
     usedSeconds: Math.min(3600, base + Math.round(elapsedSec)),
@@ -1607,7 +1651,9 @@ async function fetchServerDailySpeakingLimitSeconds(): Promise<number> {
     if (FIREBASE_PROJECT_ID && FIREBASE_DATABASE_ID) {
       try {
         const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIREBASE_DATABASE_ID)}/documents/platformConfig/settings`;
-        const resp = await fetch(url);
+        const resp = await fetch(url, {
+          signal: AbortSignal.timeout(5_000),
+        });
         if (resp.ok) {
           const data = (await resp.json()) as {
             fields?: { dailySpeakingLimitMinutes?: { integerValue?: string; doubleValue?: number } };
@@ -6732,6 +6778,10 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    app.all('/api/*', (_req: Request, res: Response) => {
+      applyNoStoreHeaders(res);
+      res.status(404).json({ error: 'API endpoint not found.' });
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
@@ -6760,6 +6810,11 @@ async function startServer() {
       res.sendFile(buildMetaPath, { etag: false, lastModified: false });
     });
 
+    app.all('/api/*', (_req: Request, res: Response) => {
+      applyNoStoreHeaders(res);
+      res.status(404).json({ error: 'API endpoint not found.' });
+    });
+
     const aistudioAssetsPath = path.join(assetsDistPath, 'aistudio');
     app.use(
       express.static(distPath, {
@@ -6783,9 +6838,14 @@ async function startServer() {
       })
     );
 
-    // Never serve index.html (200 OK) for missing JS/CSS/chunk/asset URLs so stale tabs detect reloads cleanly
+    // Never serve index.html (200 OK) for missing JS/CSS/chunk/asset/API URLs so errors fail cleanly
     app.get('*', (req: Request, res: Response) => {
       const reqPath = (req.path || '/').split('?')[0];
+      if (reqPath.startsWith('/api/')) {
+        applyNoStoreHeaders(res);
+        res.status(404).json({ error: 'API endpoint not found.' });
+        return;
+      }
       if (reqPath.startsWith('/assets/') || STATIC_ASSET_EXT_RE.test(reqPath)) {
         applyNoStoreHeaders(res);
         res.status(404).type('text/plain').send('Asset not found');

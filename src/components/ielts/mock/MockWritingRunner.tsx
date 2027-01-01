@@ -130,7 +130,7 @@ export function MockWritingRunner({
         responseText: text,
       }),
     });
-    const data = (await res.json()) as IeltsWritingEvaluation & {
+    const data = (await res.json().catch(() => ({}))) as IeltsWritingEvaluation & {
       usage?: { model?: string; estimatedTokens?: number };
       error?: string;
     };

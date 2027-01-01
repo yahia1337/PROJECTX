@@ -137,6 +137,7 @@ async function fetchFsDoc(
     const resp = await fetch(firestoreDocUrl(projectId, dbId, docPath), {
       method: 'GET',
       headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(6_000),
     });
     if (!resp.ok) return null;
     const json = (await resp.json()) as { fields?: Record<string, unknown> };
@@ -171,6 +172,7 @@ async function commitFsDocCreate(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
+    signal: AbortSignal.timeout(8_000),
     body: JSON.stringify({
       writes: [
         {
@@ -215,6 +217,7 @@ async function commitFsDocPatch(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
+    signal: AbortSignal.timeout(8_000),
     body: JSON.stringify({
       writes: [
         {

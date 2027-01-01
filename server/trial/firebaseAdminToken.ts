@@ -88,6 +88,7 @@ export async function getServerFirestoreAccessToken(): Promise<string | null> {
     const resp = await fetch(tokenUri, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(6_000),
       body: body.toString(),
     });
     if (!resp.ok) return null;

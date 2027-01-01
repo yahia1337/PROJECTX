@@ -404,7 +404,7 @@ export function TeacherDashboard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: lTitle.trim(), category: lCategory, cefrLevel: lLevel }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not generate quiz.');
       setLQuiz(data.questions || []);
       if (data.usage) {

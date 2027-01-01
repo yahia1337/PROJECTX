@@ -223,7 +223,7 @@ export function PhonemePronunciationCoach({
           cefrLevel: profile?.cefrLevel || 'B2',
         }),
       });
-      const data = (await res.json()) as PronunciationAnalysisResult & {
+      const data = (await res.json().catch(() => ({}))) as PronunciationAnalysisResult & {
         usage?: { model?: string; estimatedTokens?: number };
         error?: string;
       };

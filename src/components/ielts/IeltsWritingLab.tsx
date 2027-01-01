@@ -147,7 +147,7 @@ export function IeltsWritingLab({
           responseText: essay,
         }),
       });
-      const data = (await res.json()) as IeltsWritingEvaluation & {
+      const data = (await res.json().catch(() => ({}))) as IeltsWritingEvaluation & {
         usage?: { model?: string; estimatedTokens?: number };
         error?: string;
       };

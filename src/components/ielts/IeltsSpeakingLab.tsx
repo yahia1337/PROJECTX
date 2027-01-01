@@ -362,7 +362,7 @@ export function IeltsSpeakingLab({
             method: 'POST',
             body: JSON.stringify({ audioBase64: base64, mimeType: blob.type || 'audio/webm' }),
           });
-          const data = (await res.json()) as { transcript?: string; error?: string };
+          const data = (await res.json().catch(() => ({}))) as { transcript?: string; error?: string };
           if (!res.ok) throw new Error(data.error || 'Transcription failed');
           if (user?.uid) {
             void logAiUsage('coach_transcribe', 'gemini-3.5-transcribe', 120);
@@ -463,7 +463,7 @@ export function IeltsSpeakingLab({
           history: nextTurns.slice(-10).map((t) => ({ role: t.role, text: t.text })),
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         examinerLine?: string;
         usage?: { model?: string; estimatedTokens?: number };
         error?: string;
@@ -680,7 +680,7 @@ export function IeltsSpeakingLab({
           turnMetrics,
         }),
       });
-      const data = (await res.json()) as IeltsSpeakingEvaluation & {
+      const data = (await res.json().catch(() => ({}))) as IeltsSpeakingEvaluation & {
         usage?: { model?: string; estimatedTokens?: number };
         error?: string;
       };

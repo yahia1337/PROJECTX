@@ -1042,6 +1042,9 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         setOrbState('listening');
         void logAiUsage('coach_live', 'gemini-4-live', 450);
 
+        if (timerRef.current !== null) {
+          window.clearInterval(timerRef.current);
+        }
         timerRef.current = window.setInterval(() => {
           const secs = Math.floor((Date.now() - sessionStartMsRef.current) / 1000);
           setElapsedSeconds(secs);

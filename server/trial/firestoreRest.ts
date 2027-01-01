@@ -144,6 +144,7 @@ export async function fetchUserSubscriptionDoc(
     const resp = await fetch(url, {
       method: 'GET',
       headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(6_000),
     });
     if (resp.status === 404) return { status: 'not_found' };
     if (!resp.ok) return { status: 'error' };
@@ -234,6 +235,7 @@ export async function commitUserSubscriptionPatch(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
+      signal: AbortSignal.timeout(8_000),
       body: JSON.stringify({ writes: [writeOp] }),
     });
 
@@ -276,6 +278,7 @@ export async function listUsersSubscriptionDocs(
     const resp = await fetch(url, {
       method: 'GET',
       headers: { Authorization: `Bearer ${adminIdToken}` },
+      signal: AbortSignal.timeout(10_000),
     });
     if (!resp.ok) return [];
     const data = (await resp.json()) as {
@@ -322,6 +325,7 @@ export async function persistTrialAuditDoc(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
+      signal: AbortSignal.timeout(5_000),
       body: JSON.stringify({ fields }),
     }).catch(() => null);
   } catch {
@@ -346,6 +350,7 @@ export async function persistTrialNotificationDoc(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
+      signal: AbortSignal.timeout(5_000),
       body: JSON.stringify({
         fields: {
           userId: { stringValue: record.userId.slice(0, 128) },

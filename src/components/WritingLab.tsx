@@ -106,7 +106,7 @@ export function WritingLab() {
           content: content.trim(),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not evaluate writing.');
       setReview(data);
       if (data.usage) {
