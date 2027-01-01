@@ -606,9 +606,18 @@ export function IeltsSpeakingLab({
           setErrorMsg('Daily live voice quota reached. Finish evaluation or continue in Guided Voice/Text mode.');
           stopAllAudioAndLive();
         },
-        onError: (msg) => {
-          setErrorMsg(msg);
+        onError: (msg, code) => {
+          const isRegionBlocked =
+            code === 'LOCATION_NOT_SUPPORTED' || /location is not supported/i.test(msg);
           stopAllAudioAndLive();
+          if (isRegionBlocked) {
+            setInteractionMode('guided');
+            setErrorMsg(
+              'Switched to Guided Voice mode — live streaming is unavailable in this server region. Tap the mic to record your answers or type below.'
+            );
+          } else {
+            setErrorMsg(msg);
+          }
         },
         onClosed: () => {
           setLiveStatus('idle');

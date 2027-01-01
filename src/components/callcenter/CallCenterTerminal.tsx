@@ -431,10 +431,12 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
       },
       onError: (msg, code) => {
         if (!activeCallActiveRef.current) return;
-        if (voiceModeRef.current !== 'live' || code === 'LOCATION_NOT_SUPPORTED') {
+        const isRegionBlocked =
+          code === 'LOCATION_NOT_SUPPORTED' || /location is not supported/i.test(msg);
+        if (voiceModeRef.current !== 'live' || isRegionBlocked) {
           fallbackToTtsMode(
             customer,
-            code === 'LOCATION_NOT_SUPPORTED'
+            isRegionBlocked
               ? 'Live voice streaming is unavailable in this region — switched smoothly to caller voice playback mode.'
               : `Live mic line switched to voice playback mode (${msg}).`
           );

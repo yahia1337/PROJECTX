@@ -166,8 +166,17 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [summary, setSummary] = useState<SessionSummary | null>(null);
+  const [voiceEngine, setVoiceEngine] = useState<'live' | 'turn_based'>('live');
+  const [tbRecording, setTbRecording] = useState(false);
+  const [tbBusy, setTbBusy] = useState(false);
 
   // Refs for fresh values inside gemini-live.ts WebSocket, Camera & Audio callbacks
+  const voiceEngineRef = useRef<'live' | 'turn_based'>('live');
+  const tbRecorderRef = useRef<MediaRecorder | null>(null);
+  const tbStreamRef = useRef<MediaStream | null>(null);
+  const tbChunksRef = useRef<Blob[]>([]);
+  const tbTtsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const tbTtsUrlRef = useRef<string | null>(null);
   const liveClientRef = useRef<GeminiLiveClient | null>(null);
   const cameraRef = useRef<LiveCameraEngine | null>(null);
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -287,8 +296,35 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     el.scrollTop = el.scrollHeight;
   }, [liveCoachText, liveStudentText, messages.length, subtitleExpanded]);
 
+  const stopTurnBasedResources = useCallback(() => {
+    if (tbRecorderRef.current && tbRecorderRef.current.state !== 'inactive') {
+      try {
+        tbRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    tbRecorderRef.current = null;
+    if (tbStreamRef.current) {
+      tbStreamRef.current.getTracks().forEach((t) => t.stop());
+      tbStreamRef.current = null;
+    }
+    tbChunksRef.current = [];
+    setTbRecording(false);
+    setTbBusy(false);
+    if (tbTtsAudioRef.current) {
+      tbTtsAudioRef.current.pause();
+      tbTtsAudioRef.current.src = '';
+    }
+    if (tbTtsUrlRef.current) {
+      URL.revokeObjectURL(tbTtsUrlRef.current);
+      tbTtsUrlRef.current = null;
+    }
+  }, []);
+
   const stopAllHardware = useCallback(() => {
     liveReadyRef.current = false;
+    stopTurnBasedResources();
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
@@ -316,7 +352,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     }
     setInputLevel(0);
     setOutputLevel(0);
-  }, []);
+  }, [stopTurnBasedResources]);
 
   useEffect(() => {
     return () => {
@@ -889,6 +925,8 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     isEndingRef.current = false;
     frozenElapsedRef.current = 0;
     liveReadyRef.current = false;
+    voiceEngineRef.current = 'live';
+    setVoiceEngine('live');
     sound.unlock();
     setMessages([]);
     messagesRef.current = [];
@@ -1138,18 +1176,25 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
           window.clearTimeout(connectTimeoutRef.current);
           connectTimeoutRef.current = null;
         }
-        if (!isEndingRef.current) {
-          sound.playError();
-          setError(message);
-          if (
-            code === 'LOCATION_NOT_SUPPORTED' ||
-            phaseRef.current === 'connecting' ||
-            !messagesRef.current.some((m) => m.role === 'user')
-          ) {
-            stopAllHardware();
-            setPhase('lobby');
-            setOrbState('idle');
-          }
+        if (isEndingRef.current) return;
+
+        const isRegionBlocked =
+          code === 'LOCATION_NOT_SUPPORTED' || /location is not supported/i.test(message);
+        if (isRegionBlocked && voiceEngineRef.current !== 'turn_based') {
+          const opening =
+            launchInterview.mode === 'interview'
+              ? getInterviewOpeningLine(launchInterview, cefrLevel, selectedCoach.name)
+              : selectedScenario.openingLine;
+          activateTurnBasedFallback(opening);
+          return;
+        }
+
+        sound.playError();
+        setError(message);
+        if (phaseRef.current === 'connecting' || !messagesRef.current.some((m) => m.role === 'user')) {
+          stopAllHardware();
+          setPhase('lobby');
+          setOrbState('idle');
         }
       },
       onClosed: () => {
@@ -1157,6 +1202,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
           window.clearTimeout(connectTimeoutRef.current);
           connectTimeoutRef.current = null;
         }
+        if (voiceEngineRef.current === 'turn_based') return;
         if (!isEndingRef.current && phaseRef.current === 'connecting') {
           stopAllHardware();
           setPhase('lobby');
@@ -1249,7 +1295,334 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     }
   };
 
+  const speakTurnBasedLine = useCallback(async (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    if (tbTtsAudioRef.current) {
+      tbTtsAudioRef.current.pause();
+      tbTtsAudioRef.current.src = '';
+    }
+    if (tbTtsUrlRef.current) {
+      URL.revokeObjectURL(tbTtsUrlRef.current);
+      tbTtsUrlRef.current = null;
+    }
+    try {
+      setOrbState('speaking');
+      const res = await authFetch('/api/coach/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: clean.slice(0, 750),
+          voice: coachRef.current.voice,
+          style: 'Spontaneous, warm, natural English coach with brief pauses and light fillers',
+        }),
+      });
+      if (!res.ok) throw new Error('TTS unavailable');
+      const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+      if (!data.audioBase64) throw new Error('No audio returned');
+      const binary = atob(data.audioBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: data.mimeType || 'audio/wav' }));
+      tbTtsUrlRef.current = url;
+      const el = tbTtsAudioRef.current ?? new Audio();
+      tbTtsAudioRef.current = el;
+      el.src = url;
+      el.onended = () => {
+        if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
+          setOrbState('listening');
+        }
+      };
+      el.onerror = () => {
+        if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
+          setOrbState('listening');
+        }
+      };
+      await el.play();
+    } catch {
+      if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
+        setOrbState('listening');
+      }
+    }
+  }, []);
+
+  const activateTurnBasedFallback = useCallback(
+    (openingText: string) => {
+      voiceEngineRef.current = 'turn_based';
+      phaseRef.current = 'live';
+      stopAllHardware();
+      setVoiceEngine('turn_based');
+      setError('');
+      setNotice(
+        "Turn-Based Voice Mode active (live streaming isn't supported in this server region). Tap Speak to record or Type below."
+      );
+      setShowTextBox(true);
+      setPhase('live');
+      setOrbState('connecting');
+      sessionStartMsRef.current = Date.now();
+      timerRef.current = window.setInterval(() => {
+        const secs = Math.floor((Date.now() - sessionStartMsRef.current) / 1000);
+        setElapsedSeconds(secs);
+        setRemainingSeconds(Math.max(0, secondsRemainingToday - secs));
+      }, 500);
+
+      void (async () => {
+        let freshLine = '';
+        try {
+          const openRes = await authFetch('/api/coach/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              coachName: coachRef.current.name,
+              coachPersona: coachRef.current.personaPrompt,
+              scenarioTitle: scenarioRef.current.title,
+              scenarioPrompt: scenarioRef.current.prompt,
+              cefrLevel: cefrRef.current,
+              userMessage:
+                'We are just starting a brand-new conversation — greet me spontaneously with a totally unique opening line and ask one unexpected question.',
+              messages: [],
+              ...(interviewConfigRef.current.mode === 'interview'
+                ? { interviewConfig: interviewConfigRef.current }
+                : {}),
+            }),
+          });
+          const openData = (await openRes.json().catch(() => ({}))) as { reply?: string };
+          if (openRes.ok && typeof openData.reply === 'string' && openData.reply.trim()) {
+            freshLine = openData.reply.trim();
+          }
+        } catch {
+          // fall back to passed line only if request fails
+        }
+        if (voiceEngineRef.current !== 'turn_based' || isEndingRef.current) return;
+        const safeOpening =
+          freshLine ||
+          openingText.trim() ||
+          `Hey there! I'm ${coachRef.current.name}... ready to jump in whenever you are.`;
+        const msg: CoachMessage = {
+          id: `tb_a_${Date.now()}`,
+          role: 'assistant',
+          text: safeOpening,
+        };
+        messagesRef.current = [msg];
+        setMessages([msg]);
+        lastTeacherTextRef.current = safeOpening;
+        setLiveCoachText(safeOpening);
+        void persistMessage('assistant', safeOpening);
+        void speakTurnBasedLine(safeOpening);
+      })();
+    },
+    [persistMessage, secondsRemainingToday, speakTurnBasedLine, stopAllHardware]
+  );
+
+  const sendTurnBasedUtterance = useCallback(
+    async (rawText: string) => {
+      const clean = rawText.trim();
+      if (!clean || tbBusy) return;
+      setTbBusy(true);
+      setError('');
+      if (tbTtsAudioRef.current) {
+        tbTtsAudioRef.current.pause();
+      }
+      const userMsg: CoachMessage = {
+        id: `tb_u_${Date.now()}`,
+        role: 'user',
+        text: clean,
+      };
+      const priorHistory = messagesRef.current.slice(-12).map((m) => ({
+        role: m.role,
+        text: m.text,
+      }));
+      messagesRef.current = [...messagesRef.current, userMsg];
+      setMessages(messagesRef.current);
+      setLiveStudentText(clean);
+      setLiveCoachText('');
+      setOrbState('connecting');
+      void persistMessage('user', clean);
+
+      try {
+        const res = await authFetch('/api/coach/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            coachName: coachRef.current.name,
+            coachPersona: coachRef.current.personaPrompt,
+            scenarioTitle: scenarioRef.current.title,
+            scenarioPrompt: scenarioRef.current.prompt,
+            cefrLevel: cefrRef.current,
+            userMessage: clean,
+            messages: priorHistory,
+            ...(interviewConfigRef.current.mode === 'interview'
+              ? { interviewConfig: interviewConfigRef.current }
+              : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          reply?: string;
+          corrections?: LiveCoachingTurnFeedback['corrections'];
+          vocabularySuggestions?: LiveCoachingTurnFeedback['vocabularySuggestions'];
+          pronunciationTip?: string;
+          grammarScore?: number;
+          fluencyNote?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.reply) {
+          throw new Error(data.error || 'Coach could not reply right now.');
+        }
+
+        const assistantMsg: CoachMessage = {
+          id: `tb_a_${Date.now()}`,
+          role: 'assistant',
+          text: data.reply,
+        };
+        messagesRef.current = [...messagesRef.current, assistantMsg];
+        setMessages(messagesRef.current);
+        lastTeacherTextRef.current = data.reply;
+        setLiveCoachText(data.reply);
+        void persistMessage('assistant', data.reply, {
+          grammarScore: data.grammarScore,
+          pronunciationTip: data.pronunciationTip,
+        });
+
+        const gScore = Math.max(0, Math.min(100, Number(data.grammarScore ?? 80)));
+        const xp = Math.max(5, Math.min(30, Math.round(gScore / 4)));
+        sessionXpRef.current += xp;
+        setSessionXp(sessionXpRef.current);
+        comboRef.current += 1;
+        setComboStreak(comboRef.current);
+        setLastXpPop(xp);
+        window.setTimeout(() => setLastXpPop(null), 1500);
+
+        const fb: LiveCoachingTurnFeedback = {
+          turnId: userMsg.id,
+          studentText: clean,
+          scores: {
+            pronunciation: gScore,
+            fluency: gScore,
+            grammar: gScore,
+            vocabulary: gScore,
+            comprehension: gScore,
+          },
+          corrections: Array.isArray(data.corrections) ? data.corrections : [],
+          vocabularySuggestions: Array.isArray(data.vocabularySuggestions)
+            ? data.vocabularySuggestions
+            : [],
+          pronunciationTip: data.pronunciationTip || '',
+          encouragement: data.fluencyNote || 'Nice turn — keep going!',
+          xpAwarded: xp,
+        };
+        feedbackRef.current = [fb, ...feedbackRef.current];
+        setFeedbackFeed([...feedbackRef.current]);
+        setSkillScores(fb.scores);
+        if (panelTab !== 'notes') {
+          setUnreadNotes((u) => u + 1);
+        }
+
+        void logAiUsage('coach_chat', 'gemini-3.5-flash-lite', 320);
+        void speakTurnBasedLine(data.reply);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to reach coach right now.');
+        setOrbState('listening');
+      } finally {
+        setTbBusy(false);
+      }
+    },
+    [panelTab, persistMessage, speakTurnBasedLine, tbBusy]
+  );
+
+  const toggleTurnBasedMic = useCallback(async () => {
+    if (tbBusy) return;
+    if (tbRecording) {
+      const rec = tbRecorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        rec.stop();
+      }
+      return;
+    }
+    try {
+      if (tbTtsAudioRef.current) {
+        tbTtsAudioRef.current.pause();
+      }
+      setError('');
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      tbStreamRef.current = stream;
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      tbRecorderRef.current = recorder;
+      tbChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) tbChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        setTbRecording(false);
+        const chunks = tbChunksRef.current;
+        tbChunksRef.current = [];
+        stream.getTracks().forEach((t) => t.stop());
+        tbStreamRef.current = null;
+        if (chunks.length === 0 || isEndingRef.current) return;
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        void (async () => {
+          setTbBusy(true);
+          setOrbState('connecting');
+          try {
+            const base64 = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onloadend = () => {
+                const resStr = String(reader.result || '');
+                const idx = resStr.indexOf(',');
+                resolve(idx >= 0 ? resStr.slice(idx + 1) : resStr);
+              };
+              reader.onerror = () => reject(new Error('Could not read recorded audio.'));
+              reader.readAsDataURL(blob);
+            });
+            const tRes = await authFetch('/api/coach/transcribe', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                audioBase64: base64,
+                mimeType: (blob.type || 'audio/webm').split(';')[0],
+              }),
+            });
+            const tData = (await tRes.json().catch(() => ({}))) as {
+              transcript?: string;
+              error?: string;
+            };
+            if (!tRes.ok) {
+              throw new Error(tData.error || 'Could not transcribe audio.');
+            }
+            const spoken = String(tData.transcript || '').trim();
+            if (!spoken) {
+              setNotice("Didn't catch any speech — try tapping Speak again or type below.");
+              setTbBusy(false);
+              setOrbState('listening');
+              return;
+            }
+            setTbBusy(false);
+            void sendTurnBasedUtterance(spoken);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Voice transcription failed.');
+            setTbBusy(false);
+            setOrbState('listening');
+          }
+        })();
+      };
+      recorder.start();
+      setTbRecording(true);
+      setOrbState('listening');
+      sound.playMicToggle(true);
+    } catch {
+      setError('Microphone permission denied. Please allow mic access or use Type mode below.');
+    }
+  }, [sendTurnBasedUtterance, tbBusy, tbRecording]);
+
   const toggleMute = () => {
+    if (voiceEngineRef.current === 'turn_based') {
+      void toggleTurnBasedMic();
+      return;
+    }
     const next = !muted;
     mutedRef.current = next;
     setMuted(next);
@@ -1259,6 +1632,15 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   };
 
   const handleManualInterrupt = useCallback(() => {
+    if (voiceEngineRef.current === 'turn_based') {
+      if (tbTtsAudioRef.current) {
+        tbTtsAudioRef.current.pause();
+      }
+      setOrbState('listening');
+      setNotice('Coach paused — tap Speak or type your reply!');
+      window.setTimeout(() => setNotice(''), 1400);
+      return;
+    }
     audioRef.current?.interruptPlayback();
     setOrbState(mutedRef.current ? 'muted' : 'interrupted');
     setNotice('Teacher paused — go ahead and speak!');
@@ -1298,7 +1680,13 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   const handleTextNudgeSubmit = (e: FormEvent) => {
     e.preventDefault();
     const clean = textDraft.trim();
-    if (!clean || !liveClientRef.current?.isReady()) return;
+    if (!clean) return;
+    if (voiceEngineRef.current === 'turn_based') {
+      setTextDraft('');
+      void sendTurnBasedUtterance(clean);
+      return;
+    }
+    if (!liveClientRef.current?.isReady()) return;
     audioRef.current?.interruptPlayback();
     checkAndHandleRoleplayIntent(clean);
     liveClientRef.current.sendText(clean);
@@ -1308,6 +1696,8 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   const resetToLobby = () => {
     stopAllHardware();
     revokeAllCapturedAudio();
+    voiceEngineRef.current = 'live';
+    setVoiceEngine('live');
     setPhase('lobby');
     setOrbState('idle');
     setSummary(null);
@@ -2380,15 +2770,28 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
             <div className="grid grid-cols-4 gap-1.5 sm:contents">
               <button
                 onClick={toggleMute}
-                disabled={phase === 'connecting'}
-                className={`fluentra-tap flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1.5 sm:px-5 py-2 sm:py-2.5 min-h-[52px] sm:min-h-[44px] rounded-xl text-[10px] sm:text-sm font-semibold border ${
-                  muted
-                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
-                    : 'bg-[#121a3a] border-slate-700 text-white hover:border-violet-400'
+                disabled={phase === 'connecting' || (voiceEngine === 'turn_based' && tbBusy)}
+                className={`fluentra-tap flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1.5 sm:px-5 py-2 sm:py-2.5 min-h-[52px] sm:min-h-[44px] rounded-xl text-[10px] sm:text-sm font-semibold border disabled:opacity-50 ${
+                  voiceEngine === 'turn_based' && tbRecording
+                    ? 'bg-rose-600/25 border-rose-400/70 text-rose-100 animate-pulse'
+                    : muted
+                      ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                      : 'bg-[#121a3a] border-slate-700 text-white hover:border-violet-400'
                 }`}
               >
-                {muted ? <MicOff className="w-4 h-4 shrink-0" /> : <Mic className="w-4 h-4 shrink-0" />}
-                <span className="truncate">{muted ? 'Unmute' : 'Mic'}</span>
+                {voiceEngine === 'turn_based' ? (
+                  <>
+                    <Mic className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {tbBusy ? 'Thinking…' : tbRecording ? 'Send Voice' : 'Speak'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    {muted ? <MicOff className="w-4 h-4 shrink-0" /> : <Mic className="w-4 h-4 shrink-0" />}
+                    <span className="truncate">{muted ? 'Unmute' : 'Mic'}</span>
+                  </>
+                )}
               </button>
 
               <button
@@ -2732,15 +3135,26 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
               <button
                 type="button"
                 onClick={toggleMute}
-                disabled={phase === 'connecting'}
-                className={`min-h-[42px] rounded-xl text-xs font-semibold border flex items-center justify-center gap-1 ${
-                  muted
-                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
-                    : 'bg-[#121a3a] border-slate-700 text-white'
+                disabled={phase === 'connecting' || (voiceEngine === 'turn_based' && tbBusy)}
+                className={`min-h-[42px] rounded-xl text-xs font-semibold border flex items-center justify-center gap-1 disabled:opacity-50 ${
+                  voiceEngine === 'turn_based' && tbRecording
+                    ? 'bg-rose-600/25 border-rose-400/70 text-rose-100 animate-pulse'
+                    : muted
+                      ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                      : 'bg-[#121a3a] border-slate-700 text-white'
                 }`}
               >
-                {muted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                <span>{muted ? 'Unmute' : 'Mute'}</span>
+                {voiceEngine === 'turn_based' ? (
+                  <>
+                    <Mic className="w-3.5 h-3.5" />
+                    <span>{tbBusy ? 'Wait…' : tbRecording ? 'Send' : 'Speak'}</span>
+                  </>
+                ) : (
+                  <>
+                    {muted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                    <span>{muted ? 'Unmute' : 'Mute'}</span>
+                  </>
+                )}
               </button>
               <button
                 type="button"

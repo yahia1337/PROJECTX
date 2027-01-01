@@ -10,6 +10,7 @@ import {
   type ProblemCategory,
 } from '../src/lib/callCenterEngine.ts';
 import type { CefrLevel } from '../src/types/fluentra.ts';
+import { buildInfiniteNoveltyDirective, recordAskedLine } from './antiRepetition.ts';
 
 export interface CallCenterAuthenticatedRequest extends Request {
   authUser?: {
@@ -283,6 +284,41 @@ export function registerCallCenterRoutes(
         recentProblems: shift.recentProblemCategories,
       });
 
+      // Synthesize a 100% unique, never-repeated opening line for this caller
+      const openScope = `${uid}:call_center_open`;
+      try {
+        const openNovelty = buildInfiniteNoveltyDirective(openScope, 'call_center');
+        const openInteraction = await withTimeout(
+          cfg.aiClient.interactions.create({
+            model: cfg.assertAllowedModel('gemini-3.5-flash-lite'),
+            input: `You are ${customer.name} (${customer.archetypeLabel}, feeling ${customer.emotionalLabel}, CEFR ${customer.difficulty}).\nProblem: ${customer.problemCategoryLabel} — ${customer.situationSummary}\nWrite a brand-new, unscripted 1–2 sentence telephone opening line with a natural filler ("uh...", "look...", "wait—") and brief pause ("...").`,
+            system_instruction: `Never sound like an AI or read a template.\n\n${openNovelty}`,
+            store: false,
+            generation_config: { thinking_level: 'minimal' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: { openingLine: { type: 'string' } },
+                required: ['openingLine'],
+              },
+            },
+          }),
+          5_000,
+          'Call center fresh opening'
+        );
+        const parsedOpen = JSON.parse(readInteractionText(openInteraction)) as {
+          openingLine?: string;
+        };
+        if (typeof parsedOpen.openingLine === 'string' && parsedOpen.openingLine.trim().length > 8) {
+          customer.openingLine = parsedOpen.openingLine.trim().slice(0, 320);
+        }
+      } catch {
+        // Keep generated template opening if quick freshness generation times out
+      }
+      recordAskedLine(openScope, customer.openingLine);
+
       const callId = `ccc_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
       const callRecord: CallCenterCallRecord = {
         id: callId,
@@ -361,7 +397,15 @@ export function registerCallCenterRoutes(
       });
 
       const customer = call.customer;
-      const systemInstruction = buildCallCenterSystemPrompt(customer);
+      const priorCallerLines = call.transcript
+        .filter((t) => t.role === 'customer')
+        .map((t) => t.text);
+      const callNovelty = buildInfiniteNoveltyDirective(
+        `${uid}:call_center_turn`,
+        'call_center',
+        priorCallerLines
+      );
+      const systemInstruction = `${buildCallCenterSystemPrompt(customer)}\n\n${callNovelty}`;
 
       const transcriptText = call.transcript
         .map((t) => `${t.speaker || (t.role === 'customer' ? customer.name : 'Agent')}: ${t.text}`)
@@ -426,6 +470,7 @@ export function registerCallCenterRoutes(
           }
         }
 
+        recordAskedLine(`${uid}:call_center_turn`, customerReply);
         call.transcript.push({
           role: 'customer',
           speaker: speakerName,
