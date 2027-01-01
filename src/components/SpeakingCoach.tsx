@@ -37,7 +37,7 @@ import { safeExternalUrl } from '../lib/sanitize';
 import { GeminiLiveClient, LiveCameraEngine } from '../lib/gemini-live';
 import { categoryService } from '../lib/categoryService';
 import { computeAdaptiveSnapshot } from '../lib/adaptiveEngine';
-import { LiveAudioEngine, type TurnAudioCapture } from '../lib/liveAudio';
+import { LiveAudioEngine, PcmStreamPlayer, type TurnAudioCapture } from '../lib/liveAudio';
 import { sound } from '../lib/sound';
 import {
   AI_COACHES,
@@ -177,6 +177,9 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   const tbChunksRef = useRef<Blob[]>([]);
   const tbTtsAudioRef = useRef<HTMLAudioElement | null>(null);
   const tbTtsUrlRef = useRef<string | null>(null);
+  const tbBusyRef = useRef<boolean>(false);
+  const pcmPlayerRef = useRef<PcmStreamPlayer | null>(null);
+  const tbSpeakTokenRef = useRef<number>(0);
   const liveClientRef = useRef<GeminiLiveClient | null>(null);
   const cameraRef = useRef<LiveCameraEngine | null>(null);
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -184,6 +187,12 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   const timerRef = useRef<number | null>(null);
   const connectTimeoutRef = useRef<number | null>(null);
   const interruptedResetRef = useRef<number | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const speakingHoldTimerRef = useRef<number | null>(null);
+  const reconnectAttemptsRef = useRef<number>(0);
+  const isReconnectingRef = useRef<boolean>(false);
+  const lastInputMeterMsRef = useRef<number>(0);
+  const lastOutputMeterMsRef = useRef<number>(0);
   const sessionIdRef = useRef<string | null>(null);
   const sessionStartMsRef = useRef<number>(0);
   const messagesRef = useRef<CoachMessage[]>([]);
@@ -297,6 +306,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   }, [liveCoachText, liveStudentText, messages.length, subtitleExpanded]);
 
   const stopTurnBasedResources = useCallback(() => {
+    tbSpeakTokenRef.current += 1;
     if (tbRecorderRef.current && tbRecorderRef.current.state !== 'inactive') {
       try {
         tbRecorderRef.current.stop();
@@ -310,8 +320,17 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       tbStreamRef.current = null;
     }
     tbChunksRef.current = [];
+    tbBusyRef.current = false;
     setTbRecording(false);
     setTbBusy(false);
+    pcmPlayerRef.current?.stop();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
     if (tbTtsAudioRef.current) {
       tbTtsAudioRef.current.pause();
       tbTtsAudioRef.current.src = '';
@@ -324,6 +343,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
 
   const stopAllHardware = useCallback(() => {
     liveReadyRef.current = false;
+    isReconnectingRef.current = false;
     stopTurnBasedResources();
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
@@ -332,6 +352,14 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     if (connectTimeoutRef.current !== null) {
       window.clearTimeout(connectTimeoutRef.current);
       connectTimeoutRef.current = null;
+    }
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (speakingHoldTimerRef.current !== null) {
+      window.clearTimeout(speakingHoldTimerRef.current);
+      speakingHoldTimerRef.current = null;
     }
     if (interruptedResetRef.current !== null) {
       window.clearTimeout(interruptedResetRef.current);
@@ -357,6 +385,8 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   useEffect(() => {
     return () => {
       stopAllHardware();
+      pcmPlayerRef.current?.dispose();
+      pcmPlayerRef.current = null;
       revokeAllCapturedAudio();
     };
   }, [stopAllHardware, revokeAllCapturedAudio]);
@@ -907,6 +937,400 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     [applyInterviewModeTransition]
   );
 
+  const buildLiveResumeContext = useCallback((): string => {
+    const recent = messagesRef.current.slice(-6);
+    if (recent.length === 0) return '';
+    return recent
+      .map((m) => `${m.role === 'user' ? 'Student' : coachRef.current.name}: ${m.text}`)
+      .join('\n')
+      .slice(0, 1200);
+  }, []);
+
+  const openLiveConnectionRef = useRef<
+    (
+      audio: LiveAudioEngine,
+      launchInterview: InterviewConfigPayload,
+      opts?: { isResume?: boolean; resumeContext?: string }
+    ) => void
+  >(() => {});
+
+  const activateTurnBasedFallbackRef = useRef<
+    (
+      openingText: string,
+      opts?: { preserveHistory?: boolean; skipOpening?: boolean; reasonNotice?: string }
+    ) => void
+  >(() => {});
+
+  const attemptSeamlessLiveReconnect = useCallback(
+    (reason: string) => {
+      if (isEndingRef.current || voiceEngineRef.current === 'turn_based') return;
+      if (isReconnectingRef.current) return;
+
+      const audio = audioRef.current;
+      if (!audio || !audio.isRunning()) {
+        activateTurnBasedFallbackRef.current('', {
+          preserveHistory: true,
+          skipOpening: true,
+          reasonNotice:
+            'Audio line interrupted — switched to Turn-Based Voice Mode so you can continue smoothly.',
+        });
+        return;
+      }
+
+      if (reconnectAttemptsRef.current >= 2) {
+        activateTurnBasedFallbackRef.current('', {
+          preserveHistory: true,
+          skipOpening: true,
+          reasonNotice:
+            'Switched to Turn-Based Voice Mode so you can keep talking without interruptions.',
+        });
+        return;
+      }
+
+      reconnectAttemptsRef.current += 1;
+      isReconnectingRef.current = true;
+      liveReadyRef.current = false;
+
+      if (connectTimeoutRef.current !== null) {
+        window.clearTimeout(connectTimeoutRef.current);
+        connectTimeoutRef.current = null;
+      }
+      if (liveClientRef.current) {
+        liveClientRef.current.end();
+        liveClientRef.current = null;
+      }
+
+      setError('');
+      setNotice(reason || `Reconnecting ${coachRef.current.name}...`);
+      setOrbState('connecting');
+
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+      }
+      reconnectTimerRef.current = window.setTimeout(() => {
+        reconnectTimerRef.current = null;
+        if (isEndingRef.current || voiceEngineRef.current === 'turn_based') return;
+        const activeAudio = audioRef.current;
+        if (!activeAudio || !activeAudio.isRunning()) return;
+        openLiveConnectionRef.current(activeAudio, interviewConfigRef.current, {
+          isResume: true,
+          resumeContext: buildLiveResumeContext(),
+        });
+      }, 350);
+    },
+    [buildLiveResumeContext]
+  );
+
+  const openLiveConnection = useCallback(
+    (
+      audio: LiveAudioEngine,
+      launchInterview: InterviewConfigPayload,
+      opts?: { isResume?: boolean; resumeContext?: string }
+    ) => {
+      const isResume = Boolean(opts?.isResume);
+      if (connectTimeoutRef.current !== null) {
+        window.clearTimeout(connectTimeoutRef.current);
+        connectTimeoutRef.current = null;
+      }
+      if (liveClientRef.current) {
+        liveClientRef.current.end();
+        liveClientRef.current = null;
+      }
+
+      const client = new GeminiLiveClient({
+        onReady: () => {
+          if (connectTimeoutRef.current !== null) {
+            window.clearTimeout(connectTimeoutRef.current);
+            connectTimeoutRef.current = null;
+          }
+          liveReadyRef.current = true;
+          isReconnectingRef.current = false;
+          if (!isResume) {
+            reconnectAttemptsRef.current = 0;
+            sound.playMicToggle(true);
+            sessionStartMsRef.current = Date.now();
+            void logAiUsage('coach_live', 'gemini-4-live', 450);
+          } else {
+            if (!sessionStartMsRef.current) {
+              sessionStartMsRef.current = Date.now();
+            }
+            setNotice('');
+          }
+          setError('');
+          setPhase('live');
+          setOrbState(mutedRef.current ? 'muted' : 'listening');
+
+          if (timerRef.current !== null) {
+            window.clearInterval(timerRef.current);
+          }
+          timerRef.current = window.setInterval(() => {
+            const secs = Math.floor((Date.now() - sessionStartMsRef.current) / 1000);
+            setElapsedSeconds(secs);
+            setRemainingSeconds(Math.max(0, secondsRemainingToday - secs));
+          }, 500);
+        },
+        onAudio: (base64) => {
+          audio.enqueuePcm24kBase64(base64);
+        },
+        onInputTranscript: (text) => {
+          setLiveStudentText(text);
+        },
+        onOutputTranscript: (text) => {
+          setLiveCoachText(text);
+        },
+        onInterrupted: (partial) => {
+          audio.interruptPlayback();
+          if (speakingHoldTimerRef.current !== null) {
+            window.clearTimeout(speakingHoldTimerRef.current);
+            speakingHoldTimerRef.current = null;
+          }
+          setOrbState('interrupted');
+          if (partial) {
+            const interruptedMsg: CoachMessage = {
+              id: `a_int_${Date.now()}`,
+              role: 'assistant',
+              text: partial,
+              interrupted: true,
+            };
+            messagesRef.current = [...messagesRef.current, interruptedMsg];
+            setMessages(messagesRef.current);
+            lastTeacherTextRef.current = partial;
+          }
+          setLiveCoachText('');
+          if (interruptedResetRef.current !== null) {
+            window.clearTimeout(interruptedResetRef.current);
+          }
+          interruptedResetRef.current = window.setTimeout(() => {
+            setOrbState(mutedRef.current ? 'muted' : 'listening');
+          }, 900);
+        },
+        onTurnComplete: (studentFinal, teacherFinal) => {
+          reconnectAttemptsRef.current = 0;
+          const turnCapture = audioRef.current?.flushTurnAudioCapture();
+          const hasAudioTurn = Boolean(turnCapture?.audioWavBase64);
+          let studentAudioUrl: string | undefined;
+          if (turnCapture?.audioWavBase64) {
+            try {
+              studentAudioUrl = wavBase64ToObjectUrl(turnCapture.audioWavBase64, 'audio/wav');
+              createdAudioUrlsRef.current.push(studentAudioUrl);
+            } catch {
+              studentAudioUrl = undefined;
+            }
+          }
+          const teacherBefore = lastTeacherTextRef.current;
+          const additions: CoachMessage[] = [];
+          let studentMsgId = '';
+          if (studentFinal || hasAudioTurn) {
+            studentMsgId = `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            additions.push({
+              id: studentMsgId,
+              role: 'user',
+              text: studentFinal,
+              ...(studentAudioUrl ? { studentAudioUrl } : {}),
+            });
+            if (studentFinal) {
+              void persistMessage('user', studentFinal);
+            }
+          }
+          if (teacherFinal) {
+            const teacherMsgId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            additions.push({ id: teacherMsgId, role: 'assistant', text: teacherFinal });
+            lastTeacherTextRef.current = teacherFinal;
+            void persistMessage('assistant', teacherFinal);
+          }
+
+          const recentBefore = messagesRef.current
+            .slice(-6)
+            .map((m) => ({ role: m.role, text: m.text }));
+
+          if (additions.length > 0) {
+            messagesRef.current = [...messagesRef.current, ...additions];
+            setMessages(messagesRef.current);
+          }
+          setLiveStudentText('');
+          setLiveCoachText('');
+
+          if (studentMsgId) {
+            if (studentFinal) {
+              checkAndHandleRoleplayIntent(studentFinal);
+            }
+            void analyzeStudentTurn(
+              studentFinal,
+              teacherBefore,
+              studentMsgId,
+              recentBefore,
+              turnCapture,
+              studentAudioUrl
+            );
+          }
+        },
+        onLevelUpdated: (level) => {
+          setNotice(`Adapted live pace & vocabulary to CEFR ${level}.`);
+          window.setTimeout(() => setNotice(''), 3000);
+        },
+        onStyleUpdated: (style) => {
+          const found = COACHING_STYLES.find((s) => s.id === style);
+          setNotice(`Conversation feel switched to ${found?.label ?? style}.`);
+          window.setTimeout(() => setNotice(''), 3000);
+        },
+        onCameraModeUpdated: (enabled) => {
+          setNotice(
+            enabled
+              ? `${coachRef.current.name} can now see your live camera feed for multimodal coaching.`
+              : 'Camera vision turned off — continuing in voice mode.'
+          );
+          window.setTimeout(() => setNotice(''), 3200);
+        },
+        onInterviewModeUpdated: (cfg) => {
+          interviewConfigRef.current = cfg;
+          setInterviewConfig(cfg);
+        },
+        onReconnectNeeded: () => {
+          reconnectAttemptsRef.current = 0;
+          attemptSeamlessLiveReconnect(`Refreshing ${coachRef.current.name}'s live voice link...`);
+        },
+        onLimitWarning: (rem) => {
+          setNotice(
+            rem >= 100
+              ? '2 minutes left today — wrap up your thought naturally!'
+              : '30 seconds left in today’s session.'
+          );
+        },
+        onLimitReached: () => {
+          void finalizeAndSummarize(
+            `Great session! You completed your ${limitMinutes}-minute daily speaking limit.`
+          );
+        },
+        onError: (message, code) => {
+          if (connectTimeoutRef.current !== null) {
+            window.clearTimeout(connectTimeoutRef.current);
+            connectTimeoutRef.current = null;
+          }
+          if (isEndingRef.current || voiceEngineRef.current === 'turn_based') return;
+
+          const isRegionBlocked =
+            code === 'LOCATION_NOT_SUPPORTED' || /location is not supported/i.test(message);
+          if (isRegionBlocked) {
+            const hasHistory = messagesRef.current.length > 0;
+            const opening =
+              launchInterview.mode === 'interview'
+                ? getInterviewOpeningLine(launchInterview, cefrRef.current, coachRef.current.name)
+                : scenarioRef.current.openingLine;
+            activateTurnBasedFallbackRef.current(opening, {
+              preserveHistory: hasHistory,
+              skipOpening: hasHistory,
+            });
+            return;
+          }
+
+          if (phaseRef.current === 'connecting' && !isResume && messagesRef.current.length === 0) {
+            sound.playError();
+            setError(message);
+            stopAllHardware();
+            setPhase('lobby');
+            setOrbState('idle');
+            return;
+          }
+
+          isReconnectingRef.current = false;
+          attemptSeamlessLiveReconnect(`Reconnecting ${coachRef.current.name}...`);
+        },
+        onClosed: () => {
+          if (connectTimeoutRef.current !== null) {
+            window.clearTimeout(connectTimeoutRef.current);
+            connectTimeoutRef.current = null;
+          }
+          if (
+            isEndingRef.current ||
+            voiceEngineRef.current === 'turn_based' ||
+            isReconnectingRef.current
+          ) {
+            return;
+          }
+
+          if (phaseRef.current === 'connecting' && !isResume && messagesRef.current.length === 0) {
+            stopAllHardware();
+            setPhase('lobby');
+            setOrbState('idle');
+            setError(
+              (prev) =>
+                prev ||
+                `Live connection to ${coachRef.current.name} closed before starting. Please check your connection and try again.`
+            );
+            return;
+          }
+
+          attemptSeamlessLiveReconnect(`Reconnecting ${coachRef.current.name}...`);
+        },
+      });
+      liveClientRef.current = client;
+
+      connectTimeoutRef.current = window.setTimeout(() => {
+        if (!liveReadyRef.current && !isEndingRef.current && voiceEngineRef.current === 'live') {
+          isReconnectingRef.current = false;
+          if (!isResume && messagesRef.current.length === 0) {
+            sound.playError();
+            stopAllHardware();
+            setPhase('lobby');
+            setOrbState('idle');
+            setError(
+              `Could not reach ${coachRef.current.name} on the live voice server. Please check your connection and try again.`
+            );
+          } else {
+            attemptSeamlessLiveReconnect(`Reconnecting ${coachRef.current.name}...`);
+          }
+        }
+      }, 15000);
+
+      const isInterviewLaunch = launchInterview.mode === 'interview';
+      client.connect({
+        coachName: coachRef.current.name,
+        coachPersona: coachRef.current.personaPrompt,
+        voice: coachRef.current.voice,
+        scenarioTitle: isInterviewLaunch
+          ? getInterviewModeDisplayTitle(launchInterview)
+          : scenarioRef.current.title,
+        scenarioPrompt: isInterviewLaunch
+          ? launchInterview.phase === 'customer_scenario'
+            ? getCustomerScenarioById(launchInterview.activeScenarioId).summary
+            : 'Realistic international customer service job interview conducted by an HR recruiter.'
+          : scenarioRef.current.prompt,
+        missionGoal: isInterviewLaunch
+          ? launchInterview.phase === 'customer_scenario'
+            ? getCustomerScenarioById(launchInterview.activeScenarioId).deescalationGoal
+            : 'Answer interview questions clearly, calmly, and professionally using natural American English.'
+          : scenarioRef.current.missionGoal,
+        openingLine: isInterviewLaunch
+          ? getInterviewOpeningLine(launchInterview, cefrRef.current, coachRef.current.name)
+          : scenarioRef.current.openingLine,
+        cefrLevel: cefrRef.current,
+        coachingStyle: styleRef.current,
+        adaptiveFocusHint: adaptiveHintRef.current || undefined,
+        studentName: profile?.displayName?.split(' ')[0] || '',
+        remainingSeconds: secondsRemainingToday,
+        maxLimitSeconds: limitSeconds,
+        cameraEnabled: Boolean(cameraRef.current?.isActive()),
+        isResume,
+        resumeContext: opts?.resumeContext,
+        ...(isInterviewLaunch ? { interviewConfig: launchInterview } : {}),
+      });
+    },
+    [
+      analyzeStudentTurn,
+      attemptSeamlessLiveReconnect,
+      checkAndHandleRoleplayIntent,
+      finalizeAndSummarize,
+      limitMinutes,
+      limitSeconds,
+      persistMessage,
+      profile?.displayName,
+      secondsRemainingToday,
+      stopAllHardware,
+    ]
+  );
+
+  openLiveConnectionRef.current = openLiveConnection;
+
   const startLiveSession = async (overrideInterview?: InterviewConfigPayload) => {
     setError('');
     setNotice('');
@@ -923,11 +1347,14 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     }
 
     isEndingRef.current = false;
+    isReconnectingRef.current = false;
+    reconnectAttemptsRef.current = 0;
     frozenElapsedRef.current = 0;
     liveReadyRef.current = false;
     voiceEngineRef.current = 'live';
     setVoiceEngine('live');
     sound.unlock();
+    unlockTurnBasedPlayback();
     setMessages([]);
     messagesRef.current = [];
     feedbackRef.current = [];
@@ -1002,16 +1429,45 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         liveClientRef.current?.sendAudioPcm(base64);
       },
       onInputLevel: (lvl) => {
-        setInputLevel(lvl);
+        const now = performance.now();
+        if (lvl === 0 || now - lastInputMeterMsRef.current >= 60) {
+          lastInputMeterMsRef.current = now;
+          setInputLevel(lvl);
+        }
       },
       onOutputLevel: (lvl) => {
-        setOutputLevel(lvl);
-        if (lvl > 0.035) {
+        const now = performance.now();
+        if (lvl === 0 || now - lastOutputMeterMsRef.current >= 60) {
+          lastOutputMeterMsRef.current = now;
+          setOutputLevel(lvl);
+        }
+        const activePlayback = audio.hasActivePlayback();
+        if (lvl > 0.032 || activePlayback) {
+          if (speakingHoldTimerRef.current !== null) {
+            window.clearTimeout(speakingHoldTimerRef.current);
+            speakingHoldTimerRef.current = null;
+          }
           setOrbState('speaking');
         } else if (mutedRef.current) {
+          if (speakingHoldTimerRef.current !== null) {
+            window.clearTimeout(speakingHoldTimerRef.current);
+            speakingHoldTimerRef.current = null;
+          }
           setOrbState('muted');
-        } else {
-          setOrbState((cur) => (cur === 'interrupted' ? cur : 'listening'));
+        } else if (speakingHoldTimerRef.current === null) {
+          speakingHoldTimerRef.current = window.setTimeout(() => {
+            speakingHoldTimerRef.current = null;
+            if (isEndingRef.current || voiceEngineRef.current !== 'live') return;
+            if (!audio.hasActivePlayback()) {
+              setOrbState((cur) =>
+                cur === 'interrupted' || cur === 'connecting'
+                  ? cur
+                  : mutedRef.current
+                    ? 'muted'
+                    : 'listening'
+              );
+            }
+          }, 220);
         }
       },
     });
@@ -1029,236 +1485,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     }
 
     // 2. Open bidirectional Gemini Live WebSocket via Core AI Integration (gemini-live.ts)
-    const client = new GeminiLiveClient({
-      onReady: () => {
-        if (connectTimeoutRef.current !== null) {
-          window.clearTimeout(connectTimeoutRef.current);
-          connectTimeoutRef.current = null;
-        }
-        liveReadyRef.current = true;
-        sound.playMicToggle(true);
-        sessionStartMsRef.current = Date.now();
-        setPhase('live');
-        setOrbState('listening');
-        void logAiUsage('coach_live', 'gemini-4-live', 450);
-
-        if (timerRef.current !== null) {
-          window.clearInterval(timerRef.current);
-        }
-        timerRef.current = window.setInterval(() => {
-          const secs = Math.floor((Date.now() - sessionStartMsRef.current) / 1000);
-          setElapsedSeconds(secs);
-          setRemainingSeconds(Math.max(0, secondsRemainingToday - secs));
-        }, 500);
-      },
-      onAudio: (base64) => {
-        audio.enqueuePcm24kBase64(base64);
-      },
-      onInputTranscript: (text) => {
-        setLiveStudentText(text);
-      },
-      onOutputTranscript: (text) => {
-        setLiveCoachText(text);
-      },
-      onInterrupted: (partial) => {
-        audio.interruptPlayback();
-        setOrbState('interrupted');
-        if (partial) {
-          const interruptedMsg: CoachMessage = {
-            id: `a_int_${Date.now()}`,
-            role: 'assistant',
-            text: partial,
-            interrupted: true,
-          };
-          messagesRef.current = [...messagesRef.current, interruptedMsg];
-          setMessages(messagesRef.current);
-          lastTeacherTextRef.current = partial;
-        }
-        setLiveCoachText('');
-        if (interruptedResetRef.current !== null) {
-          window.clearTimeout(interruptedResetRef.current);
-        }
-        interruptedResetRef.current = window.setTimeout(() => {
-          setOrbState(mutedRef.current ? 'muted' : 'listening');
-        }, 1200);
-      },
-      onTurnComplete: (studentFinal, teacherFinal) => {
-        const turnCapture = audioRef.current?.flushTurnAudioCapture();
-        const hasAudioTurn = Boolean(turnCapture?.audioWavBase64);
-        let studentAudioUrl: string | undefined;
-        if (turnCapture?.audioWavBase64) {
-          try {
-            studentAudioUrl = wavBase64ToObjectUrl(turnCapture.audioWavBase64, 'audio/wav');
-            createdAudioUrlsRef.current.push(studentAudioUrl);
-          } catch {
-            studentAudioUrl = undefined;
-          }
-        }
-        const teacherBefore = lastTeacherTextRef.current;
-        const additions: CoachMessage[] = [];
-        let studentMsgId = '';
-        if (studentFinal || hasAudioTurn) {
-          studentMsgId = `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-          additions.push({
-            id: studentMsgId,
-            role: 'user',
-            text: studentFinal,
-            ...(studentAudioUrl ? { studentAudioUrl } : {}),
-          });
-          if (studentFinal) {
-            void persistMessage('user', studentFinal);
-          }
-        }
-        if (teacherFinal) {
-          const teacherMsgId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-          additions.push({ id: teacherMsgId, role: 'assistant', text: teacherFinal });
-          lastTeacherTextRef.current = teacherFinal;
-          void persistMessage('assistant', teacherFinal);
-        }
-
-        const recentBefore = messagesRef.current
-          .slice(-6)
-          .map((m) => ({ role: m.role, text: m.text }));
-
-        if (additions.length > 0) {
-          messagesRef.current = [...messagesRef.current, ...additions];
-          setMessages(messagesRef.current);
-        }
-        setLiveStudentText('');
-        setLiveCoachText('');
-
-        if (studentMsgId) {
-          if (studentFinal) {
-            checkAndHandleRoleplayIntent(studentFinal);
-          }
-          void analyzeStudentTurn(
-            studentFinal,
-            teacherBefore,
-            studentMsgId,
-            recentBefore,
-            turnCapture,
-            studentAudioUrl
-          );
-        }
-      },
-      onLevelUpdated: (level) => {
-        setNotice(`Adapted live pace & vocabulary to CEFR ${level}.`);
-        window.setTimeout(() => setNotice(''), 3000);
-      },
-      onStyleUpdated: (style) => {
-        const found = COACHING_STYLES.find((s) => s.id === style);
-        setNotice(`Conversation feel switched to ${found?.label ?? style}.`);
-        window.setTimeout(() => setNotice(''), 3000);
-      },
-      onCameraModeUpdated: (enabled) => {
-        setNotice(
-          enabled
-            ? `${selectedCoach.name} can now see your live camera feed for multimodal coaching.`
-            : 'Camera vision turned off — continuing in voice mode.'
-        );
-        window.setTimeout(() => setNotice(''), 3200);
-      },
-      onInterviewModeUpdated: (cfg) => {
-        interviewConfigRef.current = cfg;
-        setInterviewConfig(cfg);
-      },
-      onLimitWarning: (rem) => {
-        setNotice(
-          rem >= 100
-            ? '2 minutes left today — wrap up your thought naturally!'
-            : '30 seconds left in today’s session.'
-        );
-      },
-      onLimitReached: () => {
-        void finalizeAndSummarize(
-          `Great session! You completed your ${limitMinutes}-minute daily speaking limit.`
-        );
-      },
-      onError: (message, code) => {
-        if (connectTimeoutRef.current !== null) {
-          window.clearTimeout(connectTimeoutRef.current);
-          connectTimeoutRef.current = null;
-        }
-        if (isEndingRef.current) return;
-
-        const isRegionBlocked =
-          code === 'LOCATION_NOT_SUPPORTED' || /location is not supported/i.test(message);
-        if (isRegionBlocked && voiceEngineRef.current !== 'turn_based') {
-          const opening =
-            launchInterview.mode === 'interview'
-              ? getInterviewOpeningLine(launchInterview, cefrLevel, selectedCoach.name)
-              : selectedScenario.openingLine;
-          activateTurnBasedFallback(opening);
-          return;
-        }
-
-        sound.playError();
-        setError(message);
-        if (phaseRef.current === 'connecting' || !messagesRef.current.some((m) => m.role === 'user')) {
-          stopAllHardware();
-          setPhase('lobby');
-          setOrbState('idle');
-        }
-      },
-      onClosed: () => {
-        if (connectTimeoutRef.current !== null) {
-          window.clearTimeout(connectTimeoutRef.current);
-          connectTimeoutRef.current = null;
-        }
-        if (voiceEngineRef.current === 'turn_based') return;
-        if (!isEndingRef.current && phaseRef.current === 'connecting') {
-          stopAllHardware();
-          setPhase('lobby');
-          setOrbState('idle');
-          setError((prev) =>
-            prev ||
-            `Live connection to ${selectedCoach.name} closed before starting. Please check your connection and try again.`
-          );
-        }
-      },
-    });
-    liveClientRef.current = client;
-
-    connectTimeoutRef.current = window.setTimeout(() => {
-      if (!liveReadyRef.current && phaseRef.current === 'connecting') {
-        sound.playError();
-        stopAllHardware();
-        setPhase('lobby');
-        setOrbState('idle');
-        setError(`Could not reach ${selectedCoach.name} on the live voice server. Please check your connection and try again.`);
-      }
-    }, 15000);
-
-    const isInterviewLaunch = launchInterview.mode === 'interview';
-    client.connect({
-      coachName: selectedCoach.name,
-      coachPersona: selectedCoach.personaPrompt,
-      voice: selectedCoach.voice,
-      scenarioTitle: isInterviewLaunch
-        ? getInterviewModeDisplayTitle(launchInterview)
-        : selectedScenario.title,
-      scenarioPrompt: isInterviewLaunch
-        ? launchInterview.phase === 'customer_scenario'
-          ? getCustomerScenarioById(launchInterview.activeScenarioId).summary
-          : 'Realistic international customer service job interview conducted by an HR recruiter.'
-        : selectedScenario.prompt,
-      missionGoal: isInterviewLaunch
-        ? launchInterview.phase === 'customer_scenario'
-          ? getCustomerScenarioById(launchInterview.activeScenarioId).deescalationGoal
-          : 'Answer interview questions clearly, calmly, and professionally using natural American English.'
-        : selectedScenario.missionGoal,
-      openingLine: isInterviewLaunch
-        ? getInterviewOpeningLine(launchInterview, cefrLevel, selectedCoach.name)
-        : selectedScenario.openingLine,
-      cefrLevel,
-      coachingStyle: styleRef.current,
-      adaptiveFocusHint: adaptiveHintRef.current || undefined,
-      studentName: profile?.displayName?.split(' ')[0] || '',
-      remainingSeconds: secondsRemainingToday,
-      maxLimitSeconds: limitSeconds,
-      cameraEnabled: false,
-      ...(isInterviewLaunch ? { interviewConfig: launchInterview } : {}),
-    });
+    openLiveConnection(audio, launchInterview);
   };
 
   const toggleCameraFeed = async () => {
@@ -1298,76 +1525,350 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     }
   };
 
-  const speakTurnBasedLine = useCallback(async (text: string) => {
-    const clean = text.trim();
-    if (!clean) return;
-    if (tbTtsAudioRef.current) {
-      tbTtsAudioRef.current.pause();
-      tbTtsAudioRef.current.src = '';
-    }
-    if (tbTtsUrlRef.current) {
-      URL.revokeObjectURL(tbTtsUrlRef.current);
-      tbTtsUrlRef.current = null;
-    }
-    try {
-      setOrbState('speaking');
-      const res = await authFetch('/api/coach/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: clean.slice(0, 750),
-          voice: coachRef.current.voice,
-          style: 'Spontaneous, warm, natural English coach with brief pauses and light fillers',
-        }),
+  const unlockTurnBasedPlayback = useCallback(() => {
+    if (!pcmPlayerRef.current) {
+      pcmPlayerRef.current = new PcmStreamPlayer({
+        onLevel: (lvl) => {
+          const now = performance.now();
+          if (lvl === 0 || now - lastOutputMeterMsRef.current >= 55) {
+            lastOutputMeterMsRef.current = now;
+            setOutputLevel(lvl);
+          }
+        },
+        onPlaybackFinished: () => {
+          setOutputLevel(0);
+          if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
+            setOrbState('listening');
+          }
+        },
       });
-      if (!res.ok) throw new Error('TTS unavailable');
-      const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
-      if (!data.audioBase64) throw new Error('No audio returned');
-      const binary = atob(data.audioBase64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-      const url = URL.createObjectURL(new Blob([bytes], { type: data.mimeType || 'audio/wav' }));
-      tbTtsUrlRef.current = url;
-      const el = tbTtsAudioRef.current ?? new Audio();
+    }
+    pcmPlayerRef.current.unlock();
+
+    if (!tbTtsAudioRef.current) {
+      const el = new Audio();
+      el.setAttribute('playsinline', 'true');
       tbTtsAudioRef.current = el;
-      el.src = url;
-      el.onended = () => {
-        if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
-          setOrbState('listening');
-        }
-      };
-      el.onerror = () => {
-        if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
-          setOrbState('listening');
-        }
-      };
-      await el.play();
-    } catch {
-      if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
-        setOrbState('listening');
+    }
+    // Unlock HTMLAudioElement silently inside user gesture for Safari/Chrome autoplay policies
+    const audioEl = tbTtsAudioRef.current;
+    if (audioEl.paused && !audioEl.src) {
+      try {
+        audioEl.muted = true;
+        audioEl.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+        void audioEl.play().then(() => {
+          audioEl.pause();
+          audioEl.currentTime = 0;
+          audioEl.src = '';
+          audioEl.muted = false;
+        }).catch(() => {
+          audioEl.src = '';
+          audioEl.muted = false;
+        });
+      } catch {
+        audioEl.muted = false;
       }
     }
   }, []);
 
+  const speakWithBrowserSpeech = useCallback(
+    (clean: string, coach: CoachPersona, token: number) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
+          setOrbState('listening');
+        }
+        return false;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.lang = 'en-US';
+        utter.rate = 1.03;
+        utter.pitch = 1.0;
+
+        const voices = window.speechSynthesis.getVoices();
+        if (voices.length > 0) {
+          const isFemale = coach.id !== 'marcus';
+          const preferred = voices.find((v) => {
+            const name = v.name.toLowerCase();
+            if (!v.lang.toLowerCase().startsWith('en')) return false;
+            return isFemale
+              ? /samantha|ava|allison|victoria|jenny|aria|zira|female|google us english/.test(name)
+              : /daniel|alex|guy|david|matthew|male/.test(name);
+          });
+          const enUs = voices.find((v) => v.lang.toLowerCase() === 'en-us');
+          const enAny = voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+          utter.voice = preferred || enUs || enAny || null;
+        }
+
+        utter.onstart = () => {
+          if (tbSpeakTokenRef.current === token) {
+            setOrbState('speaking');
+            setOutputLevel(0.45);
+          }
+        };
+        utter.onend = () => {
+          if (tbSpeakTokenRef.current === token) {
+            setOutputLevel(0);
+            if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
+              setOrbState('listening');
+            }
+          }
+        };
+        utter.onerror = () => {
+          if (tbSpeakTokenRef.current === token) {
+            setOutputLevel(0);
+            if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
+              setOrbState('listening');
+            }
+          }
+        };
+        window.speechSynthesis.speak(utter);
+        return true;
+      } catch {
+        setOutputLevel(0);
+        if (voiceEngineRef.current === 'turn_based' && !isEndingRef.current) {
+          setOrbState('listening');
+        }
+        return false;
+      }
+    },
+    []
+  );
+
+  const speakTurnBasedLine = useCallback(
+    async (text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      const token = ++tbSpeakTokenRef.current;
+
+      pcmPlayerRef.current?.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
+      if (tbTtsAudioRef.current) {
+        tbTtsAudioRef.current.pause();
+        tbTtsAudioRef.current.src = '';
+      }
+      if (tbTtsUrlRef.current) {
+        URL.revokeObjectURL(tbTtsUrlRef.current);
+        tbTtsUrlRef.current = null;
+      }
+
+      unlockTurnBasedPlayback();
+      setOrbState('speaking');
+
+      const ttsPayload = {
+        text: clean.slice(0, 750),
+        voice: coachRef.current.voice,
+        style: 'Warm, lively, natural American English conversation',
+      };
+
+      let hitDailyQuota = false;
+      let streamedChunks = 0;
+
+      // 1. Primary ultra-fast path: progressive 24kHz PCM streaming (~318ms time-to-first-sound)
+      try {
+        const res = await authFetch('/api/coach/tts-stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(ttsPayload),
+        });
+
+        if (tbSpeakTokenRef.current !== token || isEndingRef.current) return;
+
+        if (res.status === 429) {
+          hitDailyQuota = true;
+        } else if (res.ok && res.body && pcmPlayerRef.current) {
+          const player = pcmPlayerRef.current;
+          const playerToken = player.startStream();
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (tbSpeakTokenRef.current !== token || isEndingRef.current) {
+              void reader.cancel().catch(() => {});
+              player.stop();
+              return;
+            }
+            buffer += decoder.decode(value, { stream: true });
+            let newlineIdx = buffer.indexOf('\n');
+            while (newlineIdx !== -1) {
+              const line = buffer.slice(0, newlineIdx).trim();
+              buffer = buffer.slice(newlineIdx + 1);
+              if (line) {
+                try {
+                  const parsed = JSON.parse(line) as { pcm?: string; error?: string; done?: boolean };
+                  if (parsed.pcm) {
+                    if (player.enqueuePcmBase64(parsed.pcm, playerToken)) {
+                      streamedChunks += 1;
+                    }
+                  } else if (parsed.error && /per day|free tier|rate limit/i.test(parsed.error)) {
+                    hitDailyQuota = true;
+                  }
+                } catch {
+                  // skip malformed chunk
+                }
+              }
+              newlineIdx = buffer.indexOf('\n');
+            }
+          }
+
+          if (buffer.trim()) {
+            try {
+              const parsed = JSON.parse(buffer.trim()) as { pcm?: string; error?: string };
+              if (parsed.pcm && player.enqueuePcmBase64(parsed.pcm, playerToken)) {
+                streamedChunks += 1;
+              } else if (parsed.error && /per day|free tier|rate limit/i.test(parsed.error)) {
+                hitDailyQuota = true;
+              }
+            } catch {
+              // ignore trailing partial
+            }
+          }
+
+          if (streamedChunks > 0) {
+            player.markStreamEnded(playerToken);
+            return;
+          }
+          player.stop();
+        }
+      } catch {
+        pcmPlayerRef.current?.stop();
+      }
+
+      if (tbSpeakTokenRef.current !== token || isEndingRef.current) return;
+
+      // 2. Fallback to unary /api/coach/tts only when streaming didn't fail due to daily quota
+      if (!hitDailyQuota) {
+        try {
+          const res = await authFetch('/api/coach/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(ttsPayload),
+          });
+          if (tbSpeakTokenRef.current !== token || isEndingRef.current) return;
+          if (res.status === 429) {
+            hitDailyQuota = true;
+          } else if (res.ok) {
+            const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+            if (data.audioBase64) {
+              const binary = atob(data.audioBase64);
+              const bytes = new Uint8Array(binary.length);
+              for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+              const url = URL.createObjectURL(
+                new Blob([bytes], { type: data.mimeType || 'audio/wav' })
+              );
+              tbTtsUrlRef.current = url;
+              const el = tbTtsAudioRef.current ?? new Audio();
+              tbTtsAudioRef.current = el;
+              el.src = url;
+              el.onended = () => {
+                if (
+                  tbSpeakTokenRef.current === token &&
+                  voiceEngineRef.current === 'turn_based' &&
+                  !isEndingRef.current
+                ) {
+                  setOrbState('listening');
+                }
+              };
+              el.onerror = () => {
+                if (tbSpeakTokenRef.current === token) {
+                  speakWithBrowserSpeech(clean, coachRef.current, token);
+                }
+              };
+              await el.play();
+              return;
+            }
+          }
+        } catch {
+          // Fall through cleanly to browser speech synthesis so coach never goes mute
+        }
+      }
+
+      if (tbSpeakTokenRef.current !== token || isEndingRef.current) return;
+
+      // 3. Guaranteed audible fallback via built-in browser speech so Elena never stops answering silently
+      if (hitDailyQuota) {
+        setNotice((prev) =>
+          prev || 'Cloud voice hit its daily limit — using built-in voice so your coach keeps speaking.'
+        );
+      }
+      speakWithBrowserSpeech(clean, coachRef.current, token);
+    },
+    [speakWithBrowserSpeech, unlockTurnBasedPlayback]
+  );
+
   const activateTurnBasedFallback = useCallback(
-    (openingText: string) => {
+    (
+      openingText: string,
+      opts?: { preserveHistory?: boolean; skipOpening?: boolean; reasonNotice?: string }
+    ) => {
+      const preserveHistory = Boolean(opts?.preserveHistory);
+      const skipOpening = Boolean(opts?.skipOpening);
+
+      if (connectTimeoutRef.current !== null) {
+        window.clearTimeout(connectTimeoutRef.current);
+        connectTimeoutRef.current = null;
+      }
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      isReconnectingRef.current = false;
+      liveReadyRef.current = false;
+
+      if (audioRef.current) {
+        audioRef.current.stop();
+        audioRef.current = null;
+      }
+      if (cameraRef.current) {
+        cameraRef.current.stop();
+        cameraRef.current = null;
+      }
+      setCameraEnabled(false);
+      if (liveClientRef.current) {
+        liveClientRef.current.end();
+        liveClientRef.current = null;
+      }
+      setInputLevel(0);
+      setOutputLevel(0);
+
       voiceEngineRef.current = 'turn_based';
       phaseRef.current = 'live';
-      stopAllHardware();
+      unlockTurnBasedPlayback();
       setVoiceEngine('turn_based');
       setError('');
       setNotice(
-        "Turn-Based Voice Mode active (live streaming isn't supported in this server region). Tap Speak to record or Type below."
+        opts?.reasonNotice ||
+          "Turn-Based Voice Mode active (live streaming isn't supported in this server region). Tap Speak to record or Type below."
       );
       setShowTextBox(true);
       setPhase('live');
-      setOrbState('connecting');
-      sessionStartMsRef.current = Date.now();
+      setOrbState(preserveHistory ? 'listening' : 'connecting');
+
+      if (!preserveHistory || !sessionStartMsRef.current) {
+        sessionStartMsRef.current = Date.now();
+      }
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+      }
       timerRef.current = window.setInterval(() => {
         const secs = Math.floor((Date.now() - sessionStartMsRef.current) / 1000);
         setElapsedSeconds(secs);
         setRemainingSeconds(Math.max(0, secondsRemainingToday - secs));
       }, 500);
+
+      if (preserveHistory || skipOpening) {
+        return;
+      }
 
       void (async () => {
         let freshLine = '';
@@ -1381,8 +1882,11 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
               scenarioTitle: scenarioRef.current.title,
               scenarioPrompt: scenarioRef.current.prompt,
               cefrLevel: cefrRef.current,
+              coachingStyle: styleRef.current,
+              isOpeningTurn: true,
+              fastVoiceTurn: true,
               userMessage:
-                'We are just starting a brand-new conversation — greet me spontaneously with a totally unique opening line and ask one unexpected question.',
+                'We just connected — give me a warm, crisp 1-2 sentence greeting to start the conversation naturally.',
               messages: [],
               ...(interviewConfigRef.current.mode === 'interview'
                 ? { interviewConfig: interviewConfigRef.current }
@@ -1400,7 +1904,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         const safeOpening =
           freshLine ||
           openingText.trim() ||
-          `Hey there! I'm ${coachRef.current.name}... ready to jump in whenever you are.`;
+          `Hey! I'm ${coachRef.current.name}. Good to meet you—ready whenever you are!`;
         const msg: CoachMessage = {
           id: `tb_a_${Date.now()}`,
           role: 'assistant',
@@ -1414,24 +1918,37 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         void speakTurnBasedLine(safeOpening);
       })();
     },
-    [persistMessage, secondsRemainingToday, speakTurnBasedLine, stopAllHardware]
+    [persistMessage, secondsRemainingToday, speakTurnBasedLine, unlockTurnBasedPlayback]
   );
+
+  activateTurnBasedFallbackRef.current = activateTurnBasedFallback;
 
   const sendTurnBasedUtterance = useCallback(
     async (rawText: string) => {
       const clean = rawText.trim();
-      if (!clean || tbBusy) return;
+      if (!clean || tbBusyRef.current) return;
+      tbBusyRef.current = true;
       setTbBusy(true);
       setError('');
+      tbSpeakTokenRef.current += 1;
+      pcmPlayerRef.current?.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
       if (tbTtsAudioRef.current) {
         tbTtsAudioRef.current.pause();
       }
+      const teacherBefore = lastTeacherTextRef.current;
       const userMsg: CoachMessage = {
         id: `tb_u_${Date.now()}`,
         role: 'user',
         text: clean,
       };
-      const priorHistory = messagesRef.current.slice(-12).map((m) => ({
+      const priorHistory = messagesRef.current.slice(-10).map((m) => ({
         role: m.role,
         text: m.text,
       }));
@@ -1441,6 +1958,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       setLiveCoachText('');
       setOrbState('connecting');
       void persistMessage('user', clean);
+      checkAndHandleRoleplayIntent(clean);
 
       try {
         const res = await authFetch('/api/coach/chat', {
@@ -1452,6 +1970,9 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
             scenarioTitle: scenarioRef.current.title,
             scenarioPrompt: scenarioRef.current.prompt,
             cefrLevel: cefrRef.current,
+            coachingStyle: styleRef.current,
+            isOpeningTurn: false,
+            fastVoiceTurn: true,
             userMessage: clean,
             messages: priorHistory,
             ...(interviewConfigRef.current.mode === 'interview'
@@ -1461,11 +1982,6 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         });
         const data = (await res.json().catch(() => ({}))) as {
           reply?: string;
-          corrections?: LiveCoachingTurnFeedback['corrections'];
-          vocabularySuggestions?: LiveCoachingTurnFeedback['vocabularySuggestions'];
-          pronunciationTip?: string;
-          grammarScore?: number;
-          fluencyNote?: string;
           error?: string;
         };
         if (!res.ok || !data.reply) {
@@ -1481,59 +1997,26 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         setMessages(messagesRef.current);
         lastTeacherTextRef.current = data.reply;
         setLiveCoachText(data.reply);
-        void persistMessage('assistant', data.reply, {
-          grammarScore: data.grammarScore,
-          pronunciationTip: data.pronunciationTip,
-        });
+        void persistMessage('assistant', data.reply);
+        void logAiUsage('coach_chat', 'gemini-3.5-flash-lite', 220);
 
-        const gScore = Math.max(0, Math.min(100, Number(data.grammarScore ?? 80)));
-        const xp = Math.max(5, Math.min(30, Math.round(gScore / 4)));
-        sessionXpRef.current += xp;
-        setSessionXp(sessionXpRef.current);
-        comboRef.current += 1;
-        setComboStreak(comboRef.current);
-        setLastXpPop(xp);
-        window.setTimeout(() => setLastXpPop(null), 1500);
-
-        const fb: LiveCoachingTurnFeedback = {
-          turnId: userMsg.id,
-          studentText: clean,
-          scores: {
-            pronunciation: gScore,
-            fluency: gScore,
-            grammar: gScore,
-            vocabulary: gScore,
-            comprehension: gScore,
-          },
-          corrections: Array.isArray(data.corrections) ? data.corrections : [],
-          vocabularySuggestions: Array.isArray(data.vocabularySuggestions)
-            ? data.vocabularySuggestions
-            : [],
-          pronunciationTip: data.pronunciationTip || '',
-          encouragement: data.fluencyNote || 'Nice turn — keep going!',
-          xpAwarded: xp,
-        };
-        feedbackRef.current = [fb, ...feedbackRef.current];
-        setFeedbackFeed([...feedbackRef.current]);
-        setSkillScores(fb.scores);
-        if (panelTab !== 'notes') {
-          setUnreadNotes((u) => u + 1);
-        }
-
-        void logAiUsage('coach_chat', 'gemini-3.5-flash-lite', 320);
+        // Speak reply immediately while scoring + feedback notes run asynchronously in the background
         void speakTurnBasedLine(data.reply);
+        void analyzeStudentTurn(clean, teacherBefore, userMsg.id, priorHistory);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to reach coach right now.');
         setOrbState('listening');
       } finally {
+        tbBusyRef.current = false;
         setTbBusy(false);
       }
     },
-    [panelTab, persistMessage, speakTurnBasedLine, tbBusy]
+    [analyzeStudentTurn, checkAndHandleRoleplayIntent, persistMessage, speakTurnBasedLine]
   );
 
   const toggleTurnBasedMic = useCallback(async () => {
-    if (tbBusy) return;
+    unlockTurnBasedPlayback();
+    if (tbBusyRef.current) return;
     if (tbRecording) {
       const rec = tbRecorderRef.current;
       if (rec && rec.state !== 'inactive') {
@@ -1542,6 +2025,15 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       return;
     }
     try {
+      tbSpeakTokenRef.current += 1;
+      pcmPlayerRef.current?.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
       if (tbTtsAudioRef.current) {
         tbTtsAudioRef.current.pause();
       }
@@ -1559,15 +2051,30 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) tbChunksRef.current.push(ev.data);
       };
+      recorder.onerror = () => {
+        setTbRecording(false);
+        tbBusyRef.current = false;
+        setTbBusy(false);
+        stream.getTracks().forEach((t) => t.stop());
+        tbStreamRef.current = null;
+        setOrbState('listening');
+        setError('Microphone recording hit a browser error. Please tap Speak again or type below.');
+      };
       recorder.onstop = () => {
         setTbRecording(false);
         const chunks = tbChunksRef.current;
         tbChunksRef.current = [];
         stream.getTracks().forEach((t) => t.stop());
         tbStreamRef.current = null;
-        if (chunks.length === 0 || isEndingRef.current) return;
+        if (isEndingRef.current) return;
+        if (chunks.length === 0) {
+          setNotice('Recording was too short — tap Speak, speak clearly, then tap Done.');
+          setOrbState('listening');
+          return;
+        }
         const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
         void (async () => {
+          tbBusyRef.current = true;
           setTbBusy(true);
           setOrbState('connecting');
           try {
@@ -1599,27 +2106,30 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
             const spoken = String(tData.transcript || '').trim();
             if (!spoken) {
               setNotice("Didn't catch any speech — try tapping Speak again or type below.");
+              tbBusyRef.current = false;
               setTbBusy(false);
               setOrbState('listening');
               return;
             }
+            tbBusyRef.current = false;
             setTbBusy(false);
             void sendTurnBasedUtterance(spoken);
           } catch (err) {
             setError(err instanceof Error ? err.message : 'Voice transcription failed.');
+            tbBusyRef.current = false;
             setTbBusy(false);
             setOrbState('listening');
           }
         })();
       };
-      recorder.start();
+      recorder.start(250);
       setTbRecording(true);
       setOrbState('listening');
       sound.playMicToggle(true);
     } catch {
       setError('Microphone permission denied. Please allow mic access or use Type mode below.');
     }
-  }, [sendTurnBasedUtterance, tbBusy, tbRecording]);
+  }, [sendTurnBasedUtterance, tbRecording, unlockTurnBasedPlayback]);
 
   const toggleMute = () => {
     if (voiceEngineRef.current === 'turn_based') {
@@ -1636,9 +2146,19 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
 
   const handleManualInterrupt = useCallback(() => {
     if (voiceEngineRef.current === 'turn_based') {
+      tbSpeakTokenRef.current += 1;
+      pcmPlayerRef.current?.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
       if (tbTtsAudioRef.current) {
         tbTtsAudioRef.current.pause();
       }
+      setOutputLevel(0);
       setOrbState('listening');
       setNotice('Coach paused — tap Speak or type your reply!');
       window.setTimeout(() => setNotice(''), 1400);
@@ -1684,6 +2204,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     e.preventDefault();
     const clean = textDraft.trim();
     if (!clean) return;
+    unlockTurnBasedPlayback();
     if (voiceEngineRef.current === 'turn_based') {
       setTextDraft('');
       void sendTurnBasedUtterance(clean);

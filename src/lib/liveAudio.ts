@@ -279,7 +279,7 @@ export class LiveAudioEngine {
   public enqueuePcm24kBase64(base64: string): void {
     if (!this.outputCtx || !this.outputAnalyser || !this.running) return;
     if (this.outputCtx.state === 'suspended') {
-      void this.outputCtx.resume();
+      void this.outputCtx.resume().catch(() => {});
     }
 
     const float32 = base64Pcm24ToFloat32(base64);
@@ -293,6 +293,9 @@ export class LiveAudioEngine {
     source.connect(this.outputAnalyser);
 
     const now = this.outputCtx.currentTime;
+    if (this.nextStartTime < now) {
+      this.nextStartTime = now;
+    }
     const startAt = Math.max(now + 0.015, this.nextStartTime);
     source.start(startAt);
     this.nextStartTime = startAt + buffer.duration;
@@ -449,3 +452,175 @@ export class LiveAudioEngine {
     this.callbacks.onOutputLevel?.(0);
   }
 }
+
+export interface PcmStreamPlayerCallbacks {
+  onLevel?: (level: number) => void;
+  onPlaybackFinished?: () => void;
+}
+
+/**
+ * Lightweight 24kHz Web Audio player for progressive NDJSON PCM chunks from /api/coach/tts-stream.
+ * Pre-unlocked inside user gestures so playback starts in ~300ms with zero autoplay rejections.
+ */
+export class PcmStreamPlayer {
+  private ctx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private activeSources = new Set<AudioBufferSourceNode>();
+  private nextStartTime = 0;
+  private streamEnded = false;
+  private meterRaf: number | null = null;
+  private meterSamples = new Float32Array(256);
+  private playbackToken = 0;
+  private callbacks: PcmStreamPlayerCallbacks;
+
+  constructor(callbacks: PcmStreamPlayerCallbacks = {}) {
+    this.callbacks = callbacks;
+  }
+
+  private ensureContext(): AudioContext | null {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!this.ctx || this.ctx.state === 'closed') {
+      try {
+        this.ctx = new AudioCtx({ sampleRate: OUTPUT_SAMPLE_RATE });
+      } catch {
+        this.ctx = new AudioCtx();
+      }
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 512;
+      this.analyser.connect(this.ctx.destination);
+      this.nextStartTime = this.ctx.currentTime;
+    }
+    return this.ctx;
+  }
+
+  public unlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
+  public startStream(): number {
+    this.stop();
+    this.playbackToken += 1;
+    this.streamEnded = false;
+    const ctx = this.ensureContext();
+    if (ctx) {
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      this.nextStartTime = ctx.currentTime;
+    }
+    this.startMeterLoop();
+    return this.playbackToken;
+  }
+
+  private startMeterLoop(): void {
+    if (this.meterRaf !== null) {
+      cancelAnimationFrame(this.meterRaf);
+      this.meterRaf = null;
+    }
+    const tick = () => {
+      if (!this.ctx || (this.activeSources.size === 0 && this.streamEnded)) {
+        this.callbacks.onLevel?.(0);
+        this.meterRaf = null;
+        return;
+      }
+      if (this.analyser && this.activeSources.size > 0) {
+        this.analyser.getFloatTimeDomainData(this.meterSamples);
+        this.callbacks.onLevel?.(computeRms(this.meterSamples));
+      } else {
+        this.callbacks.onLevel?.(0);
+      }
+      this.meterRaf = requestAnimationFrame(tick);
+    };
+    this.meterRaf = requestAnimationFrame(tick);
+  }
+
+  public enqueuePcmBase64(base64: string, token?: number): boolean {
+    if (token !== undefined && token !== this.playbackToken) return false;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.analyser) return false;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const float32 = base64Pcm24ToFloat32(base64);
+    if (float32.length === 0) return false;
+
+    const buffer = ctx.createBuffer(1, float32.length, OUTPUT_SAMPLE_RATE);
+    buffer.getChannelData(0).set(float32);
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.analyser);
+
+    const now = ctx.currentTime;
+    if (this.nextStartTime < now) {
+      this.nextStartTime = now;
+    }
+    const startAt = Math.max(now + 0.012, this.nextStartTime);
+    source.start(startAt);
+    this.nextStartTime = startAt + buffer.duration;
+
+    const capturedToken = this.playbackToken;
+    this.activeSources.add(source);
+    source.onended = () => {
+      this.activeSources.delete(source);
+      if (capturedToken === this.playbackToken && this.streamEnded && this.activeSources.size === 0) {
+        this.callbacks.onLevel?.(0);
+        this.callbacks.onPlaybackFinished?.();
+      }
+    };
+    return true;
+  }
+
+  public markStreamEnded(token?: number): void {
+    if (token !== undefined && token !== this.playbackToken) return;
+    this.streamEnded = true;
+    if (this.activeSources.size === 0) {
+      this.callbacks.onLevel?.(0);
+      this.callbacks.onPlaybackFinished?.();
+    }
+  }
+
+  public isPlaying(): boolean {
+    return this.activeSources.size > 0;
+  }
+
+  public stop(): void {
+    this.playbackToken += 1;
+    this.streamEnded = true;
+    if (this.meterRaf !== null) {
+      cancelAnimationFrame(this.meterRaf);
+      this.meterRaf = null;
+    }
+    for (const source of this.activeSources) {
+      try {
+        source.stop();
+        source.disconnect();
+      } catch {
+        // already stopped
+      }
+    }
+    this.activeSources.clear();
+    if (this.ctx && this.ctx.state !== 'closed') {
+      this.nextStartTime = this.ctx.currentTime;
+    }
+    this.callbacks.onLevel?.(0);
+  }
+
+  public dispose(): void {
+    this.stop();
+    if (this.ctx && this.ctx.state !== 'closed') {
+      void this.ctx.close().catch(() => {});
+    }
+    this.ctx = null;
+    this.analyser = null;
+  }
+}
+

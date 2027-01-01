@@ -27,6 +27,8 @@ export interface GeminiLiveStartConfig {
   remainingSeconds: number;
   maxLimitSeconds: number;
   cameraEnabled?: boolean;
+  isResume?: boolean;
+  resumeContext?: string;
   interviewConfig?: InterviewConfigPayload;
   callCenterCustomer?: CustomerProfile;
 }
@@ -42,6 +44,7 @@ export interface GeminiLiveCallbacks {
   onStyleUpdated?: (coachingStyle: string) => void;
   onCameraModeUpdated?: (cameraEnabled: boolean) => void;
   onInterviewModeUpdated?: (interviewConfig: InterviewConfigPayload) => void;
+  onReconnectNeeded?: (timeLeft: string) => void;
   onLimitWarning?: (remainingSeconds: number) => void;
   onLimitReached?: (elapsedSeconds: number) => void;
   onError?: (message: string, code?: string) => void;
@@ -57,10 +60,18 @@ export class GeminiLiveClient {
   private ready = false;
   private startSent = false;
   private closedByClient = false;
+  private pingIntervalId: number | null = null;
   private callbacks: GeminiLiveCallbacks;
 
   constructor(callbacks: GeminiLiveCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  private clearPingInterval(): void {
+    if (this.pingIntervalId !== null) {
+      window.clearInterval(this.pingIntervalId);
+      this.pingIntervalId = null;
+    }
   }
 
   public isReady(): boolean {
@@ -78,11 +89,22 @@ export class GeminiLiveClient {
     this.ready = false;
     this.startSent = false;
     this.closedByClient = false;
+    this.clearPingInterval();
 
     const ws = new WebSocket(getLiveCoachWsUrl());
     this.ws = ws;
 
     ws.onopen = () => {
+      this.clearPingInterval();
+      this.pingIntervalId = window.setInterval(() => {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          try {
+            this.ws.send(JSON.stringify({ type: 'ping' }));
+          } catch {
+            // ignore transient send errors
+          }
+        }
+      }, 20_000);
       void this.sendStartHandshake(startConfig);
     };
 
@@ -145,6 +167,11 @@ export class GeminiLiveClient {
             );
           }
           break;
+        case 'reconnect_needed':
+          this.callbacks.onReconnectNeeded?.(String(msg.timeLeft || ''));
+          break;
+        case 'pong':
+          break;
         case 'limit_warning':
           this.callbacks.onLimitWarning?.(Number(msg.remainingSeconds ?? 60));
           break;
@@ -159,6 +186,7 @@ export class GeminiLiveClient {
           break;
         case 'closed':
           this.ready = false;
+          this.clearPingInterval();
           this.callbacks.onClosed?.(
             typeof msg.elapsedSeconds === 'number' ? msg.elapsedSeconds : undefined
           );
@@ -176,6 +204,7 @@ export class GeminiLiveClient {
 
     ws.onclose = () => {
       this.ready = false;
+      this.clearPingInterval();
       if (!this.closedByClient) {
         this.callbacks.onClosed?.();
       }
@@ -225,6 +254,7 @@ export class GeminiLiveClient {
   public end(): void {
     this.closedByClient = true;
     this.ready = false;
+    this.clearPingInterval();
     if (this.ws) {
       try {
         if (this.ws.readyState === WebSocket.OPEN) {

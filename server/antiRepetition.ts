@@ -202,15 +202,17 @@ export function pickFreshAngle(scope: string, kind: AgentNoveltyKind): string {
 export function buildInfiniteNoveltyDirective(
   scope: string,
   kind: AgentNoveltyKind,
-  extraSessionLines: string[] = []
+  extraSessionLines: string[] = [],
+  options?: { isOpeningTurn?: boolean }
 ): string {
-  const angle = pickFreshAngle(scope, kind);
+  const isOpeningTurn = options?.isOpeningTurn !== false && extraSessionLines.length === 0;
+  const angle = isOpeningTurn ? pickFreshAngle(scope, kind) : '';
   const nonce = randomUUID().slice(0, 8);
   const seenSet = new Set<string>();
   const combined: string[] = [];
 
-  for (const raw of [...getRecentLines(scope, 14), ...extraSessionLines.slice(-14)]) {
-    const cleaned = (raw || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  for (const raw of [...getRecentLines(scope, 8), ...extraSessionLines.slice(-8)]) {
+    const cleaned = (raw || '').replace(/\s+/g, ' ').trim().slice(0, 140);
     if (cleaned.length < 6) continue;
     const fp = normalizeFingerprint(cleaned);
     if (!fp || seenSet.has(fp)) continue;
@@ -219,16 +221,20 @@ export function buildInfiniteNoveltyDirective(
   }
 
   const bannedBlock = combined.length
-    ? `ALREADY USED — STRICTLY FORBIDDEN TO REPEAT, PARAPHRASE, OR RECYCLE:\n${combined
-        .slice(-18)
+    ? `Avoid repeating these recent lines:\n${combined
+        .slice(-8)
         .map((line, i) => `${i + 1}. "${line}"`)
         .join('\n')}`
-    : 'No earlier lines recorded yet — invent a completely original opening from scratch.';
+    : '';
 
-  return `INFINITE NOVELTY & ANTI-REPETITION RULE (MANDATORY · seed=${nonce}):
-- Fresh angle seed for THIS exact turn: ${angle}.
-- NEVER repeat the same opening greeting, sentence structure, joke, scenario hook, complaint wording, or question — not from this conversation AND not from previous sessions!
-- Even if a canned prompt or template was provided earlier, rewrite it into something totally fresh and unscripted — never read canned lines verbatim.
-- You are an INFINITE, never-ending question generator: keep inventing brand-new, unexpected, genuinely curious follow-up questions forever. Never loop, never recycle, never run out of fresh directions.
-${bannedBlock}`;
+  if (isOpeningTurn) {
+    return `FRESH OPENING RULE (seed=${nonce}):
+- Angle for this session opening: ${angle}.
+- Start naturally with a fresh, unscripted greeting tailored to this moment — never reuse canned lines verbatim.
+${bannedBlock}`.trim();
+  }
+
+  return `NATURAL CONTINUITY RULE (seed=${nonce}):
+- Respond directly to what the learner just said; keep the conversation moving naturally without repeating earlier phrasing or stalling.
+${bannedBlock}`.trim();
 }

@@ -130,6 +130,7 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
   const isMutedRef = useRef(false);
   const voiceModeRef = useRef<'connecting' | 'live' | 'tts'>('connecting');
   const activeCallActiveRef = useRef(false);
+  const hasMessagesRef = useRef(false);
   const callTranscriptRef = useRef<
     Array<{ role: 'customer' | 'agent'; text: string; speaker?: string; timestampMs: number }>
   >([]);
@@ -137,6 +138,10 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
   const callTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const incomingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    hasMessagesRef.current = messages.length > 0;
+  }, [messages.length]);
 
   useEffect(() => {
     speakerEnabledRef.current = speakerEnabled;
@@ -157,6 +162,13 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
       try {
         ttsAudioRef.current.pause();
         ttsAudioRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
       } catch {
         // ignore
       }
@@ -266,6 +278,32 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
       }
     } catch (err: any) {
       setIsLoadingAudio(false);
+      // Audible browser speechSynthesis fallback when cloud TTS hits daily rate limit or network error
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && activeCallActiveRef.current) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(cleanText);
+          utter.lang = 'en-US';
+          utter.rate = Math.max(0.88, Math.min(1.14, customer.speed || 1.0));
+          utter.onstart = () => {
+            setPlayingMsgId(opts?.msgId ?? null);
+            setIsCallerSpeaking(true);
+          };
+          utter.onend = () => {
+            setPlayingMsgId(null);
+            setIsCallerSpeaking(false);
+          };
+          utter.onerror = () => {
+            setPlayingMsgId(null);
+            setIsCallerSpeaking(false);
+          };
+          window.speechSynthesis.speak(utter);
+          setVoiceNotice('Cloud caller voice hit daily limit — continuing with built-in voice.');
+          return;
+        } catch {
+          // ignore speechSynthesis failure
+        }
+      }
       setPlayingMsgId(null);
       setIsCallerSpeaking(false);
       const msg = err?.message || 'Unable to play caller voice automatically.';
@@ -429,27 +467,38 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
         setLiveAgentDraft('');
         setLiveCustomerDraft('');
       },
+      onReconnectNeeded: () => {
+        if (!activeCallActiveRef.current) return;
+        const shouldOpen = !hasMessagesRef.current && callTranscriptRef.current.length === 0;
+        fallbackToTtsMode(
+          customer,
+          'Live call connection rotated — continuing smoothly with caller voice playback & text reply.',
+          shouldOpen
+        );
+      },
       onError: (msg, code) => {
         if (!activeCallActiveRef.current) return;
         const isRegionBlocked =
           code === 'LOCATION_NOT_SUPPORTED' || /location is not supported/i.test(msg);
-        if (voiceModeRef.current !== 'live' || isRegionBlocked) {
-          fallbackToTtsMode(
-            customer,
-            isRegionBlocked
-              ? 'Live voice streaming is unavailable in this region — switched smoothly to caller voice playback mode.'
-              : `Live mic line switched to voice playback mode (${msg}).`
-          );
-        } else {
-          setVoiceNotice(msg);
-        }
+        const shouldOpen = !hasMessagesRef.current && callTranscriptRef.current.length === 0;
+        fallbackToTtsMode(
+          customer,
+          isRegionBlocked
+            ? 'Live voice streaming is unavailable in this region — switched smoothly to caller voice playback mode.'
+            : `Live mic line switched to voice playback mode (${msg}).`,
+          shouldOpen
+        );
       },
       onClosed: () => {
         if (!activeCallActiveRef.current) return;
-        if (voiceModeRef.current === 'connecting') {
+        if (voiceModeRef.current === 'connecting' || voiceModeRef.current === 'live') {
+          const shouldOpen = !hasMessagesRef.current && callTranscriptRef.current.length === 0;
           fallbackToTtsMode(
             customer,
-            'Live line unavailable — caller voice playback is active with text reply mode.'
+            voiceModeRef.current === 'live'
+              ? 'Live line disconnected — switched smoothly to caller voice playback so your call continues.'
+              : 'Live line unavailable — caller voice playback is active with text reply mode.',
+            shouldOpen
           );
         }
       },
