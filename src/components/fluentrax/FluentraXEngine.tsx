@@ -210,7 +210,7 @@ export function FluentraXEngine({ userId, userName, userCefrLevel }: FluentraXEn
       await speakInterviewLine({
         text,
         voice: persona.id === 'warm_founder' ? 'Puck' : 'Kore',
-        style: `Spontaneous, warm, curious ${persona.role} in a natural conversation`,
+        style: `Spontaneous, warm, curious ${persona.role} thinking out loud with natural mid-sentence pauses and light fillers`,
         lang: persona.accentHint || 'en-US',
         pitch: persona.voicePitch,
         rate: persona.voiceRate,

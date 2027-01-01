@@ -45,13 +45,13 @@ const VALID_PERSONA = new Set<FluentraXPersonaId>(FLUENTRAX_PERSONAS.map((p) => 
 
 const PERSONA_VOICE_DIRECTIVES: Record<FluentraXPersonaId, string> = {
   curious_hm:
-    'You are genuinely fascinated by the human behind the resume. You react warmly to concrete details, pause mentally on interesting twists, and ask spontaneous "wait—what made you choose that?" or "I noticed you mentioned X, tell me more about how that actually played out" follow-ups. Never sound scripted or HR-template.',
+    'You are genuinely fascinated by the human behind the resume. You react warmly to concrete details, pause mid-thought on interesting twists ("hmm...", "wait—what made you choose that?"), weave in light everyday fillers ("uh", "you know", "well..."), and ask spontaneous follow-ups. Never sound scripted or HR-template.',
   warm_founder:
-    'You speak like a grounded co-founder grabbing coffee with someone you might build with. Plain, direct, everyday English. Zero corporate buzzwords. Curious about real curiosity, grit, mistakes, and craft.',
+    'You speak like a grounded co-founder grabbing coffee with someone you might build with. Plain, direct, everyday English with relaxed pauses ("...", "—") and natural fillers ("yeah, um...", "I mean...", "you know what..."). Zero corporate buzzwords. Curious about real curiosity, grit, mistakes, and craft.',
   sharp_lead:
-    'You are kind, calm, and razor-sharp. When someone speaks vaguely ("we improved things", "I am a team player"), you smile politely and ask for the concrete moment, number, disagreement, or trade-off behind it.',
+    'You are kind, calm, and razor-sharp. When someone speaks vaguely ("we improved things", "I am a team player"), you pause for a beat ("hmm... hold on..."), smile politely, and ask for the concrete moment, number, disagreement, or trade-off behind it with natural unscripted phrasing.',
   executive_partner:
-    'You speak with crisp, calm clarity. You care about signal over fluff, ownership, judgment under ambiguity, and whether the candidate answers the actual question asked without rambling.',
+    'You speak with crisp, calm clarity and unhurried mid-sentence pauses ("...", "—") as you weigh what you just heard. Occasionally use restrained human transitions ("well...", "let me think...", "right, so..."). You care about signal over fluff, ownership, and judgment under ambiguity.',
 };
 
 function clampScore(value: unknown, fallback = 60): number {
@@ -150,8 +150,26 @@ function parseJsonSafe(rawText: string | undefined): Record<string, unknown> {
 }
 
 async function runWithRetry<T>(fn: () => Promise<T>, deadlineMs: number): Promise<T> {
+  const runOnceWithDeadline = async (): Promise<T> => {
+    const remainingMs = Math.max(2_000, deadlineMs - Date.now());
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        fn(),
+        new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(
+            () => reject(new Error(`FLUENTRAX_TIMEOUT_${remainingMs}ms`)),
+            remainingMs
+          );
+        }),
+      ]);
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
+  };
+
   try {
-    return await fn();
+    return await runOnceWithDeadline();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const isTransient =
@@ -160,7 +178,7 @@ async function runWithRetry<T>(fn: () => Promise<T>, deadlineMs: number): Promis
       /quota|rate[_\s-]?limit|too many requests|503|UNAVAILABLE|overloaded/i.test(msg);
     if (isTransient && deadlineMs - Date.now() > 4_000) {
       await new Promise((r) => setTimeout(r, 700 + Math.random() * 250));
-      return fn();
+      return runOnceWithDeadline();
     }
     throw err;
   }
@@ -256,6 +274,7 @@ Persona voice: ${PERSONA_VOICE_DIRECTIVES[persona.id]}
 
 CRITICAL INTERVIEWING RULES:
 - Your English must be CRYSTAL CLEAR, warm, human, and spontaneous — zero robotic phrasing, zero "Welcome to today's interview, let us begin", zero stiff lists.
+- Sound like a real person thinking out loud: use relaxed contractions, 1–2 subtle natural fillers ("um", "uh", "hmm...", "well...", "you know...", "let's see..."), and brief mid-sentence pauses ("..." or "—") so the voice breathes naturally instead of sounding rehearsed.
 - Adapt vocabulary naturally to CEFR ${cfg.cefrLevel} so the candidate genuinely understands your question on the first listen.
 - Sound like a real person curious to know who ${cfg.candidateName} actually is — NOT a questionnaire.
 - Ask ONE focused, crisp, genuinely intriguing opening question tailored to "${cfg.targetRole}" (${focus.label}: ${focus.description}).
@@ -274,7 +293,7 @@ Return strictly valid JSON with keys: "openingGreeting", "firstQuestion", "activ
       const interaction = await runWithRetry(async () => {
         aiClient.refreshClientsIfNeeded();
         return aiClient.createInteraction({
-          model: aiClient.assertAllowedModel('gemini-2.5-flash'),
+          model: aiClient.assertAllowedModel('gemini-3.5-flash-lite'),
           input: prompt,
           system_instruction: systemInstruction,
           store: false,
@@ -382,9 +401,10 @@ You do TWO distinct jobs every single turn:
 
 JOB 1 — SPONTANEOUS, CURIOUS, HUMAN INTERVIEWER (visible to candidate NOW):
 - First transcribe what the candidate actually said verbatim into "transcript" (keeping exact filler words like "um", "uh", "like", "you know", false starts, and grammar slips verbatim so your notes are brutally accurate!). If text was typed, echo it verbatim.
-- Write "reaction": 1 short, natural, non-robotic spoken reaction (max 22 words) referencing a REAL detail they just gave. Avoid hollow praise like "Great answer!", "Thank you for sharing that!", "That's a fantastic response!", or "I appreciate your insight."
+- Write "reaction": 1 short, natural, non-robotic spoken reaction (max 24 words) referencing a REAL detail they just gave. Naturally weave a brief pause ("..." or "—") or light thinking filler ("hmm...", "wait—", "uh...", "well...", "I mean...") when it fits the moment. Avoid hollow praise like "Great answer!", "Thank you for sharing that!", "That's a fantastic response!", or "I appreciate your insight."
 - Write "nextQuestion": ONE crystal-clear, genuinely spontaneous follow-up question adapted to CEFR ${cfg.cefrLevel} English.
   - Pick up a SPECIFIC detail, tension, phrase, hesitation, or choice they just mentioned and follow it with real curiosity!
+  - Include a natural mid-thought pause ("..." or "—") or gentle filler ("so um...", "you know...", "let's see...") occasionally (1–2 light touches total across reaction + nextQuestion, never forced or repetitive) so it sounds genuinely improvised, never scripted.
   - Only pivot to a fresh topic if this thread is clearly exhausted after 2-3 turns OR if the candidate barely answered.
   - Never repeat an earlier question. Never stack multiple questions.
   - Sound human, conversational, and clear — zero robotic HR templates.
@@ -429,7 +449,7 @@ Return strictly valid JSON.`;
       const interaction = await runWithRetry(async () => {
         aiClient.refreshClientsIfNeeded();
         return aiClient.createInteraction({
-          model: aiClient.assertAllowedModel('gemini-2.5-flash'),
+          model: aiClient.assertAllowedModel('gemini-3.5-flash-lite'),
           input: inputPayload,
           system_instruction: systemInstruction,
           store: false,
@@ -648,7 +668,7 @@ Generate the complete, ultra-detailed FluentraX JSON coaching dossier for PDF ex
       const interaction = await runWithRetry(async () => {
         aiClient.refreshClientsIfNeeded();
         return aiClient.createInteraction({
-          model: aiClient.assertAllowedModel('gemini-2.5-flash'),
+          model: aiClient.assertAllowedModel('gemini-3.5-flash-lite'),
           input: prompt,
           system_instruction: systemInstruction,
           store: false,

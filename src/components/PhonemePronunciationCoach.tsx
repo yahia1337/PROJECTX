@@ -233,7 +233,7 @@ export function PhonemePronunciationCoach({
       if (user?.uid) {
         void logAiUsage(
           'ielts_speaking',
-          data.usage?.model || 'gemini-2.5-flash',
+          data.usage?.model || 'gemini-3.5-flash-lite',
           data.usage?.estimatedTokens || 320
         );
       }

@@ -1133,7 +1133,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
           `Great session! You completed your ${limitMinutes}-minute daily speaking limit.`
         );
       },
-      onError: (message) => {
+      onError: (message, code) => {
         if (connectTimeoutRef.current !== null) {
           window.clearTimeout(connectTimeoutRef.current);
           connectTimeoutRef.current = null;
@@ -1141,7 +1141,11 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         if (!isEndingRef.current) {
           sound.playError();
           setError(message);
-          if (phaseRef.current === 'connecting' || !messagesRef.current.some((m) => m.role === 'user')) {
+          if (
+            code === 'LOCATION_NOT_SUPPORTED' ||
+            phaseRef.current === 'connecting' ||
+            !messagesRef.current.some((m) => m.role === 'user')
+          ) {
             stopAllHardware();
             setPhase('lobby');
             setOrbState('idle');

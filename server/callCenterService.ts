@@ -393,7 +393,7 @@ export function registerCallCenterRoutes(
         } else {
           const interaction = await withTimeout(
             cfg.aiClient.interactions.create({
-              model: cfg.assertAllowedModel('gemini-2.5-flash'),
+              model: cfg.assertAllowedModel('gemini-3.5-flash-lite'),
               input: promptInput,
               system_instruction: systemInstruction,
               store: false,
@@ -442,6 +442,7 @@ export function registerCallCenterRoutes(
           transcript: call.transcript,
         });
       } catch (err) {
+        console.error('[call-center/interact] failed:', err instanceof Error ? err.message : err);
         res.status(502).json({
           error: 'Customer connection glitch. Please repeat your message.',
         });
@@ -539,7 +540,7 @@ Also provide:
       try {
         const evalInteraction = await withTimeout(
           cfg.aiClient.interactions.create({
-            model: cfg.assertAllowedModel('gemini-2.5-flash'),
+            model: cfg.assertAllowedModel('gemini-3.5-flash-lite'),
             input: evaluationPrompt,
             system_instruction:
               'You are an authoritative, encouraging Customer Care QA Examiner. Output strictly valid JSON.',
@@ -688,65 +689,9 @@ Also provide:
           shift: updatedShift,
         });
       } catch (err) {
-        // Fallback default evaluation if AI call encounters a transient issue
-        const fallbackEvaluation: CallCenterEvaluation = {
-          overallScore: 80,
-          cefrLevel: customer.difficulty,
-          readinessRating: 'Developing Customer Care Professional',
-          metrics: {
-            fluency: 78,
-            grammar: 80,
-            pronunciation: 82,
-            vocabulary: 76,
-            activeListening: 84,
-            empathy: 85,
-            professionalism: 86,
-            problemSolving: 78,
-            conflictResolution: 80,
-            callEfficiency: 75,
-          },
-          summary:
-            'Good composure throughout this call. You listened carefully to the customer and maintained a polite, constructive tone without escalating their frustration.',
-          strengths: [
-            'Maintained a calm, respectful tone despite customer distress.',
-            'Verified customer details without excessive repetition.',
-            'Acknowledged the customer issue with genuine empathy.',
-          ],
-          areasToImprove: [
-            'Provide concrete timeline estimates for resolution rather than open-ended promises.',
-            'Use standard confirmation reference numbers at the end of the call.',
-          ],
-          mistakesAndCorrections: [
-            {
-              originalPhrase: 'I will see what I can do for you.',
-              betterAlternative: 'Let me personally investigate this and outline our options right now.',
-              why: 'Project confidence and proactive ownership.',
-            },
-          ],
-          professionalPhrasesRecommended: [
-            {
-              situation: 'De-escalating customer frustration',
-              recommendedPhrase: 'I completely understand why this is upsetting, and I will take ownership of this until it is resolved.',
-            },
-          ],
-          customerOutcome: 'deescalated_cooperative',
-        };
-
-        call.evaluation = fallbackEvaluation;
-        call.xpEarned = 100;
-        const updatedShift = recordCallInShift(uid, clientTz, call);
-
-        res.setHeader('Cache-Control', 'no-store');
-        res.json({
-          ok: true,
-          callId,
-          completedCalls: updatedShift.completedCalls,
-          remainingCalls: updatedShift.remainingCalls,
-          isShiftComplete: updatedShift.isShiftComplete,
-          averageScore: updatedShift.averageScore,
-          evaluation: fallbackEvaluation,
-          xpEarned: 100,
-          shift: updatedShift,
+        console.error('[call-center/complete-call] evaluation failed:', err instanceof Error ? err.message : err);
+        res.status(502).json({
+          error: 'Could not generate your call evaluation right now. Please try ending the call again.',
         });
       }
     }

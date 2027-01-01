@@ -268,7 +268,7 @@ export function IeltsSpeakingLab({
         body: JSON.stringify({
           text: text.slice(0, 750),
           voice: 'Kore',
-          style: 'Calm, articulate, neutral IELTS speaking examiner',
+          style: 'Calm, authentic IELTS speaking examiner with brief natural pauses between thoughts',
         }),
       });
       if (!res.ok) throw new Error('Audio playback unavailable');
@@ -681,7 +681,7 @@ export function IeltsSpeakingLab({
       if (user?.uid) {
         void logAiUsage(
           'ielts_speaking',
-          data.usage?.model || 'gemini-2.5-flash',
+          data.usage?.model || 'gemini-3.5-flash-lite',
           data.usage?.estimatedTokens || 550
         );
       }

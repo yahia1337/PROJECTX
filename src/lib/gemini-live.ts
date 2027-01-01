@@ -44,7 +44,7 @@ export interface GeminiLiveCallbacks {
   onInterviewModeUpdated?: (interviewConfig: InterviewConfigPayload) => void;
   onLimitWarning?: (remainingSeconds: number) => void;
   onLimitReached?: (elapsedSeconds: number) => void;
-  onError?: (message: string) => void;
+  onError?: (message: string, code?: string) => void;
   onClosed?: (elapsedSeconds?: number) => void;
 }
 
@@ -152,7 +152,10 @@ export class GeminiLiveClient {
           this.callbacks.onLimitReached?.(Number(msg.elapsedSeconds ?? 0));
           break;
         case 'error':
-          this.callbacks.onError?.(String(msg.message || 'Voice connection error.'));
+          this.callbacks.onError?.(
+            String(msg.message || 'Voice connection error.'),
+            typeof msg.code === 'string' ? msg.code : undefined
+          );
           break;
         case 'closed':
           this.ready = false;

@@ -140,7 +140,7 @@ export function MockWritingRunner({
     if (user?.uid) {
       void logAiUsage(
         'ielts_writing',
-        data.usage?.model || 'gemini-2.5-flash',
+        data.usage?.model || 'gemini-3.5-flash-lite',
         data.usage?.estimatedTokens || 650
       );
     }

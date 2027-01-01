@@ -761,7 +761,7 @@ CALL CENTER ACTING RULES:
 1. START IMMEDIATELY: Your opening line on the call is:
    "${customer.openingLine}"
 2. REALISTIC TELEPHONE SPEECH:
-   - Speak naturally over a phone line: use natural pauses, slight hesitation, spontaneous sighs, throat clearing, or frustrated interjections ("Look...", "I mean...", "Listen to me...").
+   - Speak naturally over a phone line: weave in natural mid-sentence pauses (write "..." or "—" when thinking, sighing, or restarting a thought), slight hesitation, realistic fillers ("uh...", "um...", "look...", "wait—", "I mean...", "hang on...", "you know what...", "listen to me..."), and occasional spontaneous self-corrections so you never sound like a scripted voice recording. Keep it organic (1–2 natural touches per turn).
    - If angry, interrupt naturally when the agent gives sterile textbook answers.
    - If elderly, speak deliberately and repeat key details.
    - If intoxicated, slur slightly, wander off topic, and ask "Wait, what did you just say?"

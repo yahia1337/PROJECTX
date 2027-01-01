@@ -1289,12 +1289,22 @@ Analyze the transcript below and output strict JSON with:
 Transcript:
 ${transcript}`;
 
-        const response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: prompt,
-          config: { responseMimeType: 'application/json' },
-        });
-        const rawText = response.text || '{}';
+        const interaction = await Promise.race([
+          ai.interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            input: prompt,
+            store: false,
+            generation_config: { thinking_level: 'minimal' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+            },
+          }),
+          new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error('CONNECT_AI_SUMMARY_TIMEOUT')), 20_000);
+          }),
+        ]);
+        const rawText = interaction.output_text || '{}';
         const parsed = JSON.parse(rawText) as {
           summary?: string;
           vocabularyUpgrades?: Array<{ word: string; meaning: string; example: string }>;
@@ -1321,7 +1331,8 @@ ${transcript}`;
           grammarFeedback: Array.isArray(parsed.grammarFeedback) ? parsed.grammarFeedback.slice(0, 4) : [],
           nextPracticePrompt: sanitizeText(parsed.nextPracticePrompt, 240) || 'Try summarizing today’s discussion in 60 seconds.',
         });
-      } catch {
+      } catch (err) {
+        console.error('[connect/ai-summary] failed:', err instanceof Error ? err.message : err);
         res.status(502).json({ error: 'Could not generate post-call AI report right now.' });
       }
     }

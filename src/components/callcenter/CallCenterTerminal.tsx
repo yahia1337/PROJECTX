@@ -60,9 +60,9 @@ function base64AudioToObjectUrl(base64: string, mimeType = 'audio/wav'): string 
 
 function buildCallerTtsStyle(customer: CustomerProfile, isTakeover = false): string {
   if (isTakeover) {
-    return 'Urgent, frustrated telephone caller interrupting and taking over the phone line, natural American English';
+    return 'Urgent, frustrated telephone caller interrupting with natural pauses and unscripted American English pacing';
   }
-  return `Realistic telephone caller, ${customer.archetypeLabel.toLowerCase()}, feeling ${customer.emotionalLabel.toLowerCase()}, natural spoken English`;
+  return `Realistic spontaneous telephone caller, ${customer.archetypeLabel.toLowerCase()}, feeling ${customer.emotionalLabel.toLowerCase()}, natural pauses and soft fillers`;
 }
 
 interface CallCenterTerminalProps {
@@ -429,12 +429,14 @@ export const CallCenterTerminal: React.FC<CallCenterTerminalProps> = ({
         setLiveAgentDraft('');
         setLiveCustomerDraft('');
       },
-      onError: (msg) => {
+      onError: (msg, code) => {
         if (!activeCallActiveRef.current) return;
-        if (voiceModeRef.current !== 'live') {
+        if (voiceModeRef.current !== 'live' || code === 'LOCATION_NOT_SUPPORTED') {
           fallbackToTtsMode(
             customer,
-            `Live mic line switched to voice playback mode (${msg}).`
+            code === 'LOCATION_NOT_SUPPORTED'
+              ? 'Live voice streaming is unavailable in this region — switched smoothly to caller voice playback mode.'
+              : `Live mic line switched to voice playback mode (${msg}).`
           );
         } else {
           setVoiceNotice(msg);
