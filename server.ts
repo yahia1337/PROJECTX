@@ -396,12 +396,15 @@ const EXTRA_ADMIN_EMAILS = new Set(
 );
 const ALLOWED_ADMIN_EMAILS = new Set([BOOTSTRAPPED_ADMIN_EMAIL, ...EXTRA_ADMIN_EMAILS]);
 
-const EXTRA_ALLOWED_ORIGINS = new Set(
-  (process.env.ALLOWED_ORIGINS || '')
+const DEFAULT_ALLOWED_ORIGINS = ['https://projectx-fluentra.wasmer.app'];
+
+const EXTRA_ALLOWED_ORIGINS = new Set([
+  ...DEFAULT_ALLOWED_ORIGINS,
+  ...(process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((o) => o.trim().replace(/\/+$/, '').toLowerCase())
-    .filter(Boolean)
-);
+    .filter(Boolean),
+]);
 
 const ALLOWED_AI_MODELS = new Set([
   'gemini-4-live',

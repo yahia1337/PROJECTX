@@ -14,7 +14,13 @@ import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import appletFirebaseConfig from '../../firebase-applet-config.json';
 
 const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
-const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim();
+const rawEnvAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim();
+const envAuthDomain =
+  rawEnvAuthDomain?.toLowerCase() === 'projectx-yahia1337.wasmer.app'
+    ? typeof window !== 'undefined' && window.location.hostname.toLowerCase() === 'projectx-fluentra.wasmer.app'
+      ? 'projectx-fluentra.wasmer.app'
+      : appletFirebaseConfig.authDomain
+    : rawEnvAuthDomain;
 const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim();
 const envAppId = import.meta.env.VITE_FIREBASE_APP_ID?.trim();
 
