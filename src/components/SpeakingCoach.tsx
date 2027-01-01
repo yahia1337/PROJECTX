@@ -37,7 +37,7 @@ import { safeExternalUrl } from '../lib/sanitize';
 import { GeminiLiveClient, LiveCameraEngine } from '../lib/gemini-live';
 import { categoryService } from '../lib/categoryService';
 import { computeAdaptiveSnapshot } from '../lib/adaptiveEngine';
-import { LiveAudioEngine, PcmStreamPlayer, type TurnAudioCapture } from '../lib/liveAudio';
+import { LiveAudioEngine, PcmStreamPlayer, bytesToBase64, type TurnAudioCapture } from '../lib/liveAudio';
 import { sound } from '../lib/sound';
 import {
   AI_COACHES,
@@ -116,6 +116,25 @@ function formatClock(totalSeconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+let cachedLiveRegionUnsupported = (() => {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fluentra:liveRegionUnsupported') === '1';
+  } catch {
+    return false;
+  }
+})();
+
+function markLiveRegionUnsupported(): void {
+  cachedLiveRegionUnsupported = true;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem('fluentra:liveRegionUnsupported', '1');
+    }
+  } catch {
+    // ignore unavailable sessionStorage
+  }
+}
+
 export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string) => void } = {}) {
   const { user, profile, platformConfig, isVerified, updateLocalAndRemoteProfile } = useAuth();
 
@@ -180,6 +199,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
   const tbBusyRef = useRef<boolean>(false);
   const pcmPlayerRef = useRef<PcmStreamPlayer | null>(null);
   const tbSpeakTokenRef = useRef<number>(0);
+  const ttsDailyQuotaHitRef = useRef<boolean>(false);
   const liveClientRef = useRef<GeminiLiveClient | null>(null);
   const cameraRef = useRef<LiveCameraEngine | null>(null);
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -1211,6 +1231,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
           const isRegionBlocked =
             code === 'LOCATION_NOT_SUPPORTED' || /location is not supported/i.test(message);
           if (isRegionBlocked) {
+            markLiveRegionUnsupported();
             const hasHistory = messagesRef.current.length > 0;
             const opening =
               launchInterview.mode === 'interview'
@@ -1422,6 +1443,16 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       scenarioId: selectedScenario.id,
     });
 
+    // Skip doomed Live API mic+WS handshake when this server region already reported LOCATION_NOT_SUPPORTED
+    if (cachedLiveRegionUnsupported && activateTurnBasedFallbackRef.current) {
+      const opening =
+        launchInterview.mode === 'interview'
+          ? getInterviewOpeningLine(launchInterview, cefrLevel, selectedCoach.name)
+          : selectedScenario.openingLine;
+      activateTurnBasedFallbackRef.current(opening);
+      return;
+    }
+
     // 1. Start microphone & unlock 24kHz Web Audio output FIRST inside the user gesture,
     //    so WebSocket onopen can never fire before handlers are attached.
     const audio = new LiveAudioEngine({
@@ -1583,7 +1614,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(clean);
         utter.lang = 'en-US';
-        utter.rate = 1.03;
+        utter.rate = 1.06;
         utter.pitch = 1.0;
 
         const voices = window.speechSynthesis.getVoices();
@@ -1636,11 +1667,17 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     []
   );
 
-  const speakTurnBasedLine = useCallback(
-    async (text: string) => {
-      const clean = text.trim();
-      if (!clean) return;
-      const token = ++tbSpeakTokenRef.current;
+  const runTurnBasedVoiceStream = useCallback(
+    async (opts: {
+      audioBase64?: string;
+      mimeType?: string;
+      userMessage?: string;
+      isOpeningTurn?: boolean;
+      existingUserMsgId?: string;
+      teacherBefore?: string;
+      priorHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
+    }): Promise<{ reply: string; transcript: string; emptyTranscript?: boolean }> => {
+      const speakToken = ++tbSpeakTokenRef.current;
 
       pcmPlayerRef.current?.stop();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -1660,150 +1697,229 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       }
 
       unlockTurnBasedPlayback();
-      setOrbState('speaking');
 
-      const ttsPayload = {
-        text: clean.slice(0, 750),
-        voice: coachRef.current.voice,
-        style: 'Warm, lively, natural American English conversation',
+      const priorHistory =
+        opts.priorHistory ??
+        messagesRef.current.slice(-10).map((m) => ({
+          role: m.role,
+          text: m.text,
+        }));
+      const teacherBefore = opts.teacherBefore ?? lastTeacherTextRef.current;
+      const isOpeningTurn = Boolean(opts.isOpeningTurn);
+      const skipTts = ttsDailyQuotaHitRef.current;
+
+      const res = await authFetch('/api/coach/voice-turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(opts.audioBase64 ? { audioBase64: opts.audioBase64, mimeType: opts.mimeType || 'audio/webm' } : {}),
+          ...(opts.userMessage ? { userMessage: opts.userMessage } : {}),
+          coachName: coachRef.current.name,
+          coachPersona: coachRef.current.personaPrompt,
+          scenarioTitle: scenarioRef.current.title,
+          scenarioPrompt: scenarioRef.current.prompt,
+          cefrLevel: cefrRef.current,
+          voice: coachRef.current.voice,
+          isOpeningTurn,
+          skipTts,
+          messages: priorHistory,
+          ...(interviewConfigRef.current.mode === 'interview'
+            ? { interviewConfig: interviewConfigRef.current }
+            : {}),
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Coach could not reply right now.');
+      }
+      if (!res.body) {
+        throw new Error('Streaming response unavailable.');
+      }
+
+      const player = pcmPlayerRef.current;
+      const playerToken = !skipTts && player ? player.startStream() : 0;
+      let resolvedTranscript = opts.userMessage || '';
+      let resolvedUserMsgId = opts.existingUserMsgId || '';
+      let resolvedReply = '';
+      let streamedChunks = 0;
+      let endedPlayer = false;
+      let browserSpeechStarted = false;
+      let emptyTranscript = false;
+
+      const handleEventLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line) return;
+        let parsed: {
+          type?: string;
+          transcript?: string;
+          delta?: string;
+          text?: string;
+          reply?: string;
+          pcm?: string;
+          status?: number;
+          error?: string;
+          message?: string;
+          usage?: { estimatedTokens?: number };
+        };
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          return;
+        }
+
+        if (tbSpeakTokenRef.current !== speakToken || isEndingRef.current || voiceEngineRef.current !== 'turn_based') {
+          return;
+        }
+
+        switch (parsed.type) {
+          case 'empty_transcript': {
+            emptyTranscript = true;
+            player?.stop();
+            setNotice("Didn't catch any speech — try tapping Speak again or type below.");
+            setOrbState('listening');
+            break;
+          }
+          case 'transcript': {
+            const cleanTranscript = String(parsed.transcript || '').trim();
+            if (!cleanTranscript) break;
+            resolvedTranscript = cleanTranscript;
+            if (!resolvedUserMsgId) {
+              const userMsg: CoachMessage = {
+                id: `tb_u_${Date.now()}`,
+                role: 'user',
+                text: cleanTranscript,
+              };
+              resolvedUserMsgId = userMsg.id;
+              messagesRef.current = [...messagesRef.current, userMsg];
+              setMessages(messagesRef.current);
+              setLiveStudentText(cleanTranscript);
+              void persistMessage('user', cleanTranscript);
+              checkAndHandleRoleplayIntent(cleanTranscript);
+            }
+            break;
+          }
+          case 'reply_delta': {
+            const liveText = String(parsed.text || '');
+            if (liveText) {
+              setLiveCoachText(liveText);
+            }
+            break;
+          }
+          case 'reply': {
+            const cleanReply = String(parsed.reply || '').trim();
+            if (!cleanReply) break;
+            resolvedReply = cleanReply;
+            if (parsed.transcript) {
+              resolvedTranscript = String(parsed.transcript).trim();
+            }
+            const assistantMsg: CoachMessage = {
+              id: `tb_a_${Date.now()}`,
+              role: 'assistant',
+              text: cleanReply,
+            };
+            messagesRef.current = [...messagesRef.current, assistantMsg];
+            setMessages(messagesRef.current);
+            lastTeacherTextRef.current = cleanReply;
+            setLiveCoachText(cleanReply);
+            setOrbState('speaking');
+            void persistMessage('assistant', cleanReply);
+            void logAiUsage(
+              'coach_chat',
+              'gemini-3.5-flash-lite',
+              Math.max(120, Number(parsed.usage?.estimatedTokens || 220))
+            );
+            if (!isOpeningTurn && resolvedTranscript && resolvedUserMsgId) {
+              void analyzeStudentTurn(resolvedTranscript, teacherBefore, resolvedUserMsgId, priorHistory);
+            }
+            if (skipTts) {
+              browserSpeechStarted = speakWithBrowserSpeech(cleanReply, coachRef.current, speakToken);
+            }
+            break;
+          }
+          case 'pcm': {
+            if (parsed.pcm && player && !skipTts) {
+              if (player.enqueuePcmBase64(parsed.pcm, playerToken)) {
+                streamedChunks += 1;
+              }
+            }
+            break;
+          }
+          case 'tts_fallback': {
+            if (
+              parsed.status === 429 ||
+              (parsed.error && /per day|free tier|rate limit|quota/i.test(parsed.error))
+            ) {
+              ttsDailyQuotaHitRef.current = true;
+              setNotice((prev) =>
+                prev || 'Cloud voice hit its daily limit — using built-in voice so your coach keeps speaking.'
+              );
+            }
+            player?.stop();
+            endedPlayer = true;
+            if (resolvedReply && !browserSpeechStarted) {
+              browserSpeechStarted = speakWithBrowserSpeech(resolvedReply, coachRef.current, speakToken);
+            }
+            break;
+          }
+          case 'done': {
+            if (streamedChunks > 0 && player && !endedPlayer) {
+              player.markStreamEnded(playerToken);
+              endedPlayer = true;
+            }
+            break;
+          }
+          case 'error': {
+            throw new Error(parsed.message || 'Coach could not reply right now.');
+          }
+        }
       };
 
-      let hitDailyQuota = false;
-      let streamedChunks = 0;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
 
-      // 1. Primary ultra-fast path: progressive 24kHz PCM streaming (~318ms time-to-first-sound)
-      try {
-        const res = await authFetch('/api/coach/tts-stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(ttsPayload),
-        });
-
-        if (tbSpeakTokenRef.current !== token || isEndingRef.current) return;
-
-        if (res.status === 429) {
-          hitDailyQuota = true;
-        } else if (res.ok && res.body && pcmPlayerRef.current) {
-          const player = pcmPlayerRef.current;
-          const playerToken = player.startStream();
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            if (tbSpeakTokenRef.current !== token || isEndingRef.current) {
-              void reader.cancel().catch(() => {});
-              player.stop();
-              return;
-            }
-            buffer += decoder.decode(value, { stream: true });
-            let newlineIdx = buffer.indexOf('\n');
-            while (newlineIdx !== -1) {
-              const line = buffer.slice(0, newlineIdx).trim();
-              buffer = buffer.slice(newlineIdx + 1);
-              if (line) {
-                try {
-                  const parsed = JSON.parse(line) as { pcm?: string; error?: string; done?: boolean };
-                  if (parsed.pcm) {
-                    if (player.enqueuePcmBase64(parsed.pcm, playerToken)) {
-                      streamedChunks += 1;
-                    }
-                  } else if (parsed.error && /per day|free tier|rate limit/i.test(parsed.error)) {
-                    hitDailyQuota = true;
-                  }
-                } catch {
-                  // skip malformed chunk
-                }
-              }
-              newlineIdx = buffer.indexOf('\n');
-            }
-          }
-
-          if (buffer.trim()) {
-            try {
-              const parsed = JSON.parse(buffer.trim()) as { pcm?: string; error?: string };
-              if (parsed.pcm && player.enqueuePcmBase64(parsed.pcm, playerToken)) {
-                streamedChunks += 1;
-              } else if (parsed.error && /per day|free tier|rate limit/i.test(parsed.error)) {
-                hitDailyQuota = true;
-              }
-            } catch {
-              // ignore trailing partial
-            }
-          }
-
-          if (streamedChunks > 0) {
-            player.markStreamEnded(playerToken);
-            return;
-          }
-          player.stop();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (tbSpeakTokenRef.current !== speakToken || isEndingRef.current || voiceEngineRef.current !== 'turn_based') {
+          void reader.cancel().catch(() => {});
+          player?.stop();
+          return { reply: resolvedReply, transcript: resolvedTranscript, emptyTranscript };
         }
-      } catch {
-        pcmPlayerRef.current?.stop();
-      }
-
-      if (tbSpeakTokenRef.current !== token || isEndingRef.current) return;
-
-      // 2. Fallback to unary /api/coach/tts only when streaming didn't fail due to daily quota
-      if (!hitDailyQuota) {
-        try {
-          const res = await authFetch('/api/coach/tts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(ttsPayload),
-          });
-          if (tbSpeakTokenRef.current !== token || isEndingRef.current) return;
-          if (res.status === 429) {
-            hitDailyQuota = true;
-          } else if (res.ok) {
-            const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
-            if (data.audioBase64) {
-              const binary = atob(data.audioBase64);
-              const bytes = new Uint8Array(binary.length);
-              for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-              const url = URL.createObjectURL(
-                new Blob([bytes], { type: data.mimeType || 'audio/wav' })
-              );
-              tbTtsUrlRef.current = url;
-              const el = tbTtsAudioRef.current ?? new Audio();
-              tbTtsAudioRef.current = el;
-              el.src = url;
-              el.onended = () => {
-                if (
-                  tbSpeakTokenRef.current === token &&
-                  voiceEngineRef.current === 'turn_based' &&
-                  !isEndingRef.current
-                ) {
-                  setOrbState('listening');
-                }
-              };
-              el.onerror = () => {
-                if (tbSpeakTokenRef.current === token) {
-                  speakWithBrowserSpeech(clean, coachRef.current, token);
-                }
-              };
-              await el.play();
-              return;
-            }
+        buffer += decoder.decode(value, { stream: true });
+        let newlineIdx = buffer.indexOf('\n');
+        while (newlineIdx !== -1) {
+          const line = buffer.slice(0, newlineIdx);
+          buffer = buffer.slice(newlineIdx + 1);
+          handleEventLine(line);
+          if (emptyTranscript) {
+            void reader.cancel().catch(() => {});
+            return { reply: '', transcript: '', emptyTranscript: true };
           }
-        } catch {
-          // Fall through cleanly to browser speech synthesis so coach never goes mute
+          newlineIdx = buffer.indexOf('\n');
         }
       }
 
-      if (tbSpeakTokenRef.current !== token || isEndingRef.current) return;
-
-      // 3. Guaranteed audible fallback via built-in browser speech so Elena never stops answering silently
-      if (hitDailyQuota) {
-        setNotice((prev) =>
-          prev || 'Cloud voice hit its daily limit — using built-in voice so your coach keeps speaking.'
-        );
+      if (buffer.trim()) {
+        handleEventLine(buffer);
       }
-      speakWithBrowserSpeech(clean, coachRef.current, token);
+
+      if (tbSpeakTokenRef.current === speakToken && !isEndingRef.current && voiceEngineRef.current === 'turn_based') {
+        if (streamedChunks > 0 && player && !endedPlayer) {
+          player.markStreamEnded(playerToken);
+        } else if (resolvedReply && !browserSpeechStarted && streamedChunks === 0) {
+          speakWithBrowserSpeech(resolvedReply, coachRef.current, speakToken);
+        }
+      }
+
+      if (!emptyTranscript && !resolvedReply) {
+        throw new Error('Coach did not return a reply. Please try again.');
+      }
+
+      return { reply: resolvedReply, transcript: resolvedTranscript, emptyTranscript };
     },
-    [speakWithBrowserSpeech, unlockTurnBasedPlayback]
+    [analyzeStudentTurn, checkAndHandleRoleplayIntent, persistMessage, speakWithBrowserSpeech, unlockTurnBasedPlayback]
   );
 
   const activateTurnBasedFallback = useCallback(
@@ -1871,54 +1987,34 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       }
 
       void (async () => {
-        let freshLine = '';
         try {
-          const openRes = await authFetch('/api/coach/chat', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              coachName: coachRef.current.name,
-              coachPersona: coachRef.current.personaPrompt,
-              scenarioTitle: scenarioRef.current.title,
-              scenarioPrompt: scenarioRef.current.prompt,
-              cefrLevel: cefrRef.current,
-              coachingStyle: styleRef.current,
-              isOpeningTurn: true,
-              fastVoiceTurn: true,
-              userMessage:
-                'We just connected — give me a warm, crisp 1-2 sentence greeting to start the conversation naturally.',
-              messages: [],
-              ...(interviewConfigRef.current.mode === 'interview'
-                ? { interviewConfig: interviewConfigRef.current }
-                : {}),
-            }),
+          await runTurnBasedVoiceStream({
+            userMessage:
+              'We just connected — give me a warm, crisp 1-2 sentence greeting to start the conversation naturally.',
+            isOpeningTurn: true,
+            priorHistory: [],
           });
-          const openData = (await openRes.json().catch(() => ({}))) as { reply?: string };
-          if (openRes.ok && typeof openData.reply === 'string' && openData.reply.trim()) {
-            freshLine = openData.reply.trim();
-          }
         } catch {
-          // fall back to passed line only if request fails
+          if (voiceEngineRef.current !== 'turn_based' || isEndingRef.current) return;
+          const safeOpening =
+            openingText.trim() ||
+            `Hey! I'm ${coachRef.current.name}. Good to meet you—ready whenever you are!`;
+          const msg: CoachMessage = {
+            id: `tb_a_${Date.now()}`,
+            role: 'assistant',
+            text: safeOpening,
+          };
+          messagesRef.current = [msg];
+          setMessages([msg]);
+          lastTeacherTextRef.current = safeOpening;
+          setLiveCoachText(safeOpening);
+          setOrbState('speaking');
+          void persistMessage('assistant', safeOpening);
+          speakWithBrowserSpeech(safeOpening, coachRef.current, ++tbSpeakTokenRef.current);
         }
-        if (voiceEngineRef.current !== 'turn_based' || isEndingRef.current) return;
-        const safeOpening =
-          freshLine ||
-          openingText.trim() ||
-          `Hey! I'm ${coachRef.current.name}. Good to meet you—ready whenever you are!`;
-        const msg: CoachMessage = {
-          id: `tb_a_${Date.now()}`,
-          role: 'assistant',
-          text: safeOpening,
-        };
-        messagesRef.current = [msg];
-        setMessages([msg]);
-        lastTeacherTextRef.current = safeOpening;
-        setLiveCoachText(safeOpening);
-        void persistMessage('assistant', safeOpening);
-        void speakTurnBasedLine(safeOpening);
       })();
     },
-    [persistMessage, secondsRemainingToday, speakTurnBasedLine, unlockTurnBasedPlayback]
+    [persistMessage, runTurnBasedVoiceStream, secondsRemainingToday, speakWithBrowserSpeech, unlockTurnBasedPlayback]
   );
 
   activateTurnBasedFallbackRef.current = activateTurnBasedFallback;
@@ -1930,18 +2026,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       tbBusyRef.current = true;
       setTbBusy(true);
       setError('');
-      tbSpeakTokenRef.current += 1;
-      pcmPlayerRef.current?.stop();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {
-          // ignore
-        }
-      }
-      if (tbTtsAudioRef.current) {
-        tbTtsAudioRef.current.pause();
-      }
+
       const teacherBefore = lastTeacherTextRef.current;
       const userMsg: CoachMessage = {
         id: `tb_u_${Date.now()}`,
@@ -1961,48 +2046,13 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
       checkAndHandleRoleplayIntent(clean);
 
       try {
-        const res = await authFetch('/api/coach/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            coachName: coachRef.current.name,
-            coachPersona: coachRef.current.personaPrompt,
-            scenarioTitle: scenarioRef.current.title,
-            scenarioPrompt: scenarioRef.current.prompt,
-            cefrLevel: cefrRef.current,
-            coachingStyle: styleRef.current,
-            isOpeningTurn: false,
-            fastVoiceTurn: true,
-            userMessage: clean,
-            messages: priorHistory,
-            ...(interviewConfigRef.current.mode === 'interview'
-              ? { interviewConfig: interviewConfigRef.current }
-              : {}),
-          }),
+        await runTurnBasedVoiceStream({
+          userMessage: clean,
+          isOpeningTurn: false,
+          existingUserMsgId: userMsg.id,
+          teacherBefore,
+          priorHistory,
         });
-        const data = (await res.json().catch(() => ({}))) as {
-          reply?: string;
-          error?: string;
-        };
-        if (!res.ok || !data.reply) {
-          throw new Error(data.error || 'Coach could not reply right now.');
-        }
-
-        const assistantMsg: CoachMessage = {
-          id: `tb_a_${Date.now()}`,
-          role: 'assistant',
-          text: data.reply,
-        };
-        messagesRef.current = [...messagesRef.current, assistantMsg];
-        setMessages(messagesRef.current);
-        lastTeacherTextRef.current = data.reply;
-        setLiveCoachText(data.reply);
-        void persistMessage('assistant', data.reply);
-        void logAiUsage('coach_chat', 'gemini-3.5-flash-lite', 220);
-
-        // Speak reply immediately while scoring + feedback notes run asynchronously in the background
-        void speakTurnBasedLine(data.reply);
-        void analyzeStudentTurn(clean, teacherBefore, userMsg.id, priorHistory);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to reach coach right now.');
         setOrbState('listening');
@@ -2011,7 +2061,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
         setTbBusy(false);
       }
     },
-    [analyzeStudentTurn, checkAndHandleRoleplayIntent, persistMessage, speakTurnBasedLine]
+    [checkAndHandleRoleplayIntent, persistMessage, runTurnBasedVoiceStream]
   );
 
   const toggleTurnBasedMic = useCallback(async () => {
@@ -2077,48 +2127,21 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
           tbBusyRef.current = true;
           setTbBusy(true);
           setOrbState('connecting');
+          setLiveCoachText('');
           try {
-            const base64 = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onloadend = () => {
-                const resStr = String(reader.result || '');
-                const idx = resStr.indexOf(',');
-                resolve(idx >= 0 ? resStr.slice(idx + 1) : resStr);
-              };
-              reader.onerror = () => reject(new Error('Could not read recorded audio.'));
-              reader.readAsDataURL(blob);
+            const audioBytes = new Uint8Array(await blob.arrayBuffer());
+            const audioBase64 = bytesToBase64(audioBytes);
+            await runTurnBasedVoiceStream({
+              audioBase64,
+              mimeType: (blob.type || 'audio/webm').split(';')[0],
+              isOpeningTurn: false,
             });
-            const tRes = await authFetch('/api/coach/transcribe', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                audioBase64: base64,
-                mimeType: (blob.type || 'audio/webm').split(';')[0],
-              }),
-            });
-            const tData = (await tRes.json().catch(() => ({}))) as {
-              transcript?: string;
-              error?: string;
-            };
-            if (!tRes.ok) {
-              throw new Error(tData.error || 'Could not transcribe audio.');
-            }
-            const spoken = String(tData.transcript || '').trim();
-            if (!spoken) {
-              setNotice("Didn't catch any speech — try tapping Speak again or type below.");
-              tbBusyRef.current = false;
-              setTbBusy(false);
-              setOrbState('listening');
-              return;
-            }
-            tbBusyRef.current = false;
-            setTbBusy(false);
-            void sendTurnBasedUtterance(spoken);
           } catch (err) {
-            setError(err instanceof Error ? err.message : 'Voice transcription failed.');
+            setError(err instanceof Error ? err.message : 'Voice processing failed.');
+            setOrbState('listening');
+          } finally {
             tbBusyRef.current = false;
             setTbBusy(false);
-            setOrbState('listening');
           }
         })();
       };
@@ -2129,7 +2152,7 @@ export function SpeakingCoach({ onNavigateTab }: { onNavigateTab?: (tab: string)
     } catch {
       setError('Microphone permission denied. Please allow mic access or use Type mode below.');
     }
-  }, [sendTurnBasedUtterance, tbRecording, unlockTurnBasedPlayback]);
+  }, [runTurnBasedVoiceStream, tbRecording, unlockTurnBasedPlayback]);
 
   const toggleMute = () => {
     if (voiceEngineRef.current === 'turn_based') {

@@ -42,7 +42,7 @@ function float32ToPcm16Array(float32: Float32Array): Int16Array {
   return pcm;
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -228,8 +228,9 @@ export class LiveAudioEngine {
     }
 
     this.sourceNode = this.inputCtx.createMediaStreamSource(stream);
-    // ScriptProcessorNode provides broad browser compatibility (including embedded iframes)
-    this.processorNode = this.inputCtx.createScriptProcessor(2048, 1, 1);
+    // Use smaller 1024-sample capture buffer at low hardware rates so mic packets stream in <=64ms
+    const captureBufferSize = this.inputCtx.sampleRate <= 24000 ? 1024 : 2048;
+    this.processorNode = this.inputCtx.createScriptProcessor(captureBufferSize, 1, 1);
     this.sinkGain = this.inputCtx.createGain();
     this.sinkGain.gain.value = 0;
 
@@ -296,7 +297,7 @@ export class LiveAudioEngine {
     if (this.nextStartTime < now) {
       this.nextStartTime = now;
     }
-    const startAt = Math.max(now + 0.015, this.nextStartTime);
+    const startAt = Math.max(now + 0.008, this.nextStartTime);
     source.start(startAt);
     this.nextStartTime = startAt + buffer.duration;
 
@@ -563,7 +564,7 @@ export class PcmStreamPlayer {
     if (this.nextStartTime < now) {
       this.nextStartTime = now;
     }
-    const startAt = Math.max(now + 0.012, this.nextStartTime);
+    const startAt = Math.max(now + 0.006, this.nextStartTime);
     source.start(startAt);
     this.nextStartTime = startAt + buffer.duration;
 
